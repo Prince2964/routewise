@@ -1,5 +1,7 @@
 # RouteWise
 
+[![CI](https://github.com/Prince2964/routewise/actions/workflows/ci.yml/badge.svg)](https://github.com/Prince2964/routewise/actions/workflows/ci.yml)
+
 Route planning and dispatch: a web console for planners, a mobile app for drivers,
 an HTTP API, and a vehicle-routing optimizer built on Google OR-Tools.
 
