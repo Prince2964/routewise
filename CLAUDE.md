@@ -17,8 +17,9 @@ Guidance for Claude Code when working in this repo.
 - `packages/shared`: raw TypeScript, no build step. Consumed via `workspace:*`. Next compiles it
   through `transpilePackages`.
 - `api`: FastAPI on Python 3.12. Settings live in `app/config.py` (pydantic-settings, reads `.env`).
-- `optimizer`: pure Python library around OR-Tools (`routewise_optimizer`). It has no I/O and no web
-  framework; the API calls it. Distances and durations are integers (meters / seconds), because
+- `optimizer`: Python library around OR-Tools (`routewise_optimizer`), with no web framework; the API
+  calls it. Solver modules (e.g. `cvrp.py`) do no I/O. `matrix_builder.py` is the only module that
+  makes network calls (to OSRM), through an injected `fetch` callable so tests can fake it. Distances and durations are integers (meters / seconds), because
   OR-Tools needs integer arc costs.
 - `infra/docker-compose.yml`: PostGIS, Redis, OSRM. OSRM data lives in `infra/osrm/data` (git-ignored).
 

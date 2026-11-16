@@ -4,8 +4,14 @@ The `osrm` service in `infra/docker-compose.yml` serves driving distances and du
 OpenStreetMap data that has been prepared ahead of time in `infra/osrm/data/`. That folder is
 git-ignored, so each machine prepares its own copy once.
 
-- **Local dev:** Geofabrik's India **northern-zone** extract, which covers Delhi NCR.
+- **Local dev:** Geofabrik's India **northern-zone** extract. See the coverage gap below.
 - **Server (later):** full India. Change the region in `.env` (see below).
+
+> **Coverage gap: northern-zone is not all of Delhi NCR.** It includes Delhi and Haryana
+> (Gurugram, Faridabad), but stops at the Uttar Pradesh border. Points in **Noida, Greater
+> Noida and Ghaziabad** get moved several kilometres to the nearest road inside the extract
+> (Noida 4.0 km, Greater Noida 5.2 km, Ghaziabad 9.3 km), and their routes are wrong or
+> missing. `matrix_builder` reports this per point as `snap_distance_m`.
 
 We use the MLD pipeline (extract → partition → customize) with the car profile, and run OSRM
 v6.0.0 in Docker.
@@ -84,6 +90,7 @@ to 7.4 GB. Extract: Geofabrik `northern-zone-latest.osm.pbf` dated 2026-11-16. I
 | Memory, running | 2.6 GB |
 | CP ↔ Gurugram `/table` | 28.5 km / 32 min (reverse direction: 28.3 km / 32.5 min) |
 | 200×200 `/table` with distance + duration (random Delhi NCR points) | cold 2.5 s, warm median **2.2 s**, 0 / 40,000 unroutable |
+| 200 points through `matrix_builder` (4 blocks of 100×100, 4 in parallel) | median **1.05 s** (16 blocks of 50×50: 1.75 s) |
 
 **Takeaways for sizing**
 - `osrm-extract` almost used up the 7.4 GB Docker limit. Close heavy apps before you prepare
