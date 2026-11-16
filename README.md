@@ -31,7 +31,7 @@ The Python projects (`api`, `optimizer`) are standalone and each has its own vir
 cp .env.example .env
 pnpm install
 
-# Backing services. OSRM needs map data first (~6 min, see infra/osrm/README.md)
+# Backing services. OSRM needs Delhi NCR map data first (~3 min, see infra/osrm/README.md)
 pnpm osrm:prepare
 pnpm infra:up
 
