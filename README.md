@@ -1,1 +1,76 @@
 # RouteWise
+
+Route planning and dispatch: a web console for planners, a mobile app for drivers,
+an HTTP API, and a vehicle-routing optimizer built on Google OR-Tools.
+
+## Layout
+
+| Path | What | Stack |
+|---|---|---|
+| `apps/web` | Planner / dispatcher console | Next.js, TypeScript, Tailwind CSS v4, shadcn/ui |
+| `apps/driver` | Driver mobile app | Expo (React Native), expo-router |
+| `api` | HTTP API | FastAPI, Python 3.12, SQLAlchemy + GeoAlchemy2 |
+| `optimizer` | Route optimization library | Python 3.12, Google OR-Tools |
+| `packages/shared` | Shared TypeScript domain types | TypeScript |
+| `infra` | Local backing services | Docker Compose: PostGIS, Redis, OSRM |
+
+The JS/TS workspaces (`apps/*`, `packages/*`) are managed by pnpm and Turborepo.
+The Python projects (`api`, `optimizer`) are standalone and each has its own virtualenv.
+
+## Prerequisites
+
+- Node.js 20+ and pnpm (`corepack enable`)
+- Python 3.12
+- Docker Desktop
+
+## Getting started
+
+```sh
+cp .env.example .env
+pnpm install
+
+# Backing services (OSRM needs map data first, see infra/osrm/README.md)
+pnpm infra:up
+
+# Web + driver apps
+pnpm dev
+```
+
+API:
+
+```sh
+cd api
+python -m venv .venv
+.venv/Scripts/activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
+pip install -e ".[dev]"
+uvicorn app.main:app --reload --port 8000
+pytest
+```
+
+Optimizer:
+
+```sh
+cd optimizer
+python -m venv .venv
+.venv/Scripts/activate
+pip install -e ".[dev]"
+pytest
+```
+
+## Ports
+
+| Service | Port |
+|---|---|
+| Web | 3000 |
+| API | 8000 |
+| Expo dev server | 8081 |
+| PostGIS | 5432 |
+| Redis | 6379 |
+| OSRM | 5000 |
+
+## Adding shadcn/ui components
+
+```sh
+cd apps/web
+pnpm dlx shadcn@latest add card dialog table
+```

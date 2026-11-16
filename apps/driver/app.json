@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "RouteWise Driver",
+    "slug": "routewise-driver",
+    "scheme": "routewise-driver",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.routewise.driver"
+    },
+    "android": {
+      "package": "com.routewise.driver"
+    },
+    "plugins": ["expo-router"],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
