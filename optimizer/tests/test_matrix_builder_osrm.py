@@ -17,8 +17,8 @@ def _delhi_points(n: int, seed: int = 7) -> list[LatLng]:
 
 
 def test_small_matrix_matches_direct_table_call(osrm_url: str) -> None:
-    # Connaught Place, Gurugram, Faridabad. (Not Noida/Ghaziabad: they're in Uttar Pradesh,
-    # which the northern-zone extract doesn't include.)
+    # Connaught Place, Gurugram, Faridabad. (Coverage of UP, e.g. Noida, is checked separately
+    # in test_osrm_coverage.py.)
     pts = [LatLng(28.6139, 77.2090), LatLng(28.4595, 77.0266), LatLng(28.4089, 77.3178)]
 
     m = build_matrix(pts, osrm_url)
