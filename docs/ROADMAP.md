@@ -40,8 +40,9 @@ work (see [CLAUDE.md](../CLAUDE.md)).
 - **Built for real field conditions.** The driver app must work on low-end Android phones (2–3 GB
   RAM) over patchy 3G/4G. Writes queue offline and sync later. Screens should not need much
   typing.
-- **The optimizer is a library, not a service.** `optimizer` stays pure Python with no I/O. The
-  API (or a worker) gets distance matrices from OSRM, calls the solver, and saves the results.
+- **The optimizer is a library, not a service.** Its solver code is pure Python with no I/O.
+  `matrix_builder` is the one module that calls OSRM, through HTTP access the caller passes in.
+  The API (or a worker) builds the matrix, calls the solver, and saves the results.
 - **Data protection.** Follow the DPDP Act 2023. Keep personal and location data in India-region
   hosting. Retention limits on GPS traces can be configured per tenant.
 - **Every change ships with tests.** Unit tests cover solver logic. Integration tests run the API
