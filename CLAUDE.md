@@ -28,6 +28,8 @@ Guidance for Claude Code when working in this repo.
 - `pnpm --filter @routewise/web <script>` targets one workspace
 - `pnpm infra:up` / `pnpm infra:down` start and stop the Docker services
 - In `api/` or `optimizer/`: `pip install -e ".[dev]"`, then `pytest` and `ruff check .`
+- `pnpm osrm:prepare` downloads and prepares the OSRM map data (see `infra/osrm/README.md`).
+  Tests marked `osrm` need it running and are skipped otherwise, including in CI.
 
 ## Conventions
 
