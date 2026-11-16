@@ -23,3 +23,4 @@ target-version = "py312"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["osrm: needs a running OSRM server; skipped when it is not reachable"]
