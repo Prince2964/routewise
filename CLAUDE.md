@@ -2,6 +2,11 @@
 
 Guidance for Claude Code when working in this repo.
 
+## Before and during every task
+
+- Always read [docs/ROADMAP.md](docs/ROADMAP.md) and the GitHub issue before starting work.
+- Always write and run tests.
+
 ## Structure
 
 - pnpm + Turborepo monorepo. JS workspaces are `apps/*` and `packages/*` only.
