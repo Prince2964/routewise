@@ -73,8 +73,9 @@ of them.
 - The 200-stop / 10-vehicle Delhi NCR benchmark solves in under 30 s, with at least 15% fewer
   km than the nearest-neighbour baseline.
 - OSRM's `/table` API returns a matrix for Delhi NCR from the Dockerized setup.
-- CI runs on every PR and blocks merging when tests fail.
-- ADRs are written for tenancy and hosting region.
+- CI runs on every PR; merge only when green (manual rule until a paid plan enables branch
+  protection).
+- ADRs for tenancy and hosting region: moved to Phase 1 (#9 and #20).
 - *Stretch goal:* 500 stops / 20 vehicles under the same time and distance targets.
 
 ## Phase 1: MVP, last-mile delivery

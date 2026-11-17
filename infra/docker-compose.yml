@@ -6,17 +6,22 @@
 name: routewise
 
 services:
+  # Postgres 16 with PostGIS and TimescaleDB. Keep the tag in sync with the api job in
+  # .github/workflows/ci.yml. Pinned to a build (-rNNN): the short tags are republished.
   postgres:
-    image: postgis/postgis:16-3.4
+    image: timescale/timescaledb-ha:pg16.15-ts2.32.0-r599.1
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-routewise}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-routewise}
       POSTGRES_DB: ${POSTGRES_DB:-routewise}
+      # Don't send usage telemetry to Timescale (applied when the volume is first created).
+      TIMESCALEDB_TELEMETRY: "off"
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # This image keeps its data under /home/postgres/pgdata (not /var/lib/postgresql/data).
+      - pgdata-ts:/home/postgres/pgdata
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -76,5 +81,5 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  pgdata-ts:
   redisdata:

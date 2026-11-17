@@ -22,12 +22,14 @@ def live_client(live_settings, monkeypatch):
     @router.get("/org")
     async def org(session: DbSession) -> dict:
         # What #9 will do for RLS: a transaction-local setting.
-        await session.execute(text("SELECT set_config('app.org_id', '42', true)"))
-        return {"org": await session.scalar(text("SELECT current_setting('app.org_id', true)"))}
+        await session.execute(text("SELECT set_config('app.current_org_id', '42', true)"))
+        return {
+            "org": await session.scalar(text("SELECT current_setting('app.current_org_id', true)"))
+        }
 
     @router.get("/org-unset")
     async def org_unset(session: DbSession) -> dict:
-        value = await session.scalar(text("SELECT current_setting('app.org_id', true)"))
+        value = await session.scalar(text("SELECT current_setting('app.current_org_id', true)"))
         return {"org": value or None}
 
     @router.post("/write")
@@ -44,10 +46,6 @@ def live_client(live_settings, monkeypatch):
     async def values(session: DbSession) -> dict:
         rows = await session.execute(text("SELECT v FROM _api_skeleton_test ORDER BY v"))
         return {"values": [r[0] for r in rows]}
-
-    @router.get("/postgis")
-    async def postgis(session: DbSession) -> dict:
-        return {"version": await session.scalar(text("SELECT postgis_version()"))}
 
     monkeypatch.setattr(v1, "ROUTERS", [router])
     with TestClient(create_app(live_settings), raise_server_exceptions=False) as c:
@@ -69,10 +67,6 @@ def test_ready_with_real_services(live_client) -> None:
     assert res.status_code == 200, res.text
     checks = res.json()["checks"]
     assert {k: v["status"] for k, v in checks.items()} == {"database": "ok", "redis": "ok"}
-
-
-def test_database_is_postgis(live_client) -> None:
-    assert live_client.get("/v1/postgis").json()["version"]
 
 
 def test_ready_reports_an_unreachable_database(live_settings) -> None:

@@ -6,7 +6,7 @@ Postgres or Redis is down; GET /ready reports that.
 
 `get_session` gives each request one AsyncSession inside one transaction: committed if the
 endpoint returns, rolled back if it raises. Tenant scoping (#9) hooks in right after the
-transaction begins, e.g. `SET LOCAL app.org_id = ...`, which lasts exactly as long as that
+transaction begins, e.g. `SET LOCAL app.current_org_id = ...`, which lasts exactly as long as that
 transaction.
 """
 
@@ -64,7 +64,7 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     """One session and one transaction per request."""
     async with get_resources(request).sessions() as session, session.begin():
         # #9: tenant scoping goes here, inside the transaction, e.g.
-        #   await session.execute(text("SELECT set_config('app.org_id', :org, true)"), ...)
+        #   await session.execute(text("SELECT set_config('app.current_org_id', :org, true)"), ...)
         yield session
 
 

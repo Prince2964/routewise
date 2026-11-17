@@ -32,7 +32,9 @@ Guidance for Claude Code when working in this repo.
   calls it. Solver modules (`vrptw.py`, `checks.py`) do no I/O. `matrix_builder.py` is the only
   module that makes network calls (to OSRM), through an injected `fetch` callable so tests can
   fake it. See "Solver" below.
-- `infra/docker-compose.yml`: PostGIS, Redis, OSRM. OSRM data lives in `infra/osrm/data` (git-ignored).
+- `infra/docker-compose.yml`: Postgres 16 with PostGIS and TimescaleDB (`timescale/timescaledb-ha`,
+  pinned to the same tag as the `python (api)` CI job; change both together), Redis, OSRM. OSRM
+  data lives in `infra/osrm/data` (git-ignored).
 
 ## Commands
 
@@ -47,6 +49,9 @@ Guidance for Claude Code when working in this repo.
 - `pnpm osrm:prepare` downloads and prepares the OSRM map data for the Delhi NCR region (see
   `infra/osrm/README.md`). Tests marked `osrm` need it running and are skipped otherwise,
   including in CI.
+- In `api/`: `alembic upgrade head` migrates the database in `DATABASE_URL`. After changing
+  `app/db/models.py`, run `alembic revision --autogenerate -m "..."` and review the result;
+  `tests/test_db_schema.py` fails if the models and the migrations disagree.
 - In `api/`: tests marked `integration` need Postgres and Redis (`pnpm infra:up`). They are
   skipped when those are down, but CI sets `REQUIRE_INTEGRATION=1` so they always run there.
 - `Invoke-Pester infra` tests the PowerShell infra scripts (Pester 5+); these run in CI.
@@ -85,6 +90,15 @@ Guidance for Claude Code when working in this repo.
   (Pydantic). Change both together. JSON uses camelCase on the wire.
 - Coordinates are WGS84 and ordered `{ lat, lng }` in app code. OSRM and PostGIS use lng,lat order,
   so convert at the boundary.
+- **Money is integer paise** (`bigint` in Postgres, `int` in Python, `number` typed as `Paise` in
+  `packages/shared`), never floats or rupees. Name columns and fields `*_paise` / `*Paise`.
+  Convert to rupees only for display.
+- **Database:** models live in `api/app/db/models.py`, and every schema change is an Alembic
+  migration in `api/migrations/`. Migrations never import app models (copy any constants they
+  need). Every tenant table has `org_id NOT NULL`. References between tenant rows use
+  `same_org_fk` (`(org_id, x_id)` -> `(org_id, id)`), so a row can't point at another org's row.
+  Statuses are `text` + `CHECK`, not Postgres enums. Locations are `geography(Point, 4326)` with a
+  GiST index. Clock times are seconds since midnight; distances are meters.
 - Never commit `.env`. Add new variables to `.env.example` with a safe default.
 - Add shadcn components with the CLI (`pnpm dlx shadcn@latest add <name>` in `apps/web`) instead of
   writing them by hand.

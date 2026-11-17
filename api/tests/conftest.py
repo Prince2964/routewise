@@ -1,11 +1,17 @@
+import argparse
 import asyncio
 import os
 import socket
 import sys
+import uuid
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from urllib.parse import urlsplit
 
+import psycopg
 import pytest
+from alembic import command
+from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 
 from app.config import Settings, load_settings
@@ -84,3 +90,59 @@ def live_settings() -> Settings:
             pytest.fail(message)
         pytest.skip(message)
     return settings
+
+
+# ------------------------------------------------------------------ database (migrations)
+
+API_DIR = Path(__file__).resolve().parents[1]
+
+
+def sync_url(url: str) -> str:
+    """SQLAlchemy URL -> libpq URL for psycopg.connect."""
+    return url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
+def alembic_config(url: str) -> AlembicConfig:
+    cfg = AlembicConfig(str(API_DIR / "alembic.ini"))
+    cfg.cmd_opts = argparse.Namespace(x=[f"url={url}"])
+    cfg.attributes["configure_logging"] = False
+    return cfg
+
+
+@pytest.fixture(scope="session")
+def make_database(live_settings) -> Iterator[Callable[[], str]]:
+    """make_database() -> URL of a new, empty database on the live server (dropped at the end
+    of the session). Keeps tests away from the dev database."""
+    base = str(live_settings.database_url)
+    admin_url = sync_url(base).rsplit("/", 1)[0] + "/postgres"
+    created: list[str] = []
+
+    def make() -> str:
+        name = f"rw_test_{uuid.uuid4().hex[:12]}"
+        with psycopg.connect(admin_url, autocommit=True) as conn:
+            conn.execute(f'CREATE DATABASE "{name}"')
+        created.append(name)
+        return base.rsplit("/", 1)[0] + "/" + name
+
+    yield make
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        for name in created:
+            conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+@pytest.fixture(scope="session")
+def migrated_db(make_database) -> str:
+    """URL of a database migrated to head, shared by the session (tests roll back)."""
+    url = make_database()
+    command.upgrade(alembic_config(url), "head")
+    return url
+
+
+@pytest.fixture
+def db(migrated_db) -> Iterator[psycopg.Connection]:
+    """A connection inside a transaction that is rolled back after the test."""
+    with psycopg.connect(sync_url(migrated_db)) as conn:
+        try:
+            yield conn
+        finally:
+            conn.rollback()
