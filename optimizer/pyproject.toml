@@ -17,10 +17,16 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["routewise_optimizer*"]
 
+[tool.setuptools.package-data]
+"routewise_optimizer.bench" = ["data/*.json", "data/*.json.gz"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["osrm: needs a running OSRM server; skipped when it is not reachable"]
+markers = [
+  "osrm: needs a running OSRM server; skipped when it is not reachable",
+  "bench: runs the full 200-stop benchmark (~15 s); deselect with -m 'not bench'",
+]

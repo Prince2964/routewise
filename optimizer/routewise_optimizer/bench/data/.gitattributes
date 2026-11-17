@@ -1,0 +1,3 @@
+# The saved OSRM matrix must never get line-ending conversion; the dataset stays LF.
+*.gz binary
+*.json text eol=lf

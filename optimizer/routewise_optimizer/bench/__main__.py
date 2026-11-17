@@ -1,0 +1,181 @@
+"""`python -m routewise_optimizer.bench`: OR-Tools CVRPTW vs nearest neighbour on Delhi NCR.
+
+By default it uses the committed 200-stop dataset and its saved OSRM matrix, so it runs without
+OSRM. `--stops/--vehicles/--seed` generate a dataset on the fly (matrix from OSRM by default).
+`--write-data` regenerates the committed dataset and its matrix (needs OSRM).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from typing import Any
+
+from routewise_optimizer.bench import dataset as ds
+from routewise_optimizer.bench import matrix as mx
+from routewise_optimizer.bench.baseline import nearest_neighbour
+from routewise_optimizer.checks import check_solution
+from routewise_optimizer.matrix_builder import Matrix
+from routewise_optimizer.vrptw import (
+    FIRST_SOLUTION_STRATEGIES,
+    METAHEURISTICS,
+    SolveOptions,
+    VrpProblem,
+    VrpSolution,
+    solve,
+)
+
+DEFAULT_TIME_LIMIT_S = 20.0
+
+
+def _summary(method: str, problem: VrpProblem, sol: VrpSolution) -> dict[str, Any]:
+    return {
+        "method": method,
+        "status": sol.status,
+        "solve_time_s": round(sol.solve_time_s, 3),
+        "total_km": round(sol.total_distance_m / 1000, 1),
+        "total_distance_m": sol.total_distance_m,
+        "vehicles_used": sol.vehicles_used,
+        "unserved": len(sol.dropped),
+        "violations": check_solution(problem, sol),
+    }
+
+
+def run(dataset: dict[str, Any], m: Matrix, options: SolveOptions) -> dict[str, Any]:
+    """Solve the dataset with both methods on the same matrix and compare them."""
+    problem = ds.to_problem(dataset, m.distance_m, m.duration_s, options)
+    baseline = _summary("nearest neighbour", problem, nearest_neighbour(problem))
+    solver = _summary("OR-Tools CVRPTW", problem, solve(problem))
+    nn_m = baseline["total_distance_m"]
+    return {
+        "dataset": dataset["name"],
+        "stops": len(dataset["stops"]),
+        "vehicles": len(dataset["vehicles"]),
+        "matrix": m.source,
+        "options": {
+            "time_limit_s": options.time_limit_s,
+            "first_solution": options.first_solution,
+            "metaheuristic": options.metaheuristic,
+        },
+        "baseline": baseline,
+        "solver": solver,
+        "saving_pct": round(100 * (1 - solver["total_distance_m"] / nn_m), 1) if nn_m else None,
+        # A km saving only counts if the solver didn't get it by leaving more stops unserved.
+        "serves_at_least_as_many": solver["unserved"] <= baseline["unserved"],
+    }
+
+
+def format_report(r: dict[str, Any]) -> str:
+    o = r["options"]
+    lines = [
+        (
+            f"Delhi NCR benchmark: {r['dataset']} ({r['stops']} stops, "
+            f"{r['vehicles']} vehicles), {r['matrix']} matrix"
+        ),
+        f"Solver: {o['first_solution']} + {o['metaheuristic']}, time limit {o['time_limit_s']:g} s",
+        "",
+        f"{'method':<20}{'time (s)':>10}{'total km':>11}{'vehicles':>10}{'unserved':>10}  check",
+    ]
+    for row in (r["baseline"], r["solver"]):
+        check = "ok" if not row["violations"] and row["status"] == "ok" else "FAIL"
+        lines.append(
+            f"{row['method']:<20}{row['solve_time_s']:>10.2f}{row['total_km']:>11.1f}"
+            f"{row['vehicles_used']:>10}{row['unserved']:>10}  {check}"
+        )
+    lines.append("")
+    if r["saving_pct"] is not None:
+        stops_note = (
+            "while serving at least as many stops"
+            if r["serves_at_least_as_many"]
+            else "BUT it leaves more stops unserved, so the comparison doesn't hold"
+        )
+        lines.append(
+            f"Solver uses {r['saving_pct']:.1f}% fewer km than nearest neighbour, {stops_note}."
+        )
+    for row in (r["baseline"], r["solver"]):
+        for v in row["violations"][:10]:
+            lines.append(f"{row['method']}: {v}")
+    return "\n".join(lines)
+
+
+def _parser() -> argparse.ArgumentParser:
+    a = argparse.ArgumentParser(prog="python -m routewise_optimizer.bench", description=__doc__)
+    a.add_argument("--time-limit", type=float, default=DEFAULT_TIME_LIMIT_S, help="solver seconds")
+    a.add_argument(
+        "--first-solution", default=SolveOptions.first_solution, choices=FIRST_SOLUTION_STRATEGIES
+    )
+    a.add_argument("--metaheuristic", default=SolveOptions.metaheuristic, choices=METAHEURISTICS)
+    a.add_argument("--stops", type=int, help="generate a dataset with this many stops")
+    a.add_argument("--vehicles", type=int, help="generate a dataset with this many vehicles")
+    a.add_argument("--seed", type=int, help="generate a dataset with this seed")
+    a.add_argument(
+        "--matrix",
+        choices=("saved", "osrm", "haversine"),
+        help="saved: the committed OSRM matrix (default for the committed dataset); "
+        "osrm: build live (default for generated datasets); haversine: estimate",
+    )
+    a.add_argument("--osrm-url", default=mx.DEFAULT_OSRM_URL)
+    a.add_argument("--json", action="store_true", help="print the results as JSON")
+    a.add_argument(
+        "--write-data",
+        action="store_true",
+        help="regenerate the committed dataset and its OSRM matrix, then exit",
+    )
+    return a
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+
+    if args.write_data:
+        dataset = ds.generate()
+        m = mx.build(dataset, args.osrm_url)
+        if m.source != "osrm":
+            print(f"OSRM not reachable at {args.osrm_url}; nothing written", file=sys.stderr)
+            return 2
+        print(ds.save(dataset))
+        print(mx.save(dataset, m))
+        return 0
+
+    generated = any(x is not None for x in (args.stops, args.vehicles, args.seed))
+    if generated:
+        dataset = ds.generate(
+            seed=ds.DEFAULT_SEED if args.seed is None else args.seed,
+            n_stops=args.stops or ds.DEFAULT_STOPS,
+            n_vehicles=args.vehicles or ds.DEFAULT_VEHICLES,
+        )
+    else:
+        dataset = ds.load()
+
+    source = args.matrix or ("osrm" if generated else "saved")
+    if source == "saved":
+        if generated:
+            print("--matrix saved only works with the committed dataset", file=sys.stderr)
+            return 2
+        m = mx.load(dataset)
+    else:
+        m = mx.build(dataset, args.osrm_url if source == "osrm" else None)
+        if source == "osrm" and m.source != "osrm":
+            print(
+                f"warning: OSRM not reachable at {args.osrm_url}; using haversine", file=sys.stderr
+            )
+
+    options = SolveOptions(
+        time_limit_s=args.time_limit,
+        first_solution=args.first_solution,
+        metaheuristic=args.metaheuristic,
+    )
+    result = run(dataset, m, options)
+    print(json.dumps(result, indent=2) if args.json else format_report(result))
+
+    ok = all(
+        not row["violations"] and row["status"] == "ok"
+        for row in (result["baseline"], result["solver"])
+    )
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
