@@ -78,3 +78,58 @@ export type ApiError = {
     details?: ApiErrorDetail[];
   };
 };
+
+// --- Auth (#8) -------------------------------------------------------------
+
+export type Role = "org_admin" | "dispatcher" | "driver";
+
+/** POST /v1/auth/login */
+export type LoginRequest = { email: string; password: string };
+
+/** POST /v1/auth/otp/request. Any common format; India (+91) is the default country. */
+export type OtpRequest = { phone: string };
+
+/** 202 from /v1/auth/otp/request: the same whether or not the phone belongs to a driver. */
+export type OtpRequestResponse = { expiresInS: number; retryAfterS: number };
+
+/** POST /v1/auth/otp/verify */
+export type OtpVerifyRequest = { phone: string; code: string };
+
+/** POST /v1/auth/refresh and /v1/auth/logout */
+export type RefreshRequest = { refreshToken: string };
+
+export type User = {
+  id: string;
+  orgId: string;
+  name: string;
+  role: Role;
+  email: string | null;
+  /** E.164, e.g. "+919876543210" */
+  phone: string | null;
+};
+
+/** Login, OTP verify and refresh. Every refresh returns a new refreshToken: store it. */
+export type AuthResponse = {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: "bearer";
+  /** Seconds until accessToken expires; refresh before then (401 "token_expired" after). */
+  expiresIn: number;
+  user: User;
+};
+
+export type Org = { id: string; name: string; slug: string; timezone: string };
+
+/** GET /v1/me */
+export type MeResponse = { user: User; org: Org };
+
+/** GET /v1/users (Org Admin) */
+export type UserListItem = User & { isActive: boolean; lastLoginAt: string | null };
+
+/** GET /v1/driver/me (Driver) */
+export type DriverMeResponse = {
+  id: string;
+  name: string;
+  phone: string | null;
+  defaultVehicle: { id: string; name: string; registrationNumber: string | null } | null;
+};

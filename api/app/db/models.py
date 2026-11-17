@@ -19,6 +19,7 @@ from sqlalchemy import (
     Float,
     Index,
     Integer,
+    LargeBinary,
     SmallInteger,
     Text,
     UniqueConstraint,
@@ -368,6 +369,31 @@ class GpsPing(TenantMixin, Base):
         Index("ix_gps_pings_vehicle_id_time", "vehicle_id", text("time DESC")),
         Index("ix_gps_pings_route_id_time", "route_id", text("time DESC")),
         gist("gps_pings", "location"),
+    )
+
+
+# --------------------------------------------------------------------------- auth
+
+
+class RefreshToken(IdMixin, TenantMixin, TimestampMixin, Base):
+    """One refresh token. Only its SHA-256 hash is stored. Every refresh retires the presented
+    token (replaced_at) and issues a new one in the same family (one family per login).
+    Presenting a retired token after the grace window revokes the whole family."""
+
+    __tablename__ = "refresh_tokens"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    family_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    user_agent: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        tenant_parent_unique("refresh_tokens"),
+        same_org_fk("user_id", "users", ondelete="CASCADE"),
+        CheckConstraint("octet_length(token_hash) = 32", name="token_hash"),
     )
 
 

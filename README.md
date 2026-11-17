@@ -47,6 +47,8 @@ python -m venv .venv
 .venv/Scripts/activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
 pip install -e ".[dev]"
 alembic upgrade head          # create / update the schema
+python -m app.cli create-org --name "Demo" --slug demo --admin-name Asha --admin-email asha@demo.in
+python -m app.cli create-user --org demo --role driver --name Ravi --phone 9876543210
 python -m app --reload       # http://localhost:8000/docs
 pytest
 ```

@@ -12,7 +12,7 @@ pytestmark = pytest.mark.integration
 
 ALL_TABLES = {
     "orgs", "users", "depots", "vehicles", "drivers", "addresses", "orders", "plans",
-    "routes", "route_stops", "pod", "gps_pings",
+    "routes", "route_stops", "pod", "gps_pings", "refresh_tokens",
 }  # fmt: skip
 # Spatial columns: table -> column, all geography(Point, 4326).
 SPATIAL = {("depots", "location"), ("addresses", "location"), ("pod", "location"),
