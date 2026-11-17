@@ -3,7 +3,8 @@
 This is the only module in `routewise_optimizer` that does network I/O. HTTP access goes
 through the `fetch` callable, so tests (and callers with their own HTTP stack) can replace it.
 
-All outputs are integers (meters, seconds) because OR-Tools needs integer arc costs.
+All outputs are integers (meters, seconds) because OR-Tools needs integer arc costs; the
+conversion goes through `routewise_optimizer.units`.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
+
+from routewise_optimizer.units import to_meters, to_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +67,7 @@ def haversine_m(a: LatLng, b: LatLng) -> float:
 def _estimate(a: LatLng, b: LatLng, detour_factor: float, avg_speed_kmh: float) -> tuple[int, int]:
     """Estimated road (distance_m, duration_s) between two points."""
     dist = haversine_m(a, b) * detour_factor
-    return round(dist), round(dist / (avg_speed_kmh / 3.6))
+    return to_meters(dist), to_seconds(dist / (avg_speed_kmh / 3.6))
 
 
 def haversine_matrix(
@@ -128,7 +131,22 @@ def _checked_table(body: Mapping[str, Any], rows: int, cols: int) -> Mapping[str
 
 
 def _ranges(n: int, size: int) -> list[range]:
-    return [range(start, min(start + size, n)) for start in range(0, n, size)]
+    """Split 0..n into the fewest blocks of at most `size`, with sizes as equal as possible.
+
+    E.g. 201 points in blocks of 100 -> 67, 67, 67 instead of 100, 100, 1, avoiding tiny
+    leftover requests. (A 1-point block can still occur with very small `size`; the caller
+    never sends one on its own, because OSRM rejects a table with a single coordinate.)
+    """
+    if n == 0:
+        return []
+    k = -(-n // size)  # ceil(n / size)
+    base, extra = divmod(n, k)
+    out, start = [], 0
+    for b in range(k):
+        end = start + base + (1 if b < extra else 0)
+        out.append(range(start, end))
+        start = end
+    return out
 
 
 def _osrm_matrix(
@@ -144,8 +162,15 @@ def _osrm_matrix(
     n = len(points)
     dist: list[list[int]] = [[0] * n for _ in range(n)]
     dur: list[list[int]] = [[0] * n for _ in range(n)]
-    snap: list[float] = [0.0] * n
-    blocks = [(s, d) for s in _ranges(n, block_size) for d in _ranges(n, block_size)]
+    snap: list[float | None] = [None] * n
+    # Skip 1-point diagonal blocks: OSRM rejects a single-coordinate table, and the only cell
+    # (a point to itself) is 0 anyway. With n >= 2 each point is still a source in another block.
+    blocks = [
+        (s, d)
+        for s in _ranges(n, block_size)
+        for d in _ranges(n, block_size)
+        if not (s == d and len(s) == 1)
+    ]
 
     def run(block: tuple[range, range]) -> tuple[range, range, Mapping[str, Any]]:
         src, dst = block
@@ -166,13 +191,15 @@ def _osrm_matrix(
                 if d is None or t is None:  # OSRM found no route between this pair
                     d, t = _estimate(points[i], points[j], detour_factor, avg_speed_kmh)
                     filled += 1
-                dist[i][j], dur[i][j] = round(d), round(t)
+                dist[i][j], dur[i][j] = to_meters(d), to_seconds(t)
         sources = body.get("sources")
-        # Each point is a source in exactly one diagonal block; read its snap distance there.
-        if src == dst and isinstance(sources, list) and len(sources) == len(src):
+        # Snap distance depends only on the point, so take it from the first block where the
+        # point is a source.
+        if isinstance(sources, list) and len(sources) == len(src):
             for bi, i in enumerate(src):
                 wp = sources[bi]
-                snap[i] = float(wp.get("distance") or 0.0) if isinstance(wp, Mapping) else 0.0
+                if snap[i] is None and isinstance(wp, Mapping):
+                    snap[i] = float(wp.get("distance") or 0.0)
 
     if filled:
         logger.warning(
@@ -180,7 +207,12 @@ def _osrm_matrix(
             filled,
             n * (n - 1),
         )
-    return Matrix(distance_m=dist, duration_s=dur, source="osrm", snap_distance_m=snap)
+    return Matrix(
+        distance_m=dist,
+        duration_s=dur,
+        source="osrm",
+        snap_distance_m=[0.0 if d is None else d for d in snap],
+    )
 
 
 # --------------------------------------------------------------------------- public API
