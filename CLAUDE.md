@@ -16,7 +16,18 @@ Guidance for Claude Code when working in this repo.
   reads must be prefixed `EXPO_PUBLIC_`.
 - `packages/shared`: raw TypeScript, no build step. Consumed via `workspace:*`. Next compiles it
   through `transpilePackages`.
-- `api`: FastAPI on Python 3.12. Settings live in `app/config.py` (pydantic-settings, reads `.env`).
+- `api`: FastAPI on Python 3.12, built by `create_app()` in `app/main.py`.
+  - **Settings:** in `app/config.py` (pydantic-settings, reads `.env`), validated at startup.
+  - **Routes:** feature routers go in `app/api/v1/` and are added to `ROUTERS` there; they are served
+    under `/v1`. `/health` and `/ready` stay unversioned.
+  - **Errors:** raise `app.errors.AppError` (or `HTTPException`). Every error returns
+    `{"error": {code, message, requestId, details?}}`, the same as `ApiError` in `packages/shared`.
+  - **Logging:** `app.log.get_logger(__name__)` (structlog). Lines are JSON and carry the request ID.
+  - **Database:** endpoints take `DbSession` from `app.deps`: one async session in one transaction
+    per request, committed on success and rolled back on error. Tenant scoping (#9) goes in
+    `get_session`.
+  - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
+    selector event loop). `api/Dockerfile` builds the image.
 - `optimizer`: Python library around OR-Tools (`routewise_optimizer`), with no web framework; the API
   calls it. Solver modules (`vrptw.py`, `checks.py`) do no I/O. `matrix_builder.py` is the only
   module that makes network calls (to OSRM), through an injected `fetch` callable so tests can
@@ -36,6 +47,8 @@ Guidance for Claude Code when working in this repo.
 - `pnpm osrm:prepare` downloads and prepares the OSRM map data for the Delhi NCR region (see
   `infra/osrm/README.md`). Tests marked `osrm` need it running and are skipped otherwise,
   including in CI.
+- In `api/`: tests marked `integration` need Postgres and Redis (`pnpm infra:up`). They are
+  skipped when those are down, but CI sets `REQUIRE_INTEGRATION=1` so they always run there.
 - `Invoke-Pester infra` tests the PowerShell infra scripts (Pester 5+); these run in CI.
 
 ## Solver (`optimizer/routewise_optimizer`)
