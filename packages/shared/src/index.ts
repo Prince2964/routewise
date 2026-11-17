@@ -39,3 +39,36 @@ export type HealthResponse = {
   status: "ok";
   version: string;
 };
+
+export type CheckResult = {
+  status: "ok" | "error";
+  durationMs: number;
+  /** Exception type or "timeout"; never connection details. */
+  error?: string;
+};
+
+/** GET /ready: 200 when every check passes, 503 otherwise. */
+export type ReadyResponse = {
+  status: "ok" | "unavailable";
+  checks: Record<string, CheckResult>;
+};
+
+export type ApiErrorDetail = {
+  /** Where the problem is, e.g. ["body", "stops", "0", "lat"]. */
+  loc: string[];
+  message: string;
+  type: string;
+};
+
+/** The body of every error response from the API. */
+export type ApiError = {
+  error: {
+    /** Stable, machine-readable, e.g. "not_found", "validation_error". */
+    code: string;
+    message: string;
+    /** Same as the X-Request-ID response header; quote it when reporting a problem. */
+    requestId: string | null;
+    /** Only for validation errors: one entry per invalid field. */
+    details?: ApiErrorDetail[];
+  };
+};

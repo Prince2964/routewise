@@ -53,6 +53,28 @@ services:
     volumes:
       - ./osrm/data:/data
 
+  # The API in Docker, opt-in (developers usually run `python -m app` instead):
+  #   docker compose --env-file .env -f infra/docker-compose.yml --profile api up -d --build
+  api:
+    profiles: ["api"]
+    build: ../api
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-routewise}:${POSTGRES_PASSWORD:-routewise}@postgres:5432/${POSTGRES_DB:-routewise}
+      REDIS_URL: redis://redis:6379/0
+      OSRM_URL: http://osrm:5000
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:
