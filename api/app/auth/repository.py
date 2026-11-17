@@ -1,8 +1,9 @@
 """Every database query auth needs, in one place.
 
-These lookups run before the org is known (login by email, OTP by phone, refresh by token
-hash), so once RLS is on (#9) they must go through one narrowly scoped SECURITY DEFINER
-function or role. Keep them here so #9 can change how they run without touching endpoints.
+Login by email, OTP by phone and refresh/logout by token hash run before the org is known, and
+row-level security hides every tenant row until it is. Each of them first calls a SECURITY
+DEFINER lookup (migration 0003, owned by routewise_auth) that returns only (id, org_id), then
+scopes the transaction to that org with set_org and does everything else under normal RLS.
 """
 
 from __future__ import annotations
@@ -12,21 +13,35 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.tokens import hash_refresh_token, new_refresh_token
 from app.db.models import RefreshToken, User
+from app.deps import set_org
+
+
+async def _lookup(
+    session: AsyncSession, function: str, arg: object
+) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """(id, org_id) from a pre-org lookup function; scopes the transaction to that org."""
+    row = (
+        await session.execute(text(f"SELECT id, org_id FROM {function}(:arg)"), {"arg": arg})
+    ).first()
+    if row is None:
+        return None
+    await set_org(session, row.org_id)
+    return row.id, row.org_id
 
 
 async def user_by_email(session: AsyncSession, email: str) -> User | None:
-    return await session.scalar(select(User).where(User.email == email.strip().lower()))
+    found = await _lookup(session, "auth_find_user_by_email", email.strip().lower())
+    return await session.get(User, found[0]) if found else None
 
 
 async def active_driver_by_phone(session: AsyncSession, phone: str) -> User | None:
-    return await session.scalar(
-        select(User).where(User.phone == phone, User.role == "driver", User.is_active)
-    )
+    found = await _lookup(session, "auth_find_active_driver_by_phone", phone)
+    return await session.get(User, found[0]) if found else None
 
 
 async def user_by_id(session: AsyncSession, user_id: uuid.UUID) -> User | None:
@@ -97,10 +112,13 @@ async def rotate_refresh_token(
 
     For REUSED the family is revoked in this transaction: the caller must commit it (return a
     response rather than raise)."""
-    row = await session.scalar(
-        select(RefreshToken)
-        .where(RefreshToken.token_hash == hash_refresh_token(raw))
-        .with_for_update()
+    found = await _lookup(session, "auth_find_refresh_token", hash_refresh_token(raw))
+    row = (
+        await session.scalar(
+            select(RefreshToken).where(RefreshToken.id == found[0]).with_for_update()
+        )
+        if found
+        else None
     )
     if row is None or row.revoked_at is not None or row.expires_at <= now:
         return Rotation(RotateResult.INVALID)
@@ -140,8 +158,11 @@ async def revoke_family(session: AsyncSession, family_id: uuid.UUID, now: dateti
 
 async def revoke_by_token(session: AsyncSession, raw: str, now: datetime) -> bool:
     """Logout: revoke the family the token belongs to. False if the token is unknown."""
-    family = await session.scalar(
-        select(RefreshToken.family_id).where(RefreshToken.token_hash == hash_refresh_token(raw))
+    found = await _lookup(session, "auth_find_refresh_token", hash_refresh_token(raw))
+    family = (
+        await session.scalar(select(RefreshToken.family_id).where(RefreshToken.id == found[0]))
+        if found
+        else None
     )
     if family is None:
         return False
@@ -151,7 +172,8 @@ async def revoke_by_token(session: AsyncSession, raw: str, now: datetime) -> boo
 
 async def revoke_all_for_user(session: AsyncSession, user_id: uuid.UUID, now: datetime) -> int:
     """Revoke every refresh token the user has (call when a user is deactivated, #10).
-    Access tokens already issued stay valid until they expire (at most access_token_ttl_s)."""
+    Access tokens already issued stay valid until they expire (at most access_token_ttl_s).
+    Runs in the caller's org-scoped session (an admin of the same org), so RLS applies."""
     result = await session.execute(
         update(RefreshToken)
         .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))

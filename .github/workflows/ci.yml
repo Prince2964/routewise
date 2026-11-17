@@ -70,7 +70,11 @@ jobs:
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
-      DATABASE_URL: postgresql+psycopg://routewise:routewise@localhost:5432/routewise
+      # The API connects as routewise_app (RLS applies); migrations as routewise_owner. Both
+      # roles are created by `python -m app.cli db-bootstrap` using the service's superuser.
+      DATABASE_URL: postgresql+psycopg://routewise_app:routewise_app@localhost:5432/routewise
+      MIGRATION_DATABASE_URL: postgresql+psycopg://routewise_owner:routewise_owner@localhost:5432/routewise
+      TEST_ADMIN_DATABASE_URL: postgresql://routewise:routewise@localhost:5432/postgres
       REDIS_URL: redis://localhost:6379/0
       # Integration tests fail instead of skipping if the services are missing.
       REQUIRE_INTEGRATION: "1"
@@ -89,6 +93,9 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      - name: Bootstrap the database (roles, extensions, grants)
+        run: python -m app.cli db-bootstrap --admin-url "$TEST_ADMIN_DATABASE_URL"
+
       - name: Test
         run: pytest
 
@@ -98,8 +105,8 @@ jobs:
       - name: Smoke-test the image
         run: |
           # Migrations ship in the image; run them as a deploy would.
-          docker run --rm --network host -e DATABASE_URL routewise-api:ci alembic upgrade head
-          docker run -d --name api --network host             -e APP_ENV=test -e DATABASE_URL -e REDIS_URL routewise-api:ci
+          docker run --rm --network host -e MIGRATION_DATABASE_URL routewise-api:ci alembic upgrade head
+          docker run -d --name api --network host             -e APP_ENV=test -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci
           for _ in $(seq 1 30); do
             status=$(docker inspect -f '{{.State.Health.Status}}' api)
             [ "$status" = healthy ] && break

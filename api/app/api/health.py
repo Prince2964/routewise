@@ -27,10 +27,45 @@ router = APIRouter(tags=["health"])
 log = get_logger("app.health")
 
 
-def default_checks(resources: Resources) -> dict[str, Check]:
+class UnsafeDatabaseRole(RuntimeError):
+    """The API is connected as a role that would bypass row-level security."""
+
+
+ROLE_CHECK = text(
+    """
+    SELECT r.rolsuper, r.rolbypassrls,
+           EXISTS (SELECT 1 FROM pg_tables t
+                   WHERE t.schemaname = 'public' AND t.tableowner = current_user) AS owns_tables
+    FROM pg_roles r WHERE r.rolname = current_user
+    """
+)
+
+
+def role_problems(rolsuper: bool, rolbypassrls: bool, owns_tables: bool) -> list[str]:
+    return [
+        problem
+        for problem, bad in (
+            ("is a superuser", rolsuper),
+            ("has BYPASSRLS", rolbypassrls),
+            ("owns tables (owners can bypass RLS)", owns_tables),
+        )
+        if bad
+    ]
+
+
+def default_checks(resources: Resources, *, strict_role: bool = False) -> dict[str, Check]:
+    """`strict_role` (prod): the database check fails if the API's role would bypass RLS.
+    Otherwise that is only logged, so local tools can still connect as other roles."""
+
     async def database() -> None:
         async with resources.engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+            row = (await conn.execute(ROLE_CHECK)).one()
+        problems = role_problems(*row)
+        if problems:
+            message = "database role would bypass row-level security: " + ", ".join(problems)
+            if strict_role:
+                raise UnsafeDatabaseRole(message)
+            log.error(message)
 
     async def redis() -> None:
         await resources.redis.ping()

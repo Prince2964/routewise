@@ -32,6 +32,12 @@ Guidance for Claude Code when working in this repo.
     (`app/auth/sms.py`, one method per DLT template); dev uses the console sender, tests use
     `FakeSmsSender`. Phones are normalized with `app.phone.normalize_phone` (E.164, +91 default).
   - **Users:** no signup yet; create orgs and users with `python -m app.cli` (see its `--help`).
+  - **Tenancy (RLS):** read [docs/adr/0001-tenancy.md](docs/adr/0001-tenancy.md). The API
+    connects as `routewise_app`, so Postgres row-level security filters every query by
+    `app.current_org_id`. Endpoints take `TenantSession` (org from the token, set per
+    transaction). A query with no org set sees no rows. New tenant tables need
+    `ENABLE`/`FORCE ROW LEVEL SECURITY` and the `tenant_isolation` policy in their migration
+    (`tests/test_rls.py` fails otherwise) and a row in `build_tenant` there.
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
     selector event loop). `api/Dockerfile` builds the image.
 - `optimizer`: Python library around OR-Tools (`routewise_optimizer`), with no web framework; the API
@@ -55,7 +61,9 @@ Guidance for Claude Code when working in this repo.
 - `pnpm osrm:prepare` downloads and prepares the OSRM map data for the Delhi NCR region (see
   `infra/osrm/README.md`). Tests marked `osrm` need it running and are skipped otherwise,
   including in CI.
-- In `api/`: `alembic upgrade head` migrates the database in `DATABASE_URL`. After changing
+- In `api/`: `python -m app.cli db-bootstrap --admin-url <superuser URL>` creates the database
+  roles, the database, extensions and grants (idempotent). `alembic upgrade head` migrates the
+  database in `MIGRATION_DATABASE_URL` (the owner role). After changing
   `app/db/models.py`, run `alembic revision --autogenerate -m "..."` and review the result;
   `tests/test_db_schema.py` fails if the models and the migrations disagree.
 - In `api/`: tests marked `integration` need Postgres and Redis (`pnpm infra:up`). They are

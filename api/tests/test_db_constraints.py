@@ -1,96 +1,12 @@
 """Behaviour of constraints, defaults and triggers. Each test runs in a rolled-back transaction."""
 
-import uuid
-
 import psycopg
 import pytest
 from psycopg import errors
 
+from tests.seed import DELHI, Seed
+
 pytestmark = pytest.mark.integration
-
-DELHI = "SRID=4326;POINT(77.2090 28.6139)"
-
-
-class Seed:
-    """Insert helpers. Each returns the new row's id."""
-
-    def __init__(self, conn: psycopg.Connection) -> None:
-        self.conn = conn
-
-    def one(self, sql: str, *args: object) -> uuid.UUID:
-        return self.conn.execute(sql, args).fetchone()[0]
-
-    def org(self) -> uuid.UUID:
-        slug = f"org-{uuid.uuid4().hex[:8]}"
-        return self.one("INSERT INTO orgs (name, slug) VALUES ('Org', %s) RETURNING id", slug)
-
-    def depot(self, org: uuid.UUID) -> uuid.UUID:
-        return self.one(
-            "INSERT INTO depots (org_id, name, location) VALUES (%s, 'Okhla', %s) RETURNING id",
-            org,
-            DELHI,
-        )
-
-    def vehicle(self, org: uuid.UUID, depot: uuid.UUID | None = None) -> uuid.UUID:
-        return self.one(
-            "INSERT INTO vehicles (org_id, name, capacity, depot_id) "
-            "VALUES (%s, 'Van', 200, %s) RETURNING id",
-            org,
-            depot,
-        )
-
-    def driver(self, org: uuid.UUID) -> uuid.UUID:
-        return self.one("INSERT INTO drivers (org_id, name) VALUES (%s, 'Ravi') RETURNING id", org)
-
-    def address(self, org: uuid.UUID) -> uuid.UUID:
-        return self.one(
-            "INSERT INTO addresses (org_id, raw_text, pincode, location) "
-            "VALUES (%s, 'A-12, Saket', '110017', %s) RETURNING id",
-            org,
-            DELHI,
-        )
-
-    def order(self, org: uuid.UUID, address: uuid.UUID, **cols: object) -> uuid.UUID:
-        cols = {
-            "external_ref": f"ORD-{uuid.uuid4().hex[:6]}",
-            "delivery_date": "2026-11-18",
-            **cols,
-        }
-        names = ", ".join(cols)
-        marks = ", ".join(["%s"] * len(cols))
-        return self.one(
-            f"INSERT INTO orders (org_id, address_id, {names}) VALUES (%s, %s, {marks}) "
-            "RETURNING id",
-            org,
-            address,
-            *cols.values(),
-        )
-
-    def plan(self, org: uuid.UUID, depot: uuid.UUID) -> uuid.UUID:
-        return self.one(
-            "INSERT INTO plans (org_id, depot_id, plan_date) VALUES (%s, %s, '2026-11-18') "
-            "RETURNING id",
-            org,
-            depot,
-        )
-
-    def route(self, org: uuid.UUID, plan: uuid.UUID, vehicle: uuid.UUID) -> uuid.UUID:
-        return self.one(
-            "INSERT INTO routes (org_id, plan_id, vehicle_id) VALUES (%s, %s, %s) RETURNING id",
-            org,
-            plan,
-            vehicle,
-        )
-
-    def stop(self, org: uuid.UUID, route: uuid.UUID, order: uuid.UUID, seq: int) -> uuid.UUID:
-        return self.one(
-            "INSERT INTO route_stops (org_id, route_id, order_id, sequence) "
-            "VALUES (%s, %s, %s, %s) RETURNING id",
-            org,
-            route,
-            order,
-            seq,
-        )
 
 
 @pytest.fixture
