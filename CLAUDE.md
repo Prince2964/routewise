@@ -29,6 +29,10 @@ Guidance for Claude Code when working in this repo.
 - `pnpm --filter @routewise/web <script>` targets one workspace
 - `pnpm infra:up` / `pnpm infra:down` start and stop the Docker services
 - In `api/` or `optimizer/`: `pip install -e ".[dev]"`, then `pytest` and `ruff check .`
+- In `optimizer/`: `python -m routewise_optimizer.bench` runs the Delhi NCR benchmark (solver vs
+  nearest neighbour) on the committed dataset and saved OSRM matrix. Results go in
+  `optimizer/BENCHMARK.md`. Tests marked `bench` run it in CI (about 15 s); skip them locally with
+  `pytest -m "not bench"`.
 - `pnpm osrm:prepare` downloads and prepares the OSRM map data for the Delhi NCR region (see
   `infra/osrm/README.md`). Tests marked `osrm` need it running and are skipped otherwise,
   including in CI.

@@ -85,6 +85,9 @@ of them.
 - Auth: JWT. Console users log in with email and password; drivers log in with phone number +
   OTP (MSG91). Roles: **Org Admin**, **Dispatcher**, **Driver**.
 - Multi-tenancy: `org_id` on every tenant table, enforced by Postgres RLS.
+- Console design system and app shell: theme tokens (colours, including status and route
+  colours, and typography) designed in Stitch and built with shadcn/ui, plus the login page and
+  the dashboard layout (sidebar, header) that every console page is built inside.
 - Tenant onboarding: org, depots, vehicles (capacity, type) and drivers.
 - Orders: CSV upload, with a map view for fixing pins.
 - Geocoding: Google Geocoding API, with a geocode cache so the same address is never paid for
