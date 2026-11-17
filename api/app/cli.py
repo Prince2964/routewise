@@ -5,9 +5,14 @@
     python -m app.cli create-user --org acme --role dispatcher --name "Dev" --email dev@acme.in
     python -m app.cli create-user --org acme --role driver --name "Ravi" --phone 9876543210
 
+    python -m app.cli db-bootstrap --admin-url postgresql://postgres:...@localhost:5432/postgres
+
 Passwords are prompted for (or read from stdin with --password-stdin). Drivers log in by OTP
 and get no password; creating a driver user also creates their driver profile.
-Uses DATABASE_URL like the API.
+
+create-org / create-user act across orgs, so they connect as the owner role
+(MIGRATION_DATABASE_URL), which bypasses row-level security. db-bootstrap needs an admin
+(superuser) URL; see app/db/bootstrap.py.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.passwords import MIN_PASSWORD_LENGTH, hash_password
 from app.config import load_settings
+from app.db.bootstrap import BootstrapError, bootstrap, target_from
 from app.db.models import Driver, Org, User
 from app.deps import create_resources
 from app.phone import normalize_phone
@@ -78,7 +84,18 @@ async def _create_user(
 
 
 async def _run(args: argparse.Namespace) -> str:
-    resources = create_resources(load_settings())
+    settings = load_settings()
+    if args.command == "db-bootstrap":
+        try:
+            lines = bootstrap(args.admin_url, target_from(settings))
+        except BootstrapError as exc:
+            raise CliError(str(exc)) from None
+        return "\n".join(f"ok: {line}" for line in lines)
+
+    # Admin commands work across orgs: connect as the owner role (bypasses RLS).
+    resources = create_resources(
+        settings.model_copy(update={"database_url": settings.migration_database_url})
+    )
     try:
         async with resources.sessions() as session, session.begin():
             if args.command == "create-org":
@@ -121,6 +138,15 @@ def _parser() -> argparse.ArgumentParser:
     user.add_argument("--email")
     user.add_argument("--phone")
     user.add_argument("--password-stdin", action="store_true")
+
+    boot = sub.add_parser(
+        "db-bootstrap", help="create roles, the database, extensions and grants (idempotent)"
+    )
+    boot.add_argument(
+        "--admin-url",
+        required=True,
+        help="superuser URL, e.g. postgresql://routewise:routewise@localhost:5432/postgres",
+    )
     return p
 
 

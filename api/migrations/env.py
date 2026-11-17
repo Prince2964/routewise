@@ -1,4 +1,4 @@
-"""Alembic environment: async engine (psycopg 3), URL from app.config.
+"""Alembic environment: async engine (psycopg 3), URL from MIGRATION_DATABASE_URL.
 
 Override the URL with `alembic -x url=postgresql+psycopg://... upgrade head` (tests do this).
 """
@@ -38,7 +38,10 @@ def include_name(name, type_, parent_names) -> bool:
 
 
 def _url() -> str:
-    return context.get_x_argument(as_dictionary=True).get("url") or str(get_settings().database_url)
+    # Migrations run as the owner role (MIGRATION_DATABASE_URL), never as the app role.
+    return context.get_x_argument(as_dictionary=True).get("url") or str(
+        get_settings().migration_database_url
+    )
 
 
 def _configure(**kwargs: object) -> None:

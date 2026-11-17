@@ -5,6 +5,7 @@ import socket
 import sys
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -15,6 +16,7 @@ from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 
 from app.config import Settings, load_settings
+from app.db.bootstrap import BootstrapError, bootstrap, target_from
 from app.main import create_app
 
 if sys.platform == "win32":
@@ -109,39 +111,72 @@ def alembic_config(url: str) -> AlembicConfig:
     return cfg
 
 
+ADMIN_URL = os.environ.get(
+    "TEST_ADMIN_DATABASE_URL", "postgresql://routewise:routewise@localhost:5432/postgres"
+)
+
+
+@dataclass(frozen=True)
+class DbUrls:
+    """One test database: `owner` bypasses RLS (migrations, seeding); `app` is the API's role."""
+
+    owner: str
+    app: str
+
+
+def _with_database(url: str, name: str) -> str:
+    return url.rsplit("/", 1)[0] + "/" + name
+
+
 @pytest.fixture(scope="session")
-def make_database(live_settings) -> Iterator[Callable[[], str]]:
-    """make_database() -> URL of a new, empty database on the live server (dropped at the end
-    of the session). Keeps tests away from the dev database."""
-    base = str(live_settings.database_url)
-    admin_url = sync_url(base).rsplit("/", 1)[0] + "/postgres"
+def make_database(live_settings) -> Iterator[Callable[[], DbUrls]]:
+    """make_database() -> a new database on the live server, bootstrapped like a real one (roles,
+    extensions, grants; `python -m app.cli db-bootstrap`) and dropped at the end of the
+    session. Role passwords come from DATABASE_URL / MIGRATION_DATABASE_URL, so the shared,
+    server-wide roles keep the passwords the dev setup uses."""
+    try:
+        target = target_from(live_settings)
+    except BootstrapError as exc:
+        pytest.fail(f"DATABASE_URL / MIGRATION_DATABASE_URL: {exc}")
     created: list[str] = []
 
-    def make() -> str:
+    def make() -> DbUrls:
         name = f"rw_test_{uuid.uuid4().hex[:12]}"
-        with psycopg.connect(admin_url, autocommit=True) as conn:
-            conn.execute(f'CREATE DATABASE "{name}"')
+        bootstrap(ADMIN_URL, replace(target, database=name))
         created.append(name)
-        return base.rsplit("/", 1)[0] + "/" + name
+        return DbUrls(
+            owner=_with_database(str(live_settings.migration_database_url), name),
+            app=_with_database(str(live_settings.database_url), name),
+        )
 
     yield make
-    with psycopg.connect(admin_url, autocommit=True) as conn:
+    with psycopg.connect(sync_url(ADMIN_URL), autocommit=True) as conn:
         for name in created:
             conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 @pytest.fixture(scope="session")
-def migrated_db(make_database) -> str:
-    """URL of a database migrated to head, shared by the session (tests roll back)."""
-    url = make_database()
-    command.upgrade(alembic_config(url), "head")
-    return url
+def migrated_db(make_database) -> DbUrls:
+    """A database migrated to head (as the owner), shared by the session."""
+    urls = make_database()
+    command.upgrade(alembic_config(urls.owner), "head")
+    return urls
 
 
 @pytest.fixture
 def db(migrated_db) -> Iterator[psycopg.Connection]:
-    """A connection inside a transaction that is rolled back after the test."""
-    with psycopg.connect(sync_url(migrated_db)) as conn:
+    """An owner connection (bypasses RLS) inside a transaction rolled back after the test."""
+    with psycopg.connect(sync_url(migrated_db.owner)) as conn:
+        try:
+            yield conn
+        finally:
+            conn.rollback()
+
+
+@pytest.fixture
+def app_db(migrated_db) -> Iterator[psycopg.Connection]:
+    """A connection as the API's role (row-level security applies), rolled back after the test."""
+    with psycopg.connect(sync_url(migrated_db.app)) as conn:
         try:
             yield conn
         finally:

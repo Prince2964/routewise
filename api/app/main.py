@@ -42,7 +42,9 @@ def create_app(
         resources = create_resources(settings)
         app.state.resources = resources
         app.state.ready_checks = (
-            dict(ready_checks) if ready_checks is not None else health.default_checks(resources)
+            dict(ready_checks)
+            if ready_checks is not None
+            else health.default_checks(resources, strict_role=settings.app_env == "prod")
         )
         log.info("startup", env=settings.app_env, version=__version__)
         try:

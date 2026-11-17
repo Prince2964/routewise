@@ -5,19 +5,21 @@ The engine and Redis client are created when the app starts and closed when it s
 Postgres or Redis is down; GET /ready reports that.
 
 `get_session` gives each request one AsyncSession inside one transaction: committed if the
-endpoint returns, rolled back if it raises. Tenant scoping (#9) hooks in right after the
-transaction begins, e.g. `SET LOCAL app.current_org_id = ...`, which lasts exactly as long as that
-transaction.
+endpoint returns, rolled back if it raises. It sets no org, so row-level security (#9) shows it
+no tenant rows: only the auth endpoints use it, through the pre-org lookup functions.
+Everything else uses `TenantSession` (app.auth.deps), which calls `set_org` first.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, Request
 from redis.asyncio import Redis
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -61,11 +63,23 @@ def get_resources(request: Request) -> Resources:
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    """One session and one transaction per request."""
+    """One session and one transaction per request, with no org set."""
     async with get_resources(request).sessions() as session, session.begin():
-        # #9: tenant scoping goes here, inside the transaction, e.g.
-        #   await session.execute(text("SELECT set_config('app.current_org_id', :org, true)"), ...)
         yield session
+
+
+async def set_org(session: AsyncSession, org_id: uuid.UUID) -> None:
+    """Scope the session's current transaction to one org (row-level security).
+
+    set_config(..., is_local => true) is SET LOCAL: it ends with the transaction, so it can't
+    leak to the next request on a pooled connection. Call it inside an open transaction; the
+    statement itself starts one if none is active (SQLAlchemy autobegin), and
+    `in_transaction()` is asserted so it is never issued in autocommit mode.
+    """
+    await session.execute(
+        text("SELECT set_config('app.current_org_id', :org, true)"), {"org": str(org_id)}
+    )
+    assert session.in_transaction(), "set_org must run inside a transaction"
 
 
 def get_redis(request: Request) -> Redis:

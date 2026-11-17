@@ -7,10 +7,14 @@ from app.config import SettingsError, load_settings
 from app.main import create_app
 
 
-def test_defaults_match_local_docker_compose() -> None:
+def test_defaults_match_local_docker_compose(monkeypatch) -> None:
+    for var in ("DATABASE_URL", "MIGRATION_DATABASE_URL", "REDIS_URL", "APP_ENV"):
+        monkeypatch.delenv(var, raising=False)
     s = load_settings(_env_file=None)
     assert s.app_env == "dev"
-    assert str(s.database_url).startswith("postgresql+psycopg://routewise:")
+    # The API is the app role (RLS applies); migrations are the owner role.
+    assert str(s.database_url).startswith(f"postgresql+psycopg://{config.APP_ROLE}:")
+    assert str(s.migration_database_url).startswith(f"postgresql+psycopg://{config.OWNER_ROLE}:")
     assert str(s.redis_url) == "redis://localhost:6379/0"
     assert s.cors_origins == ["http://localhost:3000"]
 
@@ -48,12 +52,18 @@ def test_ready_timeout_must_be_positive() -> None:
         load_settings(ready_timeout_s=0)
 
 
-PROD_DB = "postgresql+psycopg://rw:a-real-password@db.internal:5432/rw"
+PROD_DB = "postgresql+psycopg://routewise_app:a-real-password@db.internal:5432/rw"
+PROD_OWNER_DB = "postgresql+psycopg://routewise_owner:another-password@db.internal:5432/rw"
 
 
 def test_prod_rejects_wildcard_cors() -> None:
     with pytest.raises(SettingsError, match="api_cors_origins"):
-        load_settings(app_env="prod", database_url=PROD_DB, api_cors_origins="*")
+        load_settings(
+            app_env="prod",
+            database_url=PROD_DB,
+            migration_database_url=PROD_OWNER_DB,
+            api_cors_origins="*",
+        )
 
 
 @pytest.mark.parametrize(
@@ -76,7 +86,11 @@ def test_prod_needs_a_real_jwt_secret(secret) -> None:
     kwargs = {"jwt_secret": secret} if secret else {}
     with pytest.raises(SettingsError, match="jwt_secret"):
         load_settings(
-            app_env="prod", database_url=PROD_DB, api_cors_origins="https://app.example", **kwargs
+            app_env="prod",
+            database_url=PROD_DB,
+            migration_database_url=PROD_OWNER_DB,
+            api_cors_origins="https://app.example",
+            **kwargs,
         )
 
 
@@ -86,6 +100,7 @@ def test_prod_refuses_the_console_sms_sender() -> None:
         load_settings(
             app_env="prod",
             database_url=PROD_DB,
+            migration_database_url=PROD_OWNER_DB,
             api_cors_origins="https://app.example",
             jwt_secret=PROD_SECRET,
         )
@@ -106,3 +121,13 @@ def test_bad_environment_stops_create_app(monkeypatch) -> None:
             create_app()
     finally:
         config.get_settings.cache_clear()
+
+
+def test_prod_rejects_a_default_owner_password() -> None:
+    with pytest.raises(SettingsError, match="migration_database_url"):
+        load_settings(
+            app_env="prod",
+            database_url=PROD_DB,
+            migration_database_url="postgresql+psycopg://routewise_owner:routewise_owner@db/rw",
+            api_cors_origins="https://app.example",
+        )

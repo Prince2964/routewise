@@ -18,7 +18,12 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEFAULT_DB_PASSWORD = "routewise"  # the local docker-compose password; never valid in prod
+# Database roles (#9, see docs/adr/0001-tenancy.md). Created by `python -m app.cli db-bootstrap`.
+OWNER_ROLE = "routewise_owner"  # owns the tables; migrations and admin commands
+APP_ROLE = "routewise_app"  # the API; subject to row-level security
+AUTH_ROLE = "routewise_auth"  # NOLOGIN; owns the pre-org auth lookup functions
+# Local dev passwords (docker-compose); never valid in prod.
+DEFAULT_DB_PASSWORDS = {"routewise", OWNER_ROLE, APP_ROLE}
 DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-change-me"  # never valid in prod
 HOUR = 3600
 
@@ -35,8 +40,13 @@ class Settings(BaseSettings):
     log_format: Literal["json", "console"] = "json"
     docs_enabled: bool = True
 
+    # The API connects as the app role, so row-level security applies to every query.
     database_url: PostgresDsn = PostgresDsn(
-        f"postgresql+psycopg://routewise:{DEFAULT_DB_PASSWORD}@localhost:5432/routewise"
+        f"postgresql+psycopg://{APP_ROLE}:{APP_ROLE}@localhost:5432/routewise"
+    )
+    # Migrations and `app.cli` connect as the owner role.
+    migration_database_url: PostgresDsn = PostgresDsn(
+        f"postgresql+psycopg://{OWNER_ROLE}:{OWNER_ROLE}@localhost:5432/routewise"
     )
     redis_url: RedisDsn = RedisDsn("redis://localhost:6379/0")
     osrm_url: str = "http://localhost:5000"
@@ -73,7 +83,7 @@ class Settings(BaseSettings):
     def _upper(cls, v: object) -> object:
         return v.upper() if isinstance(v, str) else v
 
-    @field_validator("database_url", mode="before")
+    @field_validator("database_url", "migration_database_url", mode="before")
     @classmethod
     def _psycopg_driver(cls, v: object) -> object:
         """Hosting providers hand out postgres:// or postgresql:// URLs; we always use the
@@ -84,7 +94,7 @@ class Settings(BaseSettings):
                     return "postgresql+psycopg://" + v[len(prefix) :]
         return v
 
-    @field_validator("database_url")
+    @field_validator("database_url", "migration_database_url")
     @classmethod
     def _only_psycopg(cls, v: PostgresDsn) -> PostgresDsn:
         if v.scheme != "postgresql+psycopg":
@@ -97,9 +107,10 @@ class Settings(BaseSettings):
             return self
         if "*" in self.cors_origins:
             raise ValueError("api_cors_origins must not be '*' in prod")
-        password = self.database_url.hosts()[0].get("password")
-        if password in (None, "", DEFAULT_DB_PASSWORD):
-            raise ValueError("database_url must not use the default password in prod")
+        for name in ("database_url", "migration_database_url"):
+            password = getattr(self, name).hosts()[0].get("password")
+            if password in (None, "") or password in DEFAULT_DB_PASSWORDS:
+                raise ValueError(f"{name} must not use a default password in prod")
         secret = self.jwt_secret.get_secret_value()
         if secret == DEV_JWT_SECRET or len(secret) < 32:
             raise ValueError("jwt_secret must be set (at least 32 characters) in prod")

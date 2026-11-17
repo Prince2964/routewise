@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.tokens import AccessClaims, TokenExpired, TokenInvalid, decode_access_token
+from app.deps import get_resources, set_org
 from app.errors import AppError
 
 _bearer = HTTPBearer(auto_error=False, description="Access token from /v1/auth/login")
@@ -57,3 +59,17 @@ def require_role(*roles: str) -> Callable[..., Coroutine[Any, Any, AccessClaims]
 
 
 Now = Annotated[datetime, Depends(now)]
+
+
+async def get_tenant_session(request: Request, user: CurrentUser) -> AsyncIterator[AsyncSession]:
+    """One session and one transaction per request, scoped to the signed-in user's org.
+
+    The org comes from the access token, never from the request. set_org runs as the first
+    statement inside session.begin(), so every later query in the request sees only that org.
+    """
+    async with get_resources(request).sessions() as session, session.begin():
+        await set_org(session, user.org_id)
+        yield session
+
+
+TenantSession = Annotated[AsyncSession, Depends(get_tenant_session)]

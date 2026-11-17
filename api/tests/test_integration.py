@@ -16,7 +16,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def live_client(live_settings, monkeypatch):
+def live_client(live_settings, migrated_db, monkeypatch):
     router = APIRouter()
 
     @router.get("/org")
@@ -48,16 +48,19 @@ def live_client(live_settings, monkeypatch):
         return {"values": [r[0] for r in rows]}
 
     monkeypatch.setattr(v1, "ROUTERS", [router])
-    with TestClient(create_app(live_settings), raise_server_exceptions=False) as c:
+    settings = live_settings.model_copy(
+        update={"database_url": migrated_db.app, "migration_database_url": migrated_db.owner}
+    )
+    with TestClient(create_app(settings), raise_server_exceptions=False) as c:
         yield c
 
 
 @pytest.fixture
-def scratch_table(live_settings):
-    url = str(live_settings.database_url).replace("postgresql+psycopg://", "postgresql://")
+def scratch_table(migrated_db):
+    url = migrated_db.owner.replace("postgresql+psycopg://", "postgresql://")
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute("DROP TABLE IF EXISTS _api_skeleton_test")
-        conn.execute("CREATE TABLE _api_skeleton_test (v text)")
+        conn.execute("CREATE TABLE _api_skeleton_test (v text)")  # granted by default privileges
         yield
         conn.execute("DROP TABLE IF EXISTS _api_skeleton_test")
 

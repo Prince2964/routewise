@@ -18,7 +18,7 @@ from app.auth import repository as repo
 from app.auth.sms import FakeSmsSender
 from app.auth.tokens import create_access_token
 from app.config import load_settings
-from app.deps import create_resources
+from app.deps import create_resources, set_org
 from app.main import create_app
 from tests.conftest import sync_url
 
@@ -116,12 +116,13 @@ class Env:
 def make_env(migrated_db, live_settings) -> Iterator[Callable[..., Env]]:
     prefix = f"rwtest:{uuid.uuid4().hex}:"
     made: list[TestClient] = []
-    conn = psycopg.connect(sync_url(migrated_db))
+    conn = psycopg.connect(sync_url(migrated_db.owner))  # seeding bypasses RLS
 
     def make(**overrides) -> Env:
         settings = load_settings(
             app_env="test",
-            database_url=migrated_db,
+            database_url=migrated_db.app,
+            migration_database_url=migrated_db.owner,
             redis_url=str(live_settings.redis_url),
             redis_key_prefix=prefix,
             jwt_secret="auth-api-test-secret-" + "z" * 32,
@@ -417,9 +418,11 @@ def test_revoke_all_for_user(env, people, migrated_db) -> None:
     ).fetchone()[0]
 
     async def revoke() -> int:
+        # As #10 will: an admin's org-scoped session, as the app role (RLS applies).
         resources = create_resources(env.settings)
         try:
             async with resources.sessions() as session, session.begin():
+                await set_org(session, people.org_id)
                 return await repo.revoke_all_for_user(session, user_id, datetime.now(UTC))
         finally:
             await resources.aclose()

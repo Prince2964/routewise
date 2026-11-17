@@ -46,7 +46,9 @@ cd api
 python -m venv .venv
 .venv/Scripts/activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
 pip install -e ".[dev]"
-alembic upgrade head          # create / update the schema
+# Once per machine (and after `pnpm infra:up` on a fresh volume): roles, database, extensions
+python -m app.cli db-bootstrap --admin-url postgresql://routewise:routewise@localhost:5432/postgres
+alembic upgrade head          # create / update the schema (as routewise_owner)
 python -m app.cli create-org --name "Demo" --slug demo --admin-name Asha --admin-email asha@demo.in
 python -m app.cli create-user --org demo --role driver --name Ravi --phone 9876543210
 python -m app --reload       # http://localhost:8000/docs

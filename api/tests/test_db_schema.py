@@ -33,9 +33,9 @@ def our_tables(conn: psycopg.Connection) -> set[str]:
 
 
 def test_upgrade_downgrade_upgrade(make_database) -> None:
-    url = make_database()
-    cfg = alembic_config(url)
-    with psycopg.connect(sync_url(url), autocommit=True) as conn:
+    urls = make_database()
+    cfg = alembic_config(urls.owner)
+    with psycopg.connect(sync_url(urls.owner), autocommit=True) as conn:
         command.upgrade(cfg, "head")
         assert our_tables(conn) == ALL_TABLES
 
@@ -55,7 +55,7 @@ def test_extensions_are_installed(db) -> None:
 
 def test_models_and_migrations_agree(migrated_db) -> None:
     """Fails when a model changed without a migration (`alembic revision --autogenerate`)."""
-    command.check(alembic_config(migrated_db))
+    command.check(alembic_config(migrated_db.owner))
 
 
 def test_models_cover_every_table() -> None:
