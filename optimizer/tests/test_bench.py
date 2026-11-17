@@ -1,5 +1,6 @@
 """Benchmark: dataset generator, saved OSRM matrix, CLI and the Phase 0 acceptance targets."""
 
+import gzip
 import json
 
 import pytest
@@ -128,7 +129,9 @@ def test_matrix_load_rejects_another_dataset(dataset) -> None:
 def test_matrix_save_is_byte_stable(tmp_path, dataset, saved_matrix) -> None:
     a = mx.save(dataset, saved_matrix, tmp_path / "a.gz").read_bytes()
     b = mx.save(dataset, saved_matrix, tmp_path / "b.gz").read_bytes()
-    assert a == b == mx.matrix_path().read_bytes()
+    assert a == b
+    # Compressed bytes can differ between zlib builds, so compare the content with the file.
+    assert gzip.decompress(a) == gzip.decompress(mx.matrix_path().read_bytes())
 
 
 @pytest.mark.osrm
