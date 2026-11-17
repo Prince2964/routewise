@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="RouteWise">
+  <path d="M9 23C7.8 17.1 10.1 14.8 16 16C21.9 17.2 24.2 14.9 23 9" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="9" cy="23" r="2.5" fill="currentColor"/>
+  <circle cx="16" cy="16" r="2.25" fill="currentColor"/>
+  <circle cx="23" cy="9" r="3.5" fill="currentColor"/>
+</svg>

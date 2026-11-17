@@ -5,6 +5,7 @@ Guidance for Claude Code when working in this repo.
 ## Before and during every task
 
 - Always read [docs/ROADMAP.md](docs/ROADMAP.md) and the GitHub issue before starting work.
+- Respect GitHub 'blocked by' links when choosing the next issue.
 - Always write and run tests.
 
 ## Structure
@@ -12,6 +13,18 @@ Guidance for Claude Code when working in this repo.
 - pnpm + Turborepo monorepo. JS workspaces are `apps/*` and `packages/*` only.
 - `apps/web`: Next.js App Router, TypeScript, Tailwind v4 (CSS-first config in
   `app/globals.css`, there is no `tailwind.config`), shadcn/ui (`components.json`, path alias `@/*`).
+  - **Design:** tokens, layouts and screens are in [design/README.md](design/README.md). Colours
+    are defined in `packages/shared/src/design.ts` and mirrored as CSS variables in `globals.css`
+    (`lib/design-tokens.test.ts` keeps them in sync and checks contrast). Use the token classes
+    (`text-brand`, `bg-status-failed-bg`, `routeStyle(n)`), never raw hex in components.
+  - **Auth (backend-for-frontend):** the browser never calls the API or sees a token. Route
+    handlers in `app/api/auth/` log in, log out and refresh, and keep tokens in httpOnly cookies
+    (`lib/auth/`). Server code calls the API with `api()` from `lib/api.ts` (server-only, reads
+    `API_URL`). Pages under `app/(app)/` get the user and org from `requireSession()`
+    (`lib/session.ts`). `proxy.ts` sends requests without an access cookie through
+    `/api/auth/refresh`. Browser POSTs to our own handlers use `postJson` (`lib/client-api.ts`),
+    which adds the CSRF header.
+  - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
 - `apps/driver`: Expo with expo-router (file routes in `apps/driver/app/`). Env vars the app
   reads must be prefixed `EXPO_PUBLIC_`.
 - `packages/shared`: raw TypeScript, no build step. Consumed via `workspace:*`. Next compiles it
@@ -69,6 +82,11 @@ Guidance for Claude Code when working in this repo.
 - In `api/`: tests marked `integration` need Postgres and Redis (`pnpm infra:up`). They are
   skipped when those are down, but CI sets `REQUIRE_INTEGRATION=1` so they always run there.
 - `Invoke-Pester infra` tests the PowerShell infra scripts (Pester 5+); these run in CI.
+- In `apps/web`: `pnpm test` runs Vitest (unit, components, route handlers, proxy).
+  `pnpm build && pnpm test:e2e` runs Playwright against `next start` and a mock API
+  (`e2e/mock-api.mjs`), desktop and tablet, with axe checks. `playwright test -c
+  playwright.real.config.ts` runs the one real-API test; it needs a running API and
+  `E2E_EMAIL` / `E2E_PASSWORD` / `E2E_ORG_NAME` for a seeded org admin. CI runs all three.
 
 ## Solver (`optimizer/routewise_optimizer`)
 

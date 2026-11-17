@@ -1,0 +1,58 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+import { LogoMark } from "@/components/brand/logo";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { NAV, SETTINGS, isActive, type NavItem } from "@/lib/nav";
+import { cn } from "@/lib/utils";
+
+function DockLink({ item, pathname }: { item: NavItem; pathname: string }) {
+  const active = isActive(pathname, item.href);
+  const Icon = item.icon;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link
+          href={item.href}
+          aria-label={item.label}
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            "flex size-10 items-center justify-center rounded-lg text-muted-foreground transition-colors",
+            "hover:bg-accent hover:text-foreground",
+            active && "bg-brand-subtle text-brand hover:bg-brand-subtle hover:text-brand",
+          )}
+        >
+          <Icon aria-hidden className="size-5" strokeWidth={active ? 2.25 : 1.75} />
+        </Link>
+      </TooltipTrigger>
+      <TooltipContent side="right">{item.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Slim floating icon dock (56px), left edge, on every console page. Hidden below md. */
+export function IconDock() {
+  const pathname = usePathname();
+  return (
+    <nav
+      aria-label="Main"
+      className="fixed top-4 bottom-4 left-4 z-40 hidden w-14 flex-col items-center rounded-xl bg-panel py-3 shadow-panel backdrop-blur-[16px] md:flex"
+    >
+      <Link href="/live-ops" aria-label="RouteWise home" className="mb-4 rounded-lg">
+        <LogoMark size={32} />
+      </Link>
+      <ul className="flex flex-col items-center gap-1">
+        {NAV.map((item) => (
+          <li key={item.href}>
+            <DockLink item={item} pathname={pathname} />
+          </li>
+        ))}
+      </ul>
+      <div className="mt-auto">
+        <DockLink item={SETTINGS} pathname={pathname} />
+      </div>
+    </nav>
+  );
+}

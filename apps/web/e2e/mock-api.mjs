@@ -1,0 +1,90 @@
+// A tiny stand-in for the RouteWise API (#8 auth endpoints + /v1/me) for the Playwright suite.
+// Tokens are readable strings ("access:<email>:<n>") so the server can be stateless.
+import http from "node:http";
+
+const PORT = Number(process.env.MOCK_API_PORT ?? 4010);
+const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata" };
+const USERS = {
+  "admin@sharma.test": { name: "Priya Sharma", role: "org_admin" },
+  "dispatch@sharma.test": { name: "Rahul Verma", role: "dispatcher" },
+  "driver@sharma.test": { name: "Suresh Kumar", role: "driver" },
+};
+const PASSWORD = "correct-horse";
+
+function userOf(email) {
+  const u = USERS[email];
+  return u && { id: `u-${email}`, orgId: ORG.id, name: u.name, role: u.role, email, phone: null };
+}
+
+function tokens(email, n) {
+  return {
+    accessToken: `access:${email}:${n}`,
+    refreshToken: `refresh:${email}:${n}`,
+    tokenType: "bearer",
+    expiresIn: 900,
+    user: userOf(email),
+  };
+}
+
+function send(res, status, body, headers = {}) {
+  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.end(body === undefined ? undefined : JSON.stringify(body));
+}
+
+function error(res, status, code, message, headers) {
+  send(res, status, { error: { code, message, requestId: "mock" } }, headers);
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = "";
+    req.on("data", (c) => (data += c));
+    req.on("end", () => {
+      try {
+        resolve(data ? JSON.parse(data) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://localhost:${PORT}`);
+  const body = req.method === "POST" ? await readBody(req) : {};
+
+  if (url.pathname === "/health") return send(res, 200, { status: "ok" });
+
+  if (req.method === "POST" && url.pathname === "/v1/auth/login") {
+    if (body.email === "limited@sharma.test") {
+      return error(res, 429, "too_many_requests", "Too many attempts", { "retry-after": "120" });
+    }
+    if (!userOf(body.email) || body.password !== PASSWORD) {
+      return error(res, 401, "invalid_credentials", "Wrong email or password");
+    }
+    return send(res, 200, tokens(body.email, 1));
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/auth/refresh") {
+    const [kind, email, n] = String(body.refreshToken ?? "").split(":");
+    if (kind !== "refresh" || !userOf(email)) {
+      return error(res, 401, "invalid_refresh_token", "Sign in again");
+    }
+    return send(res, 200, tokens(email, Number(n) + 1));
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/auth/logout") {
+    res.writeHead(204).end();
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/me") {
+    const [kind, email] = (req.headers.authorization ?? "").replace(/^Bearer /, "").split(":");
+    if (kind !== "access" || !userOf(email)) return error(res, 401, "unauthorized", "Sign in");
+    return send(res, 200, { user: userOf(email), org: ORG });
+  }
+
+  error(res, 404, "not_found", `No mock for ${req.method} ${url.pathname}`);
+});
+
+server.listen(PORT, () => console.log(`mock API on http://localhost:${PORT}`));

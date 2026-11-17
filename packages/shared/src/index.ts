@@ -133,3 +133,5 @@ export type DriverMeResponse = {
   phone: string | null;
   defaultVehicle: { id: string; name: string; registrationNumber: string | null } | null;
 };
+
+export * from "./design";
