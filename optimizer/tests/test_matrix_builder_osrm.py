@@ -7,6 +7,7 @@ import urllib.request
 import pytest
 
 from routewise_optimizer.matrix_builder import LatLng, build_matrix
+from routewise_optimizer.units import to_meters, to_seconds
 
 pytestmark = pytest.mark.osrm
 
@@ -30,8 +31,8 @@ def test_small_matrix_matches_direct_table_call(osrm_url: str) -> None:
         body = json.load(res)
 
     assert m.source == "osrm"
-    assert m.distance_m == [[round(v) for v in row] for row in body["distances"]]
-    assert m.duration_s == [[round(v) for v in row] for row in body["durations"]]
+    assert m.distance_m == [[to_meters(v) for v in row] for row in body["distances"]]
+    assert m.duration_s == [[to_seconds(v) for v in row] for row in body["durations"]]
     assert m.snap_distance_m is not None and all(d >= 0 for d in m.snap_distance_m)
 
 
@@ -45,3 +46,9 @@ def test_chunked_matrix_equals_single_request(osrm_url: str) -> None:
     assert chunked.distance_m == single.distance_m
     assert chunked.duration_s == single.duration_s
     assert chunked.snap_distance_m == single.snap_distance_m
+
+
+def test_201_points_with_default_blocks_use_osrm(osrm_url: str) -> None:
+    # Regression: a 1-point leftover block made OSRM answer 400 and the matrix fall back.
+    m = build_matrix(_delhi_points(201), osrm_url)
+    assert m.source == "osrm"

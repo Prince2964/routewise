@@ -18,9 +18,9 @@ Guidance for Claude Code when working in this repo.
   through `transpilePackages`.
 - `api`: FastAPI on Python 3.12. Settings live in `app/config.py` (pydantic-settings, reads `.env`).
 - `optimizer`: Python library around OR-Tools (`routewise_optimizer`), with no web framework; the API
-  calls it. Solver modules (e.g. `cvrp.py`) do no I/O. `matrix_builder.py` is the only module that
-  makes network calls (to OSRM), through an injected `fetch` callable so tests can fake it. Distances and durations are integers (meters / seconds), because
-  OR-Tools needs integer arc costs.
+  calls it. Solver modules (`vrptw.py`, `checks.py`) do no I/O. `matrix_builder.py` is the only
+  module that makes network calls (to OSRM), through an injected `fetch` callable so tests can
+  fake it. See "Solver" below.
 - `infra/docker-compose.yml`: PostGIS, Redis, OSRM. OSRM data lives in `infra/osrm/data` (git-ignored).
 
 ## Commands
@@ -33,6 +33,34 @@ Guidance for Claude Code when working in this repo.
   `infra/osrm/README.md`). Tests marked `osrm` need it running and are skipped otherwise,
   including in CI.
 - `Invoke-Pester infra` tests the PowerShell infra scripts (Pester 5+); these run in CI.
+
+## Solver (`optimizer/routewise_optimizer`)
+
+- **Units: whole meters and whole seconds, as `int`, everywhere.** OR-Tools needs integers. Floats
+  become integers in exactly one place: `units.to_meters` / `units.to_seconds` (nearest integer,
+  halves round up). `matrix_builder` uses them. `vrptw` never converts and raises `TypeError` on
+  non-integers. Don't call Python's `round()` on distances or times: it rounds halves to even, so
+  results drift from `units`.
+- **Clock times are seconds since midnight** (time windows, shifts, `arrival_s`), the same as
+  `timeWindow` in `packages/shared`.
+- **`vrptw.solve(VrpProblem) -> VrpSolution`** (CVRPTW):
+  - **Capacity:** the total demand on a route can't exceed the vehicle's capacity.
+  - **Time:** stop time windows and vehicle shifts are both hard limits. Travel time from i to
+    j is the service time at i plus the duration from i to j. Vehicles may wait for a window to
+    open.
+  - **Depots:** each vehicle can have its own start and end depot.
+  - **Every matrix row must be a stop or a depot.**
+- **`arrival_s` is when service starts.** Any waiting happens before it. Reported times are
+  tight: each stop is served as early as possible, vehicles leave as late as that allows, and
+  return as early as possible.
+- **Dropping stops:** any stop can be dropped at its `drop_penalty`. The default, 10,000 km
+  worth, means "only if it can't fit". `required=True` stops are never dropped. If one can't be
+  served, `status == "infeasible"`; the solver doesn't raise.
+- **The cost is distance only for now.** Total meters, plus `fixed_cost` per used vehicle if
+  that's set. Time is a constraint, not a cost. Time-based costs and route balancing will come
+  later through profiles; don't add them ad hoc to `vrptw.py`.
+- **Validate solutions with `checks.check_solution(problem, solution)`.** It recomputes every
+  route independently. Tests and the benchmark should run every solution through it.
 
 ## Conventions
 

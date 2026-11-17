@@ -14,6 +14,7 @@ from routewise_optimizer.matrix_builder import (
     build_matrix,
     haversine_m,
 )
+from routewise_optimizer.units import to_meters, to_seconds
 
 OSRM = "http://osrm.test"
 
@@ -37,6 +38,8 @@ class FakeOsrm:
         self.urls.append(url)
         parts = urlsplit(url)
         coords = parts.path.split("/table/v1/driving/")[1].split(";")
+        if len(coords) < 2:  # like real OSRM
+            return {"code": "InvalidOptions", "message": "Number of coordinates needs to be at least two."}
         gidx = [self.index[c] for c in coords]  # KeyError here = wrong coordinate format
         q = parse_qs(parts.query)
         src = [gidx[int(k)] for k in q["sources"][0].split(";")]
@@ -56,8 +59,8 @@ def grid(n: int) -> list[LatLng]:
 
 
 def expected(n: int) -> tuple[list[list[int]], list[list[int]]]:
-    d = [[round(FakeOsrm.dist(i, j)) for j in range(n)] for i in range(n)]
-    t = [[round(FakeOsrm.dist(i, j) / 10) for j in range(n)] for i in range(n)]
+    d = [[to_meters(FakeOsrm.dist(i, j)) for j in range(n)] for i in range(n)]
+    t = [[to_seconds(FakeOsrm.dist(i, j) / 10) for j in range(n)] for i in range(n)]
     return d, t
 
 
@@ -88,9 +91,9 @@ def test_haversine_matrix_applies_detour_and_speed() -> None:
     straight = haversine_m(a, b)
     assert m.source == "haversine"
     assert m.snap_distance_m is None
-    assert m.distance_m == [[0, round(straight * 1.5)], [round(straight * 1.5), 0]]
+    assert m.distance_m == [[0, to_meters(straight * 1.5)], [to_meters(straight * 1.5), 0]]
     # 36 km/h = 10 m/s
-    assert m.duration_s[0][1] == round(straight * 1.5 / 10)
+    assert m.duration_s[0][1] == to_seconds(straight * 1.5 / 10)
 
 
 # ------------------------------------------------------------------ OSRM path
@@ -142,6 +145,34 @@ def test_chunking_250_points_into_9_blocks_is_stitched_exactly() -> None:
     assert m.snap_distance_m == [1.5 * i for i in range(250)]
 
 
+@pytest.mark.parametrize(
+    ("n", "block_size"), [(201, 100), (101, 100), (3, 2), (21, 10), (5, 1), (2, 1)]
+)
+def test_no_single_point_block_when_one_point_is_left_over(n: int, block_size: int) -> None:
+    # Regression: 201 points in blocks of 100 used to leave a 1-point block, which OSRM
+    # rejects, silently turning the whole matrix into haversine.
+    pts = grid(n)
+    fake = FakeOsrm(pts)
+    m = build_matrix(pts, OSRM, fetch=fake, block_size=block_size)
+
+    assert m.source == "osrm"
+    assert (m.distance_m, m.duration_s) == expected(n)
+    assert m.snap_distance_m == [1.5 * i for i in range(n)]
+
+
+@pytest.mark.parametrize(
+    ("n", "size", "sizes"),
+    [(0, 100, []), (1, 100, [1]), (100, 100, [100]), (101, 100, [51, 50]),
+     (201, 100, [67, 67, 67]), (250, 100, [84, 83, 83])],
+)
+def test_blocks_are_balanced(n: int, size: int, sizes: list[int]) -> None:
+    from routewise_optimizer.matrix_builder import _ranges
+
+    blocks = _ranges(n, size)
+    assert [len(b) for b in blocks] == sizes
+    assert [i for b in blocks for i in b] == list(range(n))
+
+
 def test_unroutable_pairs_filled_with_haversine(caplog: pytest.LogCaptureFixture) -> None:
     pts = grid(3)
     fake = FakeOsrm(pts)
@@ -155,10 +186,10 @@ def test_unroutable_pairs_filled_with_haversine(caplog: pytest.LogCaptureFixture
     with caplog.at_level(logging.WARNING):
         m = build_matrix(pts, OSRM, fetch=with_gap)
 
-    est = round(haversine_m(pts[0], pts[2]) * 1.3)
+    est = to_meters(haversine_m(pts[0], pts[2]) * 1.3)
     assert m.source == "osrm"
     assert m.distance_m[0][2] == est
-    assert m.distance_m[2][0] == round(FakeOsrm.dist(2, 0))  # other direction untouched
+    assert m.distance_m[2][0] == to_meters(FakeOsrm.dist(2, 0))  # other direction untouched
     assert "no route for 1 of 6 pairs" in caplog.text
 
 
