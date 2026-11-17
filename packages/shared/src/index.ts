@@ -1,6 +1,12 @@
 // Domain types shared by apps/web and apps/driver.
 // Keep these in sync with the Pydantic schemas in api/app/schemas.py.
 
+/**
+ * Money in integer paise (₹1 = 100 paise). All amounts are whole paise, never rupees or
+ * floats; convert to rupees only for display. Fields are named `*Paise`.
+ */
+export type Paise = number;
+
 export type LatLng = {
   lat: number;
   lng: number;

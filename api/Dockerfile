@@ -15,6 +15,9 @@ ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN useradd --system --uid 10001 --no-create-home routewise
 COPY --from=build /venv /venv
 WORKDIR /srv
+# Migrations ship with the image: `docker run ... alembic upgrade head` (used on deploy, #20).
+COPY alembic.ini ./
+COPY migrations ./migrations
 USER routewise
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \

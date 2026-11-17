@@ -1,0 +1,379 @@
+"""Phase 1 data model. Migrations live in api/migrations; keep them in sync with this file
+(tests/test_db_schema.py fails if autogenerate would produce a diff).
+
+Units: distances in whole meters, durations in whole seconds, clock times in seconds since
+midnight (as in the optimizer and packages/shared), money in integer paise.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    Index,
+    Integer,
+    SmallInteger,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import (
+    Base,
+    IdMixin,
+    TenantMixin,
+    TimestampMixin,
+    gist,
+    point,
+    same_org_fk,
+    tenant_parent_unique,
+)
+
+DAY_S = 86_400
+
+USER_ROLES = ("org_admin", "dispatcher", "driver")
+GEOCODE_STATUSES = ("pending", "ok", "low_confidence", "failed", "manual")
+ORDER_STATUSES = ("pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled")
+PLAN_STATUSES = ("draft", "optimizing", "ready", "published", "failed")
+ROUTE_STATUSES = ("planned", "in_progress", "completed")  # = RouteStatus in packages/shared
+ROUTE_STOP_STATUSES = ("pending", "arrived", "delivered", "failed", "skipped")
+POD_OUTCOMES = ("delivered", "failed")
+
+E164 = r"^\+[1-9][0-9]{7,14}$"
+PINCODE = r"^[1-9][0-9]{5}$"
+
+
+def one_of(column: str, values: tuple[str, ...], name: str | None = None) -> CheckConstraint:
+    quoted = ", ".join(f"'{v}'" for v in values)
+    return CheckConstraint(f"{column} IN ({quoted})", name=name or column)
+
+
+def matches(column: str, pattern: str, name: str | None = None) -> CheckConstraint:
+    return CheckConstraint(f"{column} IS NULL OR {column} ~ '{pattern}'", name=name or column)
+
+
+# --------------------------------------------------------------------------- tenants, people
+
+
+class Org(IdMixin, TimestampMixin, Base):
+    __tablename__ = "orgs"
+
+    name: Mapped[str] = mapped_column(Text)
+    slug: Mapped[str] = mapped_column(Text, unique=True)
+    timezone: Mapped[str] = mapped_column(Text, server_default="Asia/Kolkata")
+
+    __table_args__ = (CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),)
+
+
+class User(IdMixin, TenantMixin, TimestampMixin, Base):
+    """Console users and drivers. Email and phone are globally unique for the MVP (one user
+    row per person); users in several orgs are a #9 ADR question."""
+
+    __tablename__ = "users"
+
+    name: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(Text)
+    email: Mapped[str | None] = mapped_column(Text, unique=True)
+    phone: Mapped[str | None] = mapped_column(Text, unique=True)
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        tenant_parent_unique("users"),
+        one_of("role", USER_ROLES),
+        CheckConstraint("email IS NOT NULL OR phone IS NOT NULL", name="email_or_phone"),
+        CheckConstraint("email IS NULL OR email = lower(email)", name="email_lowercase"),
+        matches("phone", E164),
+    )
+
+
+class Depot(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "depots"
+
+    name: Mapped[str] = mapped_column(Text)
+    address: Mapped[str | None] = mapped_column(Text)
+    pincode: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[object] = mapped_column(point())
+
+    __table_args__ = (
+        tenant_parent_unique("depots"),
+        matches("pincode", PINCODE),
+        gist("depots", "location"),
+    )
+
+
+class Vehicle(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "vehicles"
+
+    name: Mapped[str] = mapped_column(Text)
+    registration_number: Mapped[str | None] = mapped_column(Text)
+    vehicle_type: Mapped[str | None] = mapped_column(Text)
+    capacity: Mapped[int] = mapped_column(Integer)
+    depot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
+    shift_start_s: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    shift_end_s: Mapped[int] = mapped_column(Integer, server_default=text(str(DAY_S)))
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+
+    __table_args__ = (
+        tenant_parent_unique("vehicles"),
+        UniqueConstraint("org_id", "registration_number"),
+        same_org_fk("depot_id", "depots", ondelete="SET NULL (depot_id)"),
+        CheckConstraint("capacity >= 0", name="capacity"),
+        CheckConstraint(
+            f"shift_start_s >= 0 AND shift_start_s < shift_end_s AND shift_end_s <= {DAY_S}",
+            name="shift",
+        ),
+    )
+
+
+class Driver(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "drivers"
+
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    phone: Mapped[str | None] = mapped_column(Text)
+    default_vehicle_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+
+    __table_args__ = (
+        tenant_parent_unique("drivers"),
+        same_org_fk("user_id", "users", ondelete="SET NULL (user_id)"),
+        same_org_fk("default_vehicle_id", "vehicles", ondelete="SET NULL (default_vehicle_id)"),
+        matches("phone", E164),
+    )
+
+
+# --------------------------------------------------------------------------- orders
+
+
+class Address(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "addresses"
+
+    raw_text: Mapped[str] = mapped_column(Text)
+    normalized_text: Mapped[str | None] = mapped_column(Text)
+    pincode: Mapped[str | None] = mapped_column(Text)
+    landmark: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[object | None] = mapped_column(point(), nullable=True)
+    geocode_status: Mapped[str] = mapped_column(Text, server_default="pending")
+    geocode_confidence: Mapped[float | None] = mapped_column(Float)
+    geocode_provider: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        tenant_parent_unique("addresses"),
+        one_of("geocode_status", GEOCODE_STATUSES),
+        matches("pincode", PINCODE),
+        CheckConstraint(
+            "geocode_confidence IS NULL OR geocode_confidence BETWEEN 0 AND 1",
+            name="geocode_confidence",
+        ),
+        gist("addresses", "location"),
+    )
+
+
+class Order(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "orders"
+
+    external_ref: Mapped[str] = mapped_column(Text)
+    customer_name: Mapped[str | None] = mapped_column(Text)
+    customer_phone: Mapped[str | None] = mapped_column(Text)
+    address_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    delivery_date: Mapped[date] = mapped_column(Date)
+    demand: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    service_time_s: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    time_window_start_s: Mapped[int | None] = mapped_column(Integer)
+    time_window_end_s: Mapped[int | None] = mapped_column(Integer)
+    cod_amount_paise: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    status: Mapped[str] = mapped_column(Text, server_default="pending")
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        tenant_parent_unique("orders"),
+        UniqueConstraint("org_id", "external_ref"),
+        same_org_fk("address_id", "addresses"),
+        same_org_fk("plan_id", "plans", ondelete="SET NULL (plan_id)"),
+        one_of("status", ORDER_STATUSES),
+        matches("customer_phone", E164),
+        CheckConstraint("demand >= 0", name="demand"),
+        CheckConstraint("service_time_s >= 0", name="service_time"),
+        CheckConstraint("cod_amount_paise >= 0", name="cod_amount"),
+        CheckConstraint(
+            "(time_window_start_s IS NULL) = (time_window_end_s IS NULL) AND "
+            f"(time_window_start_s IS NULL OR (time_window_start_s >= 0 AND "
+            f"time_window_start_s <= time_window_end_s AND time_window_end_s <= {DAY_S}))",
+            name="time_window",
+        ),
+        Index("ix_orders_org_id_delivery_date_status", "org_id", "delivery_date", "status"),
+    )
+
+
+# --------------------------------------------------------------------------- planning
+
+
+class Plan(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "plans"
+
+    depot_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    plan_date: Mapped[date] = mapped_column(Date)
+    name: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default="draft")
+    error: Mapped[str | None] = mapped_column(Text)
+    total_distance_m: Mapped[int | None] = mapped_column(BigInteger)
+    total_duration_s: Mapped[int | None] = mapped_column(BigInteger)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        tenant_parent_unique("plans"),
+        same_org_fk("depot_id", "depots"),
+        one_of("status", PLAN_STATUSES),
+        Index("ix_plans_org_id_plan_date", "org_id", "plan_date"),
+    )
+
+
+class Route(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "routes"
+
+    plan_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    driver_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
+    status: Mapped[str] = mapped_column(Text, server_default="planned")
+    planned_distance_m: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    planned_duration_s: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    planned_start_s: Mapped[int | None] = mapped_column(Integer)
+    planned_end_s: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        tenant_parent_unique("routes"),
+        UniqueConstraint("plan_id", "vehicle_id"),  # one route per vehicle per plan
+        same_org_fk("plan_id", "plans", ondelete="CASCADE"),
+        same_org_fk("vehicle_id", "vehicles"),
+        same_org_fk("driver_id", "drivers", ondelete="SET NULL (driver_id)"),
+        one_of("status", ROUTE_STATUSES),
+        CheckConstraint(
+            "planned_distance_m >= 0 AND planned_duration_s >= 0", name="planned_totals"
+        ),
+    )
+
+
+class RouteStop(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "route_stops"
+
+    route_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    # Not unique: a failed order can be planned again on a later route.
+    order_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    planned_arrival_s: Mapped[int | None] = mapped_column(Integer)
+    planned_departure_s: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text, server_default="pending")
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        tenant_parent_unique("route_stops"),
+        # Deferred, so reordering stops (#14) can swap sequences inside one transaction.
+        UniqueConstraint("route_id", "sequence", deferrable=True, initially="DEFERRED"),
+        same_org_fk("route_id", "routes", ondelete="CASCADE"),
+        same_org_fk("order_id", "orders"),
+        one_of("status", ROUTE_STOP_STATUSES),
+        CheckConstraint("sequence >= 1", name="sequence"),
+        CheckConstraint(
+            "planned_departure_s IS NULL OR planned_arrival_s IS NULL "
+            "OR planned_departure_s >= planned_arrival_s",
+            name="planned_times",
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- execution
+
+
+class Pod(IdMixin, TenantMixin, TimestampMixin, Base):
+    """Proof of delivery (or of a failed attempt) for a route stop."""
+
+    __tablename__ = "pod"
+
+    # RESTRICT: a stop with proof of delivery can't be deleted.
+    route_stop_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    outcome: Mapped[str] = mapped_column(Text)
+    photo_key: Mapped[str | None] = mapped_column(Text)
+    signature_key: Mapped[str | None] = mapped_column(Text)
+    otp_verified: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    cod_collected_paise: Mapped[int | None] = mapped_column(BigInteger)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    location: Mapped[object | None] = mapped_column(point(), nullable=True)
+
+    __table_args__ = (
+        tenant_parent_unique("pod"),
+        same_org_fk("route_stop_id", "route_stops", ondelete="RESTRICT"),
+        one_of("outcome", POD_OUTCOMES),
+        CheckConstraint("outcome <> 'failed' OR failure_reason IS NOT NULL", name="failure_reason"),
+        CheckConstraint(
+            "cod_collected_paise IS NULL OR cod_collected_paise >= 0", name="cod_collected"
+        ),
+        gist("pod", "location"),
+    )
+
+
+class GpsPing(TenantMixin, Base):
+    """One position fix. A TimescaleDB hypertable on `time` (1-day chunks), created in the
+    migration. Keyed by (device_id, time) so a ping re-sent from an offline queue can be
+    inserted with ON CONFLICT DO NOTHING. A device is a phone's app install ID or a hardware
+    GPS unit's IMEI; hardware units (Phase 3) may report with no driver."""
+
+    __tablename__ = "gps_pings"
+
+    device_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    time: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    driver_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    route_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    location: Mapped[object] = mapped_column(point())
+    accuracy_m: Mapped[float | None] = mapped_column(Float)
+    speed_mps: Mapped[float | None] = mapped_column(Float)
+    heading_deg: Mapped[float | None] = mapped_column(Float)
+    battery_pct: Mapped[int | None] = mapped_column(SmallInteger)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        same_org_fk("driver_id", "drivers"),
+        same_org_fk("vehicle_id", "vehicles"),
+        same_org_fk("route_id", "routes"),
+        CheckConstraint(
+            "driver_id IS NOT NULL OR vehicle_id IS NOT NULL", name="driver_or_vehicle"
+        ),
+        CheckConstraint("battery_pct IS NULL OR battery_pct BETWEEN 0 AND 100", name="battery"),
+        CheckConstraint(
+            "heading_deg IS NULL OR (heading_deg >= 0 AND heading_deg < 360)", name="heading"
+        ),
+        Index("ix_gps_pings_org_id_time", "org_id", text("time DESC")),
+        Index("ix_gps_pings_driver_id_time", "driver_id", text("time DESC")),
+        Index("ix_gps_pings_vehicle_id_time", "vehicle_id", text("time DESC")),
+        Index("ix_gps_pings_route_id_time", "route_id", text("time DESC")),
+        gist("gps_pings", "location"),
+    )
+
+
+# Hypertables: table -> (time column, chunk interval). Used by the migration and tests.
+HYPERTABLES = {"gps_pings": ("time", "1 day")}
+
+TENANT_TABLES = tuple(
+    t.name for t in Base.metadata.sorted_tables if "org_id" in t.c and t.name != "orgs"
+)

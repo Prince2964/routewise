@@ -51,13 +51,14 @@ jobs:
       run:
         working-directory: api
     services:
-      # Same images as infra/docker-compose.yml.
+      # Same images as infra/docker-compose.yml (Postgres 16 + PostGIS + TimescaleDB).
       postgres:
-        image: postgis/postgis:16-3.4
+        image: timescale/timescaledb-ha:pg16.15-ts2.32.0-r599.1
         env:
           POSTGRES_USER: routewise
           POSTGRES_PASSWORD: routewise
           POSTGRES_DB: routewise
+          TIMESCALEDB_TELEMETRY: "off"
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U routewise -d routewise"
@@ -96,6 +97,8 @@ jobs:
 
       - name: Smoke-test the image
         run: |
+          # Migrations ship in the image; run them as a deploy would.
+          docker run --rm --network host -e DATABASE_URL routewise-api:ci alembic upgrade head
           docker run -d --name api --network host             -e APP_ENV=test -e DATABASE_URL -e REDIS_URL routewise-api:ci
           for _ in $(seq 1 30); do
             status=$(docker inspect -f '{{.State.Health.Status}}' api)

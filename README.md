@@ -46,6 +46,7 @@ cd api
 python -m venv .venv
 .venv/Scripts/activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
 pip install -e ".[dev]"
+alembic upgrade head          # create / update the schema
 python -m app --reload       # http://localhost:8000/docs
 pytest
 ```
