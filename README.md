@@ -46,7 +46,7 @@ cd api
 python -m venv .venv
 .venv/Scripts/activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
 pip install -e ".[dev]"
-uvicorn app.main:app --reload --port 8000
+python -m app --reload       # http://localhost:8000/docs
 pytest
 ```
 
