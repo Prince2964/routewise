@@ -1,0 +1,105 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { me } from "@/test/fixtures";
+
+import { IconDock } from "./icon-dock";
+import { initials, UserMenu } from "./user-menu";
+
+const nav = { pathname: "/live-ops" };
+const router = { replace: vi.fn(), refresh: vi.fn() };
+vi.mock("next/navigation", () => ({
+  usePathname: () => nav.pathname,
+  useRouter: () => router,
+}));
+const toastError = vi.fn();
+vi.mock("sonner", () => ({ toast: { error: (msg: string) => toastError(msg) } }));
+
+beforeEach(() => {
+  router.replace.mockReset();
+  router.refresh.mockReset();
+  toastError.mockReset();
+  document.cookie = "rw_csrf=tok-1";
+});
+
+function renderDock(pathname: string) {
+  nav.pathname = pathname;
+  return render(
+    <TooltipProvider>
+      <IconDock />
+    </TooltipProvider>,
+  );
+}
+
+describe("IconDock", () => {
+  it("lists the sections in the one approved order, Settings last", () => {
+    renderDock("/live-ops");
+    const dock = screen.getByRole("navigation", { name: "Main" });
+    const labels = within(dock)
+      .getAllByRole("link")
+      .map((a) => a.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "RouteWise home",
+      "Live Ops",
+      "Orders",
+      "Route Planner",
+      "Vehicles",
+      "Drivers",
+      "Analytics",
+      "Settings",
+    ]);
+  });
+
+  it.each([
+    ["/live-ops", "Live Ops"],
+    ["/orders", "Orders"],
+    ["/orders/123", "Orders"],
+    ["/settings", "Settings"],
+  ])("marks %s as %s", (pathname, label) => {
+    renderDock(pathname);
+    const current = screen.getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page");
+    expect(current.map((a) => a.getAttribute("aria-label"))).toEqual([label]);
+  });
+
+  it("does not mark /ordersx as Orders", () => {
+    renderDock("/ordersx");
+    expect(screen.getByRole("link", { name: "Orders" })).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("UserMenu", () => {
+  it("computes initials", () => {
+    expect(initials("Priya Sharma")).toBe("PS");
+    expect(initials("  rahul  ")).toBe("R");
+    expect(initials("Anil Kumar Verma")).toBe("AV");
+  });
+
+  it("shows the user and logs out", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<UserMenu me={me()} />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: /Priya Sharma/ }));
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveTextContent("priya@sharmalogistics.in");
+    expect(menu).toHaveTextContent("Org Admin");
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Log out" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock.mock.calls[0][1].headers["x-csrf-token"]).toBe("tok-1");
+    expect(router.replace).toHaveBeenCalledWith("/login");
+  });
+
+  it("stays signed in and says so when logout fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    render(<UserMenu me={me("dispatcher")} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("user-menu"));
+    await user.click(await screen.findByRole("menuitem", { name: "Log out" }));
+    expect(toastError).toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+});

@@ -145,7 +145,7 @@ jobs:
           Invoke-Pester -Configuration $c
 
   js:
-    name: js (typecheck)
+    name: js (typecheck + unit tests)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -173,3 +173,134 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - name: Unit tests (web)
+        run: pnpm --filter @routewise/web test
+
+  web-e2e:
+    name: web (e2e, mock API)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm --filter @routewise/web exec playwright install --with-deps chromium
+
+      - name: Build web
+        run: pnpm --filter @routewise/web build
+
+      # Starts e2e/mock-api.mjs and `next start` itself (playwright.config.ts).
+      - name: Playwright (desktop + tablet, axe)
+        run: pnpm --filter @routewise/web test:e2e
+
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-mock
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 7
+
+  web-e2e-real:
+    name: web (e2e, real API)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg16.15-ts2.32.0-r599.1
+        env:
+          POSTGRES_USER: routewise
+          POSTGRES_PASSWORD: routewise
+          POSTGRES_DB: routewise
+          TIMESCALEDB_TELEMETRY: "off"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U routewise -d routewise"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+      DATABASE_URL: postgresql+psycopg://routewise_app:routewise_app@localhost:5432/routewise
+      MIGRATION_DATABASE_URL: postgresql+psycopg://routewise_owner:routewise_owner@localhost:5432/routewise
+      REDIS_URL: redis://localhost:6379/0
+      ADMIN_DATABASE_URL: postgresql://routewise:routewise@localhost:5432/postgres
+      E2E_EMAIL: admin@e2e.test
+      E2E_PASSWORD: e2e-only-password-not-secret
+      E2E_ORG_NAME: E2E Logistics
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build API image
+        run: docker build -t routewise-api:ci api
+
+      - name: Set up the database and seed an org admin (from the image, as a deploy would)
+        run: |
+          run() { docker run --rm -i --network host -e APP_ENV=test -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci "$@"; }
+          run python -m app.cli db-bootstrap --admin-url "$ADMIN_DATABASE_URL"
+          run alembic upgrade head
+          printf '%s' "$E2E_PASSWORD" | run python -m app.cli create-org             --name "$E2E_ORG_NAME" --slug e2e --admin-name "E2E Admin"             --admin-email "$E2E_EMAIL" --password-stdin
+
+      - name: Start the API
+        run: |
+          docker run -d --name api --network host -e APP_ENV=test -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci
+          for _ in $(seq 1 30); do
+            curl -fsS http://localhost:8000/ready && exit 0
+            sleep 2
+          done
+          docker logs api
+          exit 1
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm --filter @routewise/web exec playwright install --with-deps chromium
+
+      - name: Build web
+        run: pnpm --filter @routewise/web build
+
+      - name: Playwright (real API)
+        run: pnpm --filter @routewise/web exec playwright test -c playwright.real.config.ts
+        env:
+          API_URL: http://localhost:8000
+
+      - name: API logs
+        if: failure()
+        run: docker logs api || true
+
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-real
+          path: apps/web/test-results
+          retention-days: 7
