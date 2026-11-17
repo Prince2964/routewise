@@ -7,10 +7,20 @@ fields but never echoes their values (they can hold passwords).
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, ValidationError, field_validator, model_validator
+from pydantic import (
+    Field,
+    PostgresDsn,
+    RedisDsn,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DB_PASSWORD = "routewise"  # the local docker-compose password; never valid in prod
+DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-change-me"  # never valid in prod
+HOUR = 3600
 
 
 class SettingsError(RuntimeError):
@@ -33,6 +43,30 @@ class Settings(BaseSettings):
     api_cors_origins: str = "http://localhost:3000"
     # Per-dependency timeout for GET /ready.
     ready_timeout_s: float = Field(default=2.0, gt=0, le=30)
+    # Prefix for every Redis key the API writes (rate limits, OTPs).
+    redis_key_prefix: str = "rw:"
+
+    # --- auth (#8) ---
+    jwt_secret: SecretStr = SecretStr(DEV_JWT_SECRET)
+    access_token_ttl_s: int = Field(default=15 * 60, ge=60, le=HOUR)
+    refresh_token_ttl_s: int = Field(default=30 * 24 * HOUR, ge=HOUR)
+    # A retired refresh token presented again within this window (a retry after a lost
+    # response, common on weak mobile networks) gets a fresh pair instead of revoking the family.
+    refresh_reuse_grace_s: int = Field(default=60, ge=0, le=600)
+    otp_ttl_s: int = Field(default=5 * 60, ge=1, le=30 * 60)
+    otp_max_attempts: int = Field(default=5, ge=1, le=20)
+    # Per phone (strict): a cooldown between requests, and a cap per hour.
+    otp_cooldown_s: int = Field(default=30, ge=0)
+    otp_per_phone_per_hour: int = Field(default=5, ge=1)
+    # Per IP (generous): carrier-grade NAT puts many phones behind one IP on Indian networks.
+    otp_requests_per_ip_per_hour: int = Field(default=100, ge=1)
+    otp_verifies_per_ip_per_hour: int = Field(default=300, ge=1)
+    # Password login: failures per email (strict) and attempts per IP (generous).
+    login_failures_per_email: int = Field(default=10, ge=1)
+    login_attempts_per_ip: int = Field(default=300, ge=1)
+    login_window_s: int = Field(default=15 * 60, ge=60)
+    # SMS for OTPs. Only "console" (logs the code) exists until MSG91 (DLT registration pending).
+    sms_sender: Literal["console"] = "console"
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -66,6 +100,11 @@ class Settings(BaseSettings):
         password = self.database_url.hosts()[0].get("password")
         if password in (None, "", DEFAULT_DB_PASSWORD):
             raise ValueError("database_url must not use the default password in prod")
+        secret = self.jwt_secret.get_secret_value()
+        if secret == DEV_JWT_SECRET or len(secret) < 32:
+            raise ValueError("jwt_secret must be set (at least 32 characters) in prod")
+        if self.sms_sender == "console":
+            raise ValueError("sms_sender 'console' only logs OTPs; not allowed in prod")
         return self
 
     @property

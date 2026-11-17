@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api import health
 from app.api.v1 import build_router
+from app.auth.deps import utc_now
+from app.auth.sms import SmsSender, create_sms_sender
 from app.config import Settings, get_settings
 from app.deps import create_resources
 from app.errors import install_error_handlers
@@ -25,9 +28,12 @@ def create_app(
     settings: Settings | None = None,
     *,
     ready_checks: Mapping[str, health.Check] | None = None,
+    sms_sender: SmsSender | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     """Build the app. `settings` defaults to the environment (validated here, so bad config
-    fails at startup). `ready_checks` replaces the Postgres/Redis checks, for tests."""
+    fails at startup). For tests: `ready_checks` replaces the Postgres/Redis checks,
+    `sms_sender` the SMS sender, and `clock` the current time used by auth."""
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_format)
 
@@ -57,6 +63,8 @@ def create_app(
         responses=ERROR_RESPONSES,
     )
     app.state.settings = settings
+    app.state.sms_sender = sms_sender or create_sms_sender(settings)
+    app.state.clock = clock or utc_now
 
     install_error_handlers(app)
     app.include_router(health.router)

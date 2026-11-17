@@ -1,0 +1,238 @@
+"""/v1/auth: email + password login, phone + OTP login, refresh, logout."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import JSONResponse
+
+from app.auth import repository as repo
+from app.auth.deps import Now
+from app.auth.otp import OtpStore, new_code
+from app.auth.passwords import hash_password, needs_rehash, verify_password
+from app.auth.ratelimit import Limit, RateLimiter
+from app.auth.sms import SmsSender
+from app.auth.tokens import create_access_token
+from app.config import Settings
+from app.db.models import User
+from app.deps import DbSession, RedisClient
+from app.errors import AppError, error_response
+from app.log import get_logger
+from app.phone import mask_phone
+from app.schemas import (
+    AuthResponse,
+    LoginRequest,
+    OtpRequest,
+    OtpRequestResponse,
+    OtpVerifyRequest,
+    RefreshRequest,
+    UserOut,
+)
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+log = get_logger("app.auth")
+
+HOUR = 3600
+
+
+def get_settings_dep(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_sms(request: Request) -> SmsSender:
+    return request.app.state.sms_sender
+
+
+AppSettings = Annotated[Settings, Depends(get_settings_dep)]
+Sms = Annotated[SmsSender, Depends(get_sms)]
+
+
+def client_ip(request: Request) -> str:
+    # Behind a proxy, run uvicorn with --proxy-headers so this is the real client (#20).
+    return request.client.host if request.client else "unknown"
+
+
+def too_many(limit: Limit) -> AppError:
+    return AppError(
+        "too many attempts; try again later",
+        code="too_many_requests",
+        status_code=429,
+        headers={"Retry-After": str(limit.retry_after_s)},
+    )
+
+
+async def enforce(limit: Limit) -> None:
+    if not limit.allowed:
+        raise too_many(limit)
+
+
+async def issue_tokens(
+    session: DbSession, settings: Settings, user: User, request: Request, now: Now
+) -> AuthResponse:
+    """A new login: a new refresh-token family plus an access token."""
+    refresh = await repo.issue_refresh_token(
+        session,
+        user=user,
+        now=now,
+        ttl_s=settings.refresh_token_ttl_s,
+        user_agent=request.headers.get("user-agent"),
+    )
+    return auth_response(settings, user, refresh, now)
+
+
+def auth_response(settings: Settings, user: User, refresh: str, now: Now) -> AuthResponse:
+    access = create_access_token(
+        settings, user_id=user.id, org_id=user.org_id, role=user.role, now=now
+    )
+    return AuthResponse(
+        access_token=access,
+        refresh_token=refresh,
+        expires_in=settings.access_token_ttl_s,
+        user=UserOut.model_validate(user, from_attributes=True),
+    )
+
+
+# --------------------------------------------------------------------------- email + password
+
+
+@router.post("/login", response_model=AuthResponse, summary="Log in with email and password")
+async def login(
+    body: LoginRequest,
+    request: Request,
+    session: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+    now: Now,
+) -> AuthResponse:
+    limiter = RateLimiter(redis, settings.redis_key_prefix)
+    window = settings.login_window_s
+    await enforce(
+        await limiter.hit(f"login:ip:{client_ip(request)}", settings.login_attempts_per_ip, window)
+    )
+    failures_key = f"login:fail:{body.email}"
+    await enforce(await limiter.check(failures_key, settings.login_failures_per_email))
+
+    user = await repo.user_by_email(session, body.email)
+    # Unknown user and no password both check a dummy hash: same answer, same time.
+    if not verify_password(user.password_hash if user else None, body.password):
+        await limiter.hit(failures_key, settings.login_failures_per_email, window)
+        raise AppError("wrong email or password", code="invalid_credentials", status_code=401)
+    assert user is not None
+    if not user.is_active:
+        raise AppError("this account is disabled", code="account_disabled", status_code=403)
+
+    await limiter.clear(failures_key)
+    new_hash = hash_password(body.password) if needs_rehash(user.password_hash) else None
+    await repo.mark_login(session, user, now, new_hash)
+    return await issue_tokens(session, settings, user, request, now)
+
+
+# --------------------------------------------------------------------------- phone + OTP
+
+
+@router.post(
+    "/otp/request",
+    response_model=OtpRequestResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Send a login code to a driver's phone",
+)
+async def otp_request(
+    body: OtpRequest,
+    request: Request,
+    session: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+    sms: Sms,
+) -> OtpRequestResponse:
+    limiter = RateLimiter(redis, settings.redis_key_prefix)
+    ip = client_ip(request)
+    await enforce(
+        await limiter.hit(f"otp:req:ip:{ip}", settings.otp_requests_per_ip_per_hour, HOUR)
+    )
+    await enforce(await limiter.cooldown(f"otp:req:phone:{body.phone}", settings.otp_cooldown_s))
+    await enforce(
+        await limiter.hit(f"otp:req:phone:{body.phone}", settings.otp_per_phone_per_hour, HOUR)
+    )
+
+    # Only active drivers get a code; everyone gets the same response, so this can't be used
+    # to find drivers' numbers or to send SMS to arbitrary phones.
+    user = await repo.active_driver_by_phone(session, body.phone)
+    if user is not None:
+        code = new_code()
+        await OtpStore(redis, settings).save(body.phone, code)
+        await sms.send_otp(body.phone, code, settings.otp_ttl_s)
+    else:
+        log.info("otp requested for unknown phone", phone=mask_phone(body.phone))
+    return OtpRequestResponse(
+        expires_in_s=settings.otp_ttl_s, retry_after_s=settings.otp_cooldown_s
+    )
+
+
+@router.post("/otp/verify", response_model=AuthResponse, summary="Log in with a phone code")
+async def otp_verify(
+    body: OtpVerifyRequest,
+    request: Request,
+    session: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+    now: Now,
+) -> AuthResponse:
+    limiter = RateLimiter(redis, settings.redis_key_prefix)
+    await enforce(
+        await limiter.hit(
+            f"otp:verify:ip:{client_ip(request)}", settings.otp_verifies_per_ip_per_hour, HOUR
+        )
+    )
+    ok = await OtpStore(redis, settings).verify(body.phone, body.code)
+    user = await repo.active_driver_by_phone(session, body.phone) if ok else None
+    if user is None:
+        raise AppError("wrong or expired code", code="invalid_code", status_code=401)
+    await repo.mark_login(session, user, now)
+    return await issue_tokens(session, settings, user, request, now)
+
+
+# --------------------------------------------------------------------------- refresh, logout
+
+
+@router.post("/refresh", response_model=AuthResponse, summary="Exchange a refresh token")
+async def refresh(
+    body: RefreshRequest,
+    request: Request,
+    session: DbSession,
+    settings: AppSettings,
+    now: Now,
+) -> AuthResponse | JSONResponse:
+    rotation = await repo.rotate_refresh_token(
+        session,
+        body.refresh_token,
+        now=now,
+        ttl_s=settings.refresh_token_ttl_s,
+        grace_s=settings.refresh_reuse_grace_s,
+        user_agent=request.headers.get("user-agent"),
+    )
+    result = rotation.result
+    if result is repo.RotateResult.INVALID:
+        raise AppError("invalid refresh token", code="invalid_refresh_token", status_code=401)
+    if result is repo.RotateResult.REUSED:
+        assert rotation.user is not None
+        log.warning("refresh token reused; family revoked", user_id=str(rotation.user.id))
+        # Return (not raise) so the transaction commits the revocation.
+        return error_response(
+            request, 401, "invalid_refresh_token", "invalid refresh token; sign in again"
+        )
+    if result is repo.RotateResult.GRACE:
+        log.info("refresh token retried within grace window", user_id=str(rotation.user.id))
+    assert rotation.user is not None and rotation.refresh_token is not None
+    return auth_response(settings, rotation.user, rotation.refresh_token, now)
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke this login's refresh tokens",
+)
+async def logout(body: RefreshRequest, session: DbSession, now: Now) -> Response:
+    # Idempotent: an unknown or already-revoked token still gets 204.
+    await repo.revoke_by_token(session, body.refresh_token, now)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

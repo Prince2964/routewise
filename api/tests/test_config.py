@@ -68,9 +68,34 @@ def test_prod_rejects_default_or_missing_db_password(url) -> None:
         load_settings(app_env="prod", database_url=url, api_cors_origins="https://app.example")
 
 
-def test_valid_prod_settings() -> None:
-    s = load_settings(app_env="prod", database_url=PROD_DB, api_cors_origins="https://app.example")
-    assert s.app_env == "prod"
+PROD_SECRET = "x" * 40
+
+
+@pytest.mark.parametrize("secret", [None, "too-short", config.DEV_JWT_SECRET])
+def test_prod_needs_a_real_jwt_secret(secret) -> None:
+    kwargs = {"jwt_secret": secret} if secret else {}
+    with pytest.raises(SettingsError, match="jwt_secret"):
+        load_settings(
+            app_env="prod", database_url=PROD_DB, api_cors_origins="https://app.example", **kwargs
+        )
+
+
+def test_prod_refuses_the_console_sms_sender() -> None:
+    """Until MSG91 exists there is no SMS sender valid in prod; staging can use console."""
+    with pytest.raises(SettingsError, match="sms_sender"):
+        load_settings(
+            app_env="prod",
+            database_url=PROD_DB,
+            api_cors_origins="https://app.example",
+            jwt_secret=PROD_SECRET,
+        )
+    s = load_settings(app_env="staging", jwt_secret=PROD_SECRET)
+    assert s.sms_sender == "console"
+
+
+def test_jwt_secret_is_never_printed() -> None:
+    s = load_settings(jwt_secret=PROD_SECRET)
+    assert PROD_SECRET not in repr(s) and PROD_SECRET not in str(s.model_dump())
 
 
 def test_bad_environment_stops_create_app(monkeypatch) -> None:

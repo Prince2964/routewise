@@ -26,6 +26,12 @@ Guidance for Claude Code when working in this repo.
   - **Database:** endpoints take `DbSession` from `app.deps`: one async session in one transaction
     per request, committed on success and rolled back on error. Tenant scoping (#9) goes in
     `get_session`.
+  - **Auth:** endpoints take `CurrentUser` or `Depends(require_role(...))` from `app.auth.deps`.
+    Access tokens are 15-minute JWTs checked without a DB lookup. Every auth DB query (they run
+    before the org is known) lives in `app/auth/repository.py`. SMS goes through `SmsSender`
+    (`app/auth/sms.py`, one method per DLT template); dev uses the console sender, tests use
+    `FakeSmsSender`. Phones are normalized with `app.phone.normalize_phone` (E.164, +91 default).
+  - **Users:** no signup yet; create orgs and users with `python -m app.cli` (see its `--help`).
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
     selector event loop). `api/Dockerfile` builds the image.
 - `optimizer`: Python library around OR-Tools (`routewise_optimizer`), with no web framework; the API
