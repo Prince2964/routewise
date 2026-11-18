@@ -20,8 +20,9 @@ from sqlalchemy import delete, select
 from app.config import Settings
 from app.db.models import ImportJob, ImportRow
 from app.deps import Resources, set_org
+from app.geocode.factory import make_geocoder
 from app.log import get_logger
-from app.orders.importer import make_geocoder, run_import
+from app.orders.importer import run_import
 
 log = get_logger(__name__)
 
@@ -44,7 +45,8 @@ async def import_orders(ctx: dict[str, Any], *, org_id: str, job_id: str) -> Non
         org,
         job,
         now=ctx.get("now", utc_now),
-        geocoder=ctx.get("geocoder") or make_geocoder(settings, resources.sessions, org),
+        geocoder=ctx.get("geocoder")
+        or make_geocoder(settings, resources.sessions, org, redis=resources.redis),
     )
 
 

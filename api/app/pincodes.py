@@ -160,16 +160,19 @@ def read_canonical(path: Path) -> list[Centroid]:
         ]  # fmt: skip
 
 
-async def load(session: AsyncSession, centroids: list[Centroid]) -> int:
-    """Upsert into `pincodes` (owner connection: the app role can only read the table)."""
+async def load(session: AsyncSession, centroids: list[Centroid], source: str = "geonames") -> int:
+    """Upsert into `pincodes` (owner connection: the app role can only read the table).
+    `source` says where the centroids came from ("geonames", "indiapost"): the distance hint in
+    the area check only trusts some sources."""
     sql = text(
-        "INSERT INTO pincodes (pincode, district, state, location, offices) "
+        "INSERT INTO pincodes (pincode, district, state, location, offices, source) "
         "VALUES (:pincode, :district, :state, "
-        "ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography, :places) "
+        "ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography, :places, :source) "
         "ON CONFLICT (pincode) DO UPDATE SET district = EXCLUDED.district, "
-        "state = EXCLUDED.state, location = EXCLUDED.location, offices = EXCLUDED.offices"
+        "state = EXCLUDED.state, location = EXCLUDED.location, offices = EXCLUDED.offices, "
+        "source = EXCLUDED.source"
     )
-    rows = [c.__dict__ for c in centroids]
+    rows = [{**c.__dict__, "source": source} for c in centroids]
     for i in range(0, len(rows), 2000):
         await session.execute(sql, rows[i : i + 2000])
     return len(rows)

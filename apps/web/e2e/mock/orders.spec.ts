@@ -69,8 +69,8 @@ test("upload a file, fix and skip rows, import, and see the orders", async ({ pa
   await page.getByRole("link", { name: "Review 2 pins" }).click();
   await expect(page).toHaveURL(/tab=needs_review/);
   await expect(page.getByTestId("order-row")).toHaveCount(2);
-  await expect(page.getByText("Check pin")).toBeVisible();
-  await expect(page.getByText("Approx.")).toBeVisible();
+  await expect(page.getByText("Check pin", { exact: true })).toBeVisible();
+  await expect(page.getByText("Approx.", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Page 2" }).waitFor({ state: "detached" });
   await page.goto(`/orders?date=${date}&page=3`);
@@ -119,5 +119,70 @@ test.describe("phone width", () => {
     await expect(sheet.getByRole("button", { name: "Choose file" })).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
     await expect(page).not.toHaveURL(/upload=/);
+  });
+});
+
+test.describe("pin review", () => {
+  test.beforeEach(async ({ page }) => {
+    // Never depend on the tile server in tests: the pin and the form work without tiles.
+    await page.route("**/tiles.openfreemap.org/**", (r) => r.abort());
+  });
+
+  test("fix a flagged pin by typing coordinates, then by dragging", async ({ page }) => {
+    const date = uniqueDate();
+    await uploadAndCheck(page, date);
+    await page.getByRole("button", { name: /^Import \d+ valid rows$/ }).click();
+    await expect(page.getByTestId("import-done")).toBeVisible();
+    await page.getByRole("link", { name: /^Review \d+ pins$/ }).click();
+    await expect(page.getByTestId("order-row")).toHaveCount(2);
+
+    await page.getByRole("link", { name: /review pin for / }).first().click();
+    const card = page.getByRole("complementary", { name: "Check pin" });
+    await expect(card.getByTestId("review-reason")).toHaveText(
+      "The address was found in a different pincode than the one given.",
+    );
+    await expect(card.getByText(/Dashed ring: centre of pincode \d{6} \(South Delhi\), approximate\./)).toBeVisible();
+
+    // Swapped coordinates are caught before saving.
+    await card.getByLabel("Coordinates").fill("77.2190, 28.5291");
+    await card.getByRole("button", { name: "Save pin" }).click();
+    await expect(card.getByRole("alert")).toContainText("outside India");
+
+    await card.getByLabel("Coordinates").fill("28.5291, 77.2190");
+    await card.getByRole("button", { name: "Save pin" }).click();
+    await expect(page.getByText("Pin saved.")).toBeVisible();
+    // On to the next flagged order (the pincode-centre one).
+    await expect(page.getByRole("complementary", { name: "Check pin" }).getByTestId("review-reason")).toHaveText(
+      "The address wasn't found, so the pin is at the pincode's centre.",
+    );
+
+    // Drag the pin: the coordinates follow.
+    const marker = page.getByTestId("pin-marker");
+    await expect(marker).toBeVisible();
+    const field = page.getByLabel("Coordinates");
+    const before = await field.inputValue();
+    const box = (await marker.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height + 30, { steps: 8 });
+    await page.mouse.up();
+    await expect(field).not.toHaveValue(before);
+    await page.getByRole("button", { name: "Save pin" }).click();
+    await expect(page.getByRole("navigation", { name: "Order views" })).toContainText("Needs review0");
+  });
+
+  test("the review card has no accessibility violations", async ({ page }) => {
+    const date = uniqueDate();
+    await uploadAndCheck(page, date);
+    await page.getByRole("button", { name: /^Import \d+ valid rows$/ }).click();
+    await expect(page.getByTestId("import-done")).toBeVisible();
+    await page.goto(`/orders?date=${date}&tab=needs_review`);
+    await page.getByRole("link", { name: /review pin for / }).first().click();
+    await expect(page.getByLabel("Coordinates")).toBeVisible();
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .exclude(".maplibregl-canvas-container")
+      .analyze();
+    expect(results.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
   });
 });

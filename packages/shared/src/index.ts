@@ -251,6 +251,27 @@ export type OrderAddress = {
   location: LatLng | null;
   geocodeStatus: GeocodeStatus;
   geocodeConfidence: number | null;
+  /** Why the pin needs review; null when it doesn't. */
+  geocodeReason: GeocodeReason | null;
+  /** Who placed the pin: a provider, "pincode" (centroid) or "manual". */
+  geocodeProvider: string | null;
+};
+
+export type GeocodeReason =
+  | "pincode_mismatch"
+  | "far_from_pincode"
+  | "low_confidence"
+  | "pincode_fallback"
+  | "not_found";
+
+/** GET /v1/pincodes/{pincode}: context for the review map. */
+export type PincodeInfo = {
+  pincode: string;
+  district: string | null;
+  state: string | null;
+  location: LatLng;
+  /** "geonames" centroids can be kilometres off. */
+  source: string;
 };
 
 /** GET /v1/orders (items), GET /v1/orders/{id} */

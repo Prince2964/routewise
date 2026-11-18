@@ -82,9 +82,31 @@ class Settings(BaseSettings):
     # "pincode": no geocoding service; every address gets its pincode's centroid (flagged for
     # review). "fake": deterministic pins near the centroid, for tests and CI (no API calls).
     # Real providers (Google, an Indian provider) arrive in #11b.
-    geocoder: Literal["pincode", "fake"] = "pincode"
+    # "google" / "mappls" / "nominatim": a real provider (#11b). The production provider is
+    # chosen in docs/adr/0002 before #20. Keys are only ever read here, never sent to browsers.
+    geocoder: Literal["pincode", "fake", "google", "mappls", "nominatim"] = "pincode"
     # Pins with a lower confidence are flagged "Check pin".
     geocode_min_confidence: float = Field(default=0.7, ge=0, le=1)
+    # Distance-from-centroid hint (km): flags pins far from their pincode's centroid. Off by
+    # default, and never applied to coarse centroids (GeoNames). The main area check is the
+    # provider's returned pincode differing from the given one.
+    geocode_centroid_hint_km: float | None = Field(default=None, gt=0)
+    # Shared provider cache lifetime (Google allows caching coordinates for 30 days at most).
+    geocode_cache_ttl_s: int = Field(default=30 * 24 * HOUR, ge=HOUR, le=30 * 24 * HOUR)
+    # Requests per second to the provider, across all workers.
+    geocode_rps: float = Field(default=10, gt=0, le=100)
+    geocode_timeout_s: float = Field(default=10, gt=0, le=60)
+    google_maps_api_key: SecretStr | None = None
+    # Mappls: a REST API key (sent as access_token), or OAuth client credentials.
+    mappls_rest_key: SecretStr | None = None
+    mappls_client_id: SecretStr | None = None
+    mappls_client_secret: SecretStr | None = None
+    mappls_geocode_url: str = "https://search.mappls.com/search/address/geocode"
+    mappls_token_url: str = "https://outpost.mappls.com/api/security/oauth/token"
+    # Nominatim (OpenStreetMap). The public server allows 1 request/s and no bulk use: use it
+    # for tests like the bake-off, or point this at a self-hosted Nominatim.
+    nominatim_url: str = "https://nominatim.openstreetmap.org/search"
+    nominatim_user_agent: str = "RouteWise-geocode/0.1"
     # Staged rows (personal data) are deleted this long after upload if never imported.
     import_retention_s: int = Field(default=24 * HOUR, ge=60)
 
@@ -111,6 +133,29 @@ class Settings(BaseSettings):
             raise ValueError("must use the psycopg driver (postgresql+psycopg://)")
         return v
 
+    @field_validator(
+        "google_maps_api_key", "mappls_rest_key", "mappls_client_id", "mappls_client_secret",
+        "geocode_centroid_hint_km", mode="before",
+    )  # fmt: skip
+    @classmethod
+    def _blank_is_unset(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @model_validator(mode="after")
+    def _geocoder_keys(self) -> "Settings":
+        if self.geocoder == "google" and not self.google_maps_api_key:
+            raise ValueError("geocoder 'google' needs GOOGLE_MAPS_API_KEY")
+        if self.geocoder == "mappls" and not (
+            self.mappls_rest_key or (self.mappls_client_id and self.mappls_client_secret)
+        ):
+            raise ValueError(
+                "geocoder 'mappls' needs MAPPLS_REST_KEY or MAPPLS_CLIENT_ID + MAPPLS_CLIENT_SECRET"
+            )
+        if self.geocoder == "nominatim" and "nominatim.openstreetmap.org" in self.nominatim_url:
+            # The public server's usage policy: at most 1 request per second.
+            self.geocode_rps = min(self.geocode_rps, 1.0)
+        return self
+
     @model_validator(mode="after")
     def _prod_rules(self) -> "Settings":
         if self.app_env != "prod":
@@ -124,6 +169,8 @@ class Settings(BaseSettings):
         secret = self.jwt_secret.get_secret_value()
         if secret == DEV_JWT_SECRET or len(secret) < 32:
             raise ValueError("jwt_secret must be set (at least 32 characters) in prod")
+        if self.geocoder == "fake":
+            raise ValueError("geocoder 'fake' is for tests; not allowed in prod")
         if self.sms_sender == "console":
             raise ValueError("sms_sender 'console' only logs OTPs; not allowed in prod")
         return self

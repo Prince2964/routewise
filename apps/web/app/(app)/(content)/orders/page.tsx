@@ -1,4 +1,4 @@
-import type { OrderImport, OrderList, OrderTab } from "@routewise/shared";
+import type { Order, OrderImport, OrderList, OrderTab, PincodeInfo } from "@routewise/shared";
 import { ClipboardList, Upload } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -7,6 +7,7 @@ import { OrderTabs } from "@/components/orders/order-tabs";
 import { OrdersTable } from "@/components/orders/orders-table";
 import { OrdersToolbar, TemplateMenu } from "@/components/orders/orders-toolbar";
 import { Pagination } from "@/components/orders/pagination";
+import { ReviewSide } from "@/components/orders/review-side";
 import { UploadSide } from "@/components/orders/upload-side";
 import { EmptyState } from "@/components/rw/empty-state";
 import { PageHeader } from "@/components/rw/page-header";
@@ -24,8 +25,16 @@ type Params = {
   q?: string;
   page?: string;
   upload?: string;
+  review?: string;
   depot?: string;
 };
+
+const FLAGGED = new Set(["low_confidence", "pincode_fallback", "failed"]);
+
+function notFoundIsNull<T>(e: unknown): T | null {
+  if (e instanceof ApiFailure && e.status === 404) return null;
+  throw e;
+}
 
 const TABS: OrderTab[] = ["all", "needs_review", "unassigned", "delivered", "failed"];
 const PAGE_SIZE = 25;
@@ -48,7 +57,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
   const query = new URLSearchParams({ date, tab, page: String(page), pageSize: String(PAGE_SIZE) });
   if (sp.q?.trim()) query.set("q", sp.q.trim());
   const uploadId = sp.upload && UUID.test(sp.upload) ? sp.upload : null;
-  const [orders, depots, job] = await Promise.all([
+  const reviewId = sp.review && UUID.test(sp.review) ? sp.review : null;
+  const [orders, depots, job, reviewed] = await Promise.all([
     apiGet<OrderList>(`/v1/orders?${query}`),
     loadDepots(),
     uploadId
@@ -57,9 +67,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
           throw e;
         })
       : null,
+    reviewId ? apiGet<Order>(`/v1/orders/${reviewId}`).catch(notFoundIsNull<Order>) : null,
   ]);
+  const reviewPincode = reviewed?.address.pincode
+    ? await apiGet<PincodeInfo>(`/v1/pincodes/${reviewed.address.pincode}`).catch(
+        notFoundIsNull<PincodeInfo>,
+      )
+    : null;
+  // "Next flagged": the next order on this page whose pin needs review.
+  const flagged = orders.items.filter((o) => FLAGGED.has(o.address.geocodeStatus));
+  const at = reviewed ? flagged.findIndex((o) => o.id === reviewed.id) : -1;
+  const next = flagged.find((o, i) => i > at && o.id !== reviewed?.id) ?? null;
+  const reviewing = reviewed !== null;
   const depot = depots.find((d) => d.id === sp.depot);
-  const uploading = Boolean(sp.upload);
+  const uploading = Boolean(sp.upload) && !reviewing;
 
   return (
     <>
@@ -89,13 +110,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
       <div
         className={cn(
           "mt-5 grid items-start gap-6",
-          uploading && "lg:grid-cols-[minmax(0,1fr)_400px]",
+          (uploading || reviewing) && "lg:grid-cols-[minmax(0,1fr)_400px]",
         )}
       >
         <section aria-label="Order list" className="overflow-x-auto rounded-xl bg-card shadow-card">
           {orders.items.length > 0 ? (
             <>
-              <OrdersTable orders={orders.items} />
+              <OrdersTable
+                orders={orders.items}
+                selectedId={reviewed?.id ?? null}
+                reviewHref={(o) => href(sp, { review: o.id, upload: null })}
+              />
               <Pagination
                 page={orders.page}
                 pageSize={orders.pageSize}
@@ -131,6 +156,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
           )}
         </section>
         <UploadSide open={uploading} job={job} defaultDate={date} />
+        <ReviewSide
+          order={reviewed}
+          pincode={reviewPincode}
+          nextHref={next ? href(sp, { review: next.id, upload: null }) : null}
+        />
       </div>
     </>
   );

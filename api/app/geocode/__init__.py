@@ -2,9 +2,10 @@
 
     result = await geocoder.geocode(address, pincode)   # GeocodeResult | None
 
-Providers in #11a: `FakeGeocoder` (tests, CI). Google and an Indian provider come in #11b, with
-the shared cache wrapping whichever is configured. When a provider finds nothing, the importer
-falls back to the pincode's centroid (`pincode_centroid`), clearly marked as approximate.
+Providers: `FakeGeocoder` (tests, CI) and, in app.geocode.providers, Google, Mappls and Nominatim.
+`app.geocode.cache` shares provider results across orgs (hashes only); `app.geocode.assess`
+turns a result into a pin status and review reason. When nothing is found, the importer falls
+back to the pincode's centroid, clearly marked as approximate.
 """
 
 from __future__ import annotations
@@ -41,28 +42,36 @@ class Geocoder(Protocol):
     async def geocode(self, address: str, pincode: str | None) -> GeocodeResult | None: ...
 
 
-CentroidLookup = Callable[[str], Awaitable[LatLng | None]]
+@dataclass(frozen=True)
+class Centroid:
+    location: LatLng
+    # Where the centroid came from (pincodes.source): GeoNames ones are coarse.
+    source: str
 
 
-async def pincode_centroid(session: AsyncSession, pincode: str | None) -> LatLng | None:
+CentroidLookup = Callable[[str], Awaitable[Centroid | None]]
+
+
+async def pincode_centroid(session: AsyncSession, pincode: str | None) -> Centroid | None:
     if not pincode:
         return None
     row = (
         await session.execute(
             text(
-                "SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng "
+                "SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng, source "
                 "FROM pincodes WHERE pincode = :p"
             ),
             {"p": pincode},
         )
     ).first()
-    return LatLng(row.lat, row.lng) if row else None
+    return Centroid(LatLng(row.lat, row.lng), row.source) if row else None
 
 
 class FakeGeocoder:
     """Deterministic pins for tests: a point within ~300 m of the pincode centroid, derived
     from a hash of the address. Markers in the address control the outcome:
-    "[low]" -> confidence 0.4, "[fail]" -> not found. Counts its calls."""
+    "[low]" -> confidence 0.4, "[fail]" -> not found, "[elsewhere]" -> placed in another
+    pincode. Counts its calls."""
 
     name = "fake"
 
@@ -74,15 +83,19 @@ class FakeGeocoder:
         self.calls += 1
         if "[fail]" in address.lower():
             return None
-        base = (await self._centroid(pincode)) if pincode else None
-        base = base or LatLng(28.6139, 77.2090)  # Connaught Place when there's no pincode
+        found = (await self._centroid(pincode)) if pincode else None
+        base = found.location if found else LatLng(28.6139, 77.2090)  # Connaught Place
         h = hashlib.sha256(address.encode()).digest()
         dlat = (h[0] / 255 - 0.5) * 0.005  # about +-280 m
         dlng = (h[1] / 255 - 0.5) * 0.005 / math.cos(math.radians(base.lat))
         confidence = 0.4 if "[low]" in address.lower() else 0.9
+        # "[elsewhere]": the provider places it in another pincode (the area check flags it).
+        placed_in = (
+            "110001" if "[elsewhere]" in address.lower() and pincode != "110001" else pincode
+        )
         return GeocodeResult(
             LatLng(round(base.lat + dlat, 6), round(base.lng + dlng, 6)),
             confidence,
             self.name,
-            pincode,
+            placed_in,
         )
