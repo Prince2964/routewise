@@ -143,8 +143,8 @@ async def validate(
 
     existing_count = 0
     for r in results:
-        if r.parsed is None or r.row_number in skipped:
-            continue
+        if r.parsed is None or r.row_number in skipped or r.status == "error":
+            continue  # only rows that would be imported count
         status = existing.get(r.parsed["externalRef"])
         if status is not None:
             existing_count += 1
@@ -464,17 +464,20 @@ async def _geocode(
     for i in range(0, len(todo), 25):
         async with sessions() as s, s.begin():
             await set_org(s, org_id)
-            counts = {"new": 0, "approx": 0, "failed": 0}
+            counts = {"new": 0, "low": 0, "approx": 0, "failed": 0}
             for a in await s.scalars(
                 select(Address).where(Address.org_id == org_id, Address.id.in_(todo[i : i + 25]))
             ):
                 outcome = await _locate(s, settings, a, geocoder)
                 counts[outcome] += 1
+                if outcome == "low":
+                    counts["new"] += 1
             job = await _job(s, org_id, job_id)
             job.geocode_new += counts["new"]
+            job.geocode_low += counts["low"]
             job.geocode_approx += counts["approx"]
             job.geocode_failed += counts["failed"]
-            job.geocode_done += sum(counts.values())
+            job.geocode_done += counts["new"] + counts["approx"] + counts["failed"]
         if on_progress:
             await on_progress()
 
@@ -493,7 +496,7 @@ async def _locate(
         a.geocode_provider = result.provider
         ok = result.confidence >= settings.geocode_min_confidence
         a.geocode_status = "ok" if ok else "low_confidence"
-        return "new"
+        return "new" if ok else "low"
     centroid = await pincode_centroid(s, a.pincode)
     if centroid is not None:
         a.location = _point(centroid)

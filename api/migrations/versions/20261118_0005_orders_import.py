@@ -102,6 +102,7 @@ def upgrade() -> None:
         sa.Column("geocode_done", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("geocode_cached", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("geocode_new", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column("geocode_low", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("geocode_approx", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("geocode_failed", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("error", sa.Text(), nullable=True),
@@ -205,6 +206,13 @@ def upgrade() -> None:
     )
     # ### end Alembic commands ###
     _geocode_status_check(NEW_STATUSES)
+    op.create_index("ix_import_rows_org_id_job_id", "import_rows", ["org_id", "job_id"])
+    for table in ("import_jobs", "import_mappings"):
+        op.execute(
+            f"CREATE TRIGGER trg_{table}_updated_at BEFORE UPDATE ON {table} "
+            "FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
+        )
+    op.create_index("ix_pincodes_location_gist", "pincodes", ["location"], postgresql_using="gist")
     for table in NEW_TENANT_TABLES:
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")

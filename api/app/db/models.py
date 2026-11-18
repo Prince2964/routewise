@@ -479,6 +479,7 @@ class ImportJob(IdMixin, TenantMixin, TimestampMixin, Base):
     geocode_done: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     geocode_cached: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     geocode_new: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    geocode_low: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     geocode_approx: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     geocode_failed: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     error: Mapped[str | None] = mapped_column(Text)
@@ -512,6 +513,7 @@ class ImportRow(TenantMixin, Base):
     __table_args__ = (
         same_org_fk("job_id", "import_jobs", ondelete="CASCADE"),
         one_of("status", IMPORT_ROW_STATUSES),
+        Index("ix_import_rows_org_id_job_id", "org_id", "job_id"),
     )
 
 
@@ -536,8 +538,8 @@ class ImportMapping(IdMixin, TenantMixin, TimestampMixin, Base):
 class Pincode(Base):
     """India Post pincodes with a centroid (median of the post offices' coordinates). Global
     reference data, no personal data: the app role can only read it. Loaded with
-    `python -m app.cli load-pincodes` from the All India Pincode Directory (data.gov.in,
-    Government Open Data Licence - India)."""
+    `python -m app.cli load-pincodes`; the committed data comes from GeoNames (CC BY 4.0, see the
+    README) and app/pincodes.py can rebuild it from another source."""
 
     __tablename__ = "pincodes"
 
@@ -547,7 +549,7 @@ class Pincode(Base):
     location: Mapped[object] = mapped_column(point())
     offices: Mapped[int] = mapped_column(Integer, server_default=text("1"))
 
-    __table_args__ = (matches("pincode", PINCODE),)
+    __table_args__ = (matches("pincode", PINCODE), gist("pincodes", "location"))
 
 
 # Hypertables: table -> (time column, chunk interval). Used by the migration and tests.

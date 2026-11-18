@@ -132,7 +132,7 @@ def test_check_mapping() -> None:
 
 
 def test_read_csv_variants() -> None:
-    utf8_bom = "﻿Order ID,Address\nA1,\"Saket, Delhi\"\n\n,\nA2,Noida\n".encode()
+    utf8_bom = '﻿Order ID,Address\nA1,"Saket, Delhi"\n\n,\nA2,Noida\n'.encode()
     t = read_table(utf8_bom, "orders.csv")
     assert t.headers == ["Order ID", "Address"]
     assert t.rows == [(2, ["A1", "Saket, Delhi"]), (5, ["A2", "Noida"])]  # blank rows counted

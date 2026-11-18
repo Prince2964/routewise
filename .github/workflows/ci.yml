@@ -260,11 +260,14 @@ jobs:
           run() { docker run --rm -i --network host -e APP_ENV=test -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci "$@"; }
           run python -m app.cli db-bootstrap --admin-url "$ADMIN_DATABASE_URL"
           run alembic upgrade head
+          run python -m app.cli load-pincodes
           printf '%s' "$E2E_PASSWORD" | run python -m app.cli create-org             --name "$E2E_ORG_NAME" --slug e2e --admin-name "E2E Admin"             --admin-email "$E2E_EMAIL" --password-stdin
 
-      - name: Start the API
+      - name: Start the API and the worker
         run: |
-          docker run -d --name api --network host -e APP_ENV=test -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci
+          # GEOCODER=fake: deterministic pins, no external calls.
+          docker run -d --name api --network host -e APP_ENV=test -e GEOCODER=fake -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci
+          docker run -d --name worker --network host -e APP_ENV=test -e GEOCODER=fake -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci python -m app.worker
           for _ in $(seq 1 30); do
             curl -fsS http://localhost:8000/ready && exit 0
             sleep 2
@@ -293,9 +296,11 @@ jobs:
         env:
           API_URL: http://localhost:8000
 
-      - name: API logs
+      - name: API and worker logs
         if: failure()
-        run: docker logs api || true
+        run: |
+          docker logs api || true
+          docker logs worker || true
 
       - name: Upload report
         if: failure()

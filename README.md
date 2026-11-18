@@ -49,9 +49,11 @@ pip install -e ".[dev]"
 # Once per machine (and after `pnpm infra:up` on a fresh volume): roles, database, extensions
 python -m app.cli db-bootstrap --admin-url postgresql://routewise:routewise@localhost:5432/postgres
 alembic upgrade head          # create / update the schema (as routewise_owner)
+python -m app.cli load-pincodes   # pincode centroids (data/pincodes.csv.gz, see "Data sources")
 python -m app.cli create-org --name "Demo" --slug demo --admin-name Asha --admin-email asha@demo.in
 python -m app.cli create-user --org demo --role driver --name Ravi --phone 9876543210
 python -m app --reload       # http://localhost:8000/docs
+python -m app.worker         # background jobs (orders imports), in a second terminal
 pytest
 ```
 
@@ -75,6 +77,18 @@ pytest
 | PostGIS | 5432 |
 | Redis | 6379 |
 | OSRM | 5000 |
+
+## Data sources
+
+**Pincode centroids** (`api/data/pincodes.csv.gz`), used for the pincode fallback pin when an
+address can't be geocoded: derived from the [GeoNames](https://www.geonames.org/) postal code
+data for India ([download.geonames.org/export/zip](https://download.geonames.org/export/zip/)),
+licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+We aggregated it to one centroid per pincode (the median of its places' coordinates) with the
+most common district and state. GeoNames provides the data "as is", without any warranty of
+accuracy. Some centroids are several kilometres off, which is why fallback pins are always
+marked approximate. To rebuild it, or to switch to another source such as the India Post
+directory, see `api/app/pincodes.py` (`python -m app.cli aggregate-pincodes --help`).
 
 ## Adding shadcn/ui components
 

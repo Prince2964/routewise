@@ -12,11 +12,14 @@ pytestmark = pytest.mark.integration
 
 ALL_TABLES = {
     "orgs", "users", "depots", "vehicles", "drivers", "addresses", "orders", "plans",
-    "routes", "route_stops", "pod", "gps_pings", "refresh_tokens",
+    "routes", "route_stops", "pod", "gps_pings", "refresh_tokens", "import_jobs",
+    "import_rows", "import_mappings", "pincodes",
 }  # fmt: skip
+# Global reference data: no org_id, no RLS, read-only for the app role.
+GLOBAL_TABLES = {"orgs", "pincodes"}
 # Spatial columns: table -> column, all geography(Point, 4326).
 SPATIAL = {("depots", "location"), ("addresses", "location"), ("pod", "location"),
-           ("gps_pings", "location")}  # fmt: skip
+           ("gps_pings", "location"), ("pincodes", "location")}  # fmt: skip
 
 
 def rows(conn: psycopg.Connection, sql: str, *args: object) -> list[tuple]:
@@ -60,7 +63,7 @@ def test_models_and_migrations_agree(migrated_db) -> None:
 
 def test_models_cover_every_table() -> None:
     assert set(Base.metadata.tables) == ALL_TABLES
-    assert set(TENANT_TABLES) == ALL_TABLES - {"orgs"}
+    assert set(TENANT_TABLES) == ALL_TABLES - GLOBAL_TABLES
 
 
 def test_org_id_is_not_null_and_indexed_on_every_tenant_table(db) -> None:
@@ -148,4 +151,5 @@ def test_updated_at_triggers_on_every_table_but_gps_pings(db) -> None:
         "SELECT event_object_table FROM information_schema.triggers "
         "WHERE trigger_name LIKE 'trg_%%_updated_at' AND event_manipulation = 'UPDATE'",
     )
-    assert {t for (t,) in triggers} == ALL_TABLES - {"gps_pings"}
+    # Tables without updated_at: pings (append-only), staged import rows, reference data.
+    assert {t for (t,) in triggers} == ALL_TABLES - {"gps_pings", "import_rows", "pincodes"}

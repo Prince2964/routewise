@@ -72,8 +72,33 @@ services:
       REDIS_URL: redis://redis:6379/0
       OSRM_URL: http://osrm:5000
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+      GEOCODER: ${GEOCODER:-pincode}
     ports:
       - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # The background worker (orders imports, #11; optimization, #12). Same image and settings
+  # as the API. Developers usually run `python -m app.worker` in api/ instead.
+  worker:
+    profiles: ["api"]
+    build: ../api
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-routewise}:${POSTGRES_PASSWORD:-routewise}@postgres:5432/${POSTGRES_DB:-routewise}
+      REDIS_URL: redis://redis:6379/0
+      OSRM_URL: http://osrm:5000
+      GEOCODER: ${GEOCODER:-pincode}
+    # The image's healthcheck probes the API's HTTP port, which the worker doesn't open.
+    healthcheck:
+      disable: true
     depends_on:
       postgres:
         condition: service_healthy

@@ -6,6 +6,8 @@
     python -m app.cli create-user --org acme --role driver --name "Ravi" --phone 9876543210
     python -m app.cli create-depot --org acme --name "Okhla Hub" --lat 28.5355 --lng 77.2910         --address "Okhla Phase II, New Delhi" --pincode 110020
     python -m app.cli deactivate-user --org acme --email dev@acme.in   (or --phone)
+    python -m app.cli load-pincodes [data/pincodes.csv.gz]
+    python -m app.cli aggregate-pincodes --source geonames IN.txt -o data/pincodes.csv.gz
 
     python -m app.cli db-bootstrap --admin-url postgresql://postgres:...@localhost:5432/postgres
 
@@ -28,11 +30,13 @@ import selectors
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import pincodes
 from app.auth.passwords import MIN_PASSWORD_LENGTH, hash_password
 from app.auth.repository import revoke_all_for_user
 from app.config import load_settings
@@ -126,6 +130,9 @@ async def _deactivate_user(session: AsyncSession, org: Org, args: argparse.Names
 
 
 async def _run(args: argparse.Namespace) -> str:
+    if args.command == "aggregate-pincodes":
+        count = pincodes.aggregate_file(args.source, Path(args.input), Path(args.output))
+        return f"{count} pincodes -> {args.output}"
     settings = load_settings()
     if args.command == "db-bootstrap":
         try:
@@ -140,6 +147,12 @@ async def _run(args: argparse.Namespace) -> str:
     )
     try:
         async with resources.sessions() as session, session.begin():
+            if args.command == "load-pincodes":
+                try:
+                    centroids = pincodes.read_canonical(Path(args.path))
+                except (OSError, ValueError) as exc:
+                    raise CliError(str(exc)) from None
+                return f"loaded {await pincodes.load(session, centroids)} pincodes"
             if args.command == "create-org":
                 org = Org(name=args.name, slug=args.slug)
                 session.add(org)
@@ -197,6 +210,16 @@ def _parser() -> argparse.ArgumentParser:
     off.add_argument("--org", required=True, help="org slug")
     off.add_argument("--email")
     off.add_argument("--phone")
+
+    pins = sub.add_parser("load-pincodes", help="load pincode centroids (canonical CSV)")
+    pins.add_argument("path", nargs="?", default=str(pincodes.DEFAULT_PATH))
+
+    agg = sub.add_parser(
+        "aggregate-pincodes", help="raw directory -> canonical pincode centroids (CSV.gz)"
+    )
+    agg.add_argument("--source", required=True, choices=sorted(pincodes.READERS))
+    agg.add_argument("input", help="GeoNames IN.txt or the India Post directory CSV")
+    agg.add_argument("-o", "--output", default=str(pincodes.DEFAULT_PATH))
 
     boot = sub.add_parser(
         "db-bootstrap", help="create roles, the database, extensions and grants (idempotent)"

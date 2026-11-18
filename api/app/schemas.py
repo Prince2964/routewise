@@ -346,7 +346,8 @@ class GeocodeProgress(ApiModel):
     total: int
     done: int
     cached: int  # already located in the org's address book: no lookup, no cost
-    new: int  # located now
+    new: int  # located now (including low-confidence pins)
+    low: int  # located now, but with low confidence (needs review)
     approx: int  # pinned at the pincode centroid (needs review)
     failed: int
 

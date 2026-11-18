@@ -22,14 +22,24 @@ import uuid
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from geoalchemy2 import Geometry
 from sqlalchemy import Select, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from geoalchemy2 import Geometry
 
 from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
 from app.db.models import Address, ImportJob, ImportRow, Order
+from app.deps import get_resources, set_org
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.orders import importer
@@ -108,9 +118,14 @@ async def import_out(session: AsyncSession, job: ImportJob) -> ImportOut:
         updated_orders=job.updated_orders,
         unchanged_orders=job.unchanged_orders,
         geocode=GeocodeProgress(
-            total=job.geocode_total, done=job.geocode_done, cached=job.geocode_cached,
-            new=job.geocode_new, approx=job.geocode_approx, failed=job.geocode_failed,
-        ),  # fmt: skip
+            total=job.geocode_total,
+            done=job.geocode_done,
+            cached=job.geocode_cached,
+            new=job.geocode_new,
+            low=job.geocode_low,
+            approx=job.geocode_approx,
+            failed=job.geocode_failed,
+        ),
         issues=[ImportIssue(**i) for i in issues],
         error=job.error,
         created_at=job.created_at,
@@ -211,35 +226,29 @@ async def fix_row(
     summary="Import the valid rows (runs in the background)",
 )
 async def commit(
-    request: Request,
-    job_id: uuid.UUID,
-    body: ImportCommit,
-    claims: Console,
-    session: TenantSession,
+    request: Request, job_id: uuid.UUID, body: ImportCommit, claims: Console
 ) -> ImportOut:
-    job = await _job(session, claims, job_id)
-    if job.status != "validated":
-        raise conflict("Confirm the column mapping before importing")
-    if job.valid_rows + job.warning_rows == 0:
-        raise conflict("There are no valid rows to import")
-    job.status = "queued"
-    job.on_duplicate = body.on_duplicate
-    await session.commit()  # the worker must see "queued"
-    await request.app.state.jobs.enqueue(
-        "import_orders", org_id=str(claims.org_id), job_id=str(job.id)
-    )
-    async with session.begin():
-        from app.deps import set_org
+    # Its own transaction, committed before the job is enqueued, so the worker always finds
+    # the job "queued" (and an inline queue in tests never waits on this request's locks).
+    async with get_resources(request).sessions() as session:
+        async with session.begin():
+            await set_org(session, claims.org_id)
+            job = await _job(session, claims, job_id)
+            if job.status != "validated":
+                raise conflict("Confirm the column mapping before importing")
+            if job.valid_rows + job.warning_rows == 0:
+                raise conflict("There are no valid rows to import")
+            job.status = "queued"
+            job.on_duplicate = body.on_duplicate
+        await request.app.state.jobs.enqueue(
+            "import_orders", org_id=str(claims.org_id), job_id=str(job_id)
+        )
+        async with session.begin():
+            await set_org(session, claims.org_id)
+            return await import_out(session, await _job(session, claims, job_id))
 
-        await set_org(session, claims.org_id)
-        job = await _job(session, claims, job_id)
-        await session.refresh(job)
-        return await import_out(session, job)
 
-
-@router.delete(
-    "/imports/{job_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["imports"]
-)
+@router.delete("/imports/{job_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["imports"])
 async def discard(job_id: uuid.UUID, claims: Console, session: TenantSession) -> Response:
     job = await _job(session, claims, job_id)
     if job.status not in ("staged", "validated"):
@@ -263,9 +272,7 @@ EXAMPLES = [
 
 
 @router.get("/orders/template", tags=["orders"], summary="Download the orders template")
-async def template(
-    claims: Console, format: Literal["csv", "xlsx"] = "xlsx"
-) -> Response:
+async def template(claims: Console, format: Literal["csv", "xlsx"] = "xlsx") -> Response:
     headers = [h for h, _ in TEMPLATE_HEADERS]
     if format == "csv":
         buf = io.StringIO()
@@ -314,11 +321,11 @@ def _xlsx_template(headers: list[str]) -> bytes:
         ["Time window", "e.g. 09:00-12:00, 10am-1pm or 2-5pm. Blank = any time."],
         ["Delivery date", "e.g. 18/11/2026 (day first). Blank = the date chosen when uploading."],
         ["Units", "Packages for this stop. Blank = 1."],
-        ["Order ref", "Your order or AWB number, unique. Re-uploading the same ref updates or "
-                      "skips the order instead of creating a duplicate."],
+        ["Order ref", ("Your order or AWB number, unique. Re-uploading the same ref updates "
+                       "or skips the order instead of creating a duplicate.")],
         [],
-        ["Your own column names are fine too: RouteWise matches common ones (Mobile No, "
-         "Consignee, AWB, Amount to collect, Slot...) and lets you confirm them."],
+        [("Your own column names are fine too: RouteWise matches common ones (Mobile No, "
+          "Consignee, AWB, Amount to collect, Slot...) and lets you confirm them.")],
     ):  # fmt: skip
         info.append(line)
     info["A1"].font = Font(bold=True, size=13)

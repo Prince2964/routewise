@@ -37,3 +37,39 @@ export function formatDate(iso: string): string {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** 125000 paise -> "₹1,250"; 125050 -> "₹1,250.50" (Indian digit grouping). */
+export function formatRupees(paise: number): string {
+  const rupees = paise / 100;
+  return `₹${rupees.toLocaleString("en-IN", {
+    minimumFractionDigits: paise % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/** "+919811044210" -> "+91 98••• 44210": enough to recognise, not to copy (lists only). */
+export function maskPhone(phone: string | null | undefined): string {
+  if (!phone) return "";
+  const m = /^\+91(\d{2})\d{3}(\d{5})$/.exec(phone);
+  return m ? `+91 ${m[1]}••• ${m[2]}` : `${phone.slice(0, 3)}••••${phone.slice(-4)}`;
+}
+
+/** Delivery window on one line: "09:00–12:00", or "Any time". */
+export function timeWindow(start: number | null, end: number | null): string {
+  return start === null || end === null ? "Any time" : `${clock(start)}–${clock(end)}`;
+}
+
+/** Today's date in India (YYYY-MM-DD), whatever the server's timezone. */
+export function todayIST(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+}
+
+/** "2026-11-19" -> "Thu, 19 Nov". */
+export function formatDay(isoDate: string): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "UTC",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(`${isoDate}T00:00:00Z`));
+}

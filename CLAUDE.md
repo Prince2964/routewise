@@ -65,8 +65,26 @@ Guidance for Claude Code when working in this repo.
     transaction). A query with no org set sees no rows. New tenant tables need
     `ENABLE`/`FORCE ROW LEVEL SECURITY` and the `tenant_isolation` policy in their migration
     (`tests/test_rls.py` fails otherwise) and a row in `build_tenant` there.
+  - **Background jobs:** `app/jobs.py` (arq on Redis). Enqueue with
+    `request.app.state.jobs.enqueue(name, **kwargs)` *after* the data the job needs is committed;
+    every job takes its `org_id` and sets it on each transaction (RLS). The worker is
+    `python -m app.worker` (a Compose service and a CI container). Tests use `InlineQueue`, which
+    runs jobs in-process.
+  - **Orders import (#11):** `app/orders/` (`files` reads CSV/XLSX, `mapping` matches columns,
+    `parsing` turns cells into paise / seconds / dates, `validate` gives row-numbered issues,
+    `importer` stages, validates and runs the import job). Row numbers count the header as row 1,
+    like a spreadsheet. Staged rows hold personal data: never log them; they're deleted after the
+    import or when they expire. Orders share addresses through the org's address book
+    (`addresses.address_key`), so a known address is never geocoded again.
+  - **Geocoding:** `app/geocode` (`Geocoder` interface, `FakeGeocoder` for tests and CI;
+    `GEOCODER=pincode|fake`). Real providers come in #11b. When nothing is found, the pin falls
+    back to the pincode centroid (`pincode_fallback`, shown as approximate).
+  - **Pincodes:** global reference table `pincodes` (read-only for the app role). Load with
+    `python -m app.cli load-pincodes` (data from GeoNames, CC BY 4.0, in `api/data/`); rebuild or
+    switch sources with `aggregate-pincodes` (`app/pincodes.py`). Tests load the synthetic
+    `tests/fixtures/pincodes_test.csv`.
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
-    selector event loop). `api/Dockerfile` builds the image.
+    selector event loop). `api/Dockerfile` builds the image (API and worker).
 - `optimizer`: Python library around OR-Tools (`routewise_optimizer`), with no web framework; the API
   calls it. Solver modules (`vrptw.py`, `checks.py`) do no I/O. `matrix_builder.py` is the only
   module that makes network calls (to OSRM), through an injected `fetch` callable so tests can
@@ -96,6 +114,9 @@ Guidance for Claude Code when working in this repo.
 - In `api/`: tests marked `integration` need Postgres and Redis (`pnpm infra:up`). They are
   skipped when those are down, but CI sets `REQUIRE_INTEGRATION=1` so they always run there.
 - `Invoke-Pester infra` tests the PowerShell infra scripts (Pester 5+); these run in CI.
+- In `api/`: `tests/fixtures/orders_delhi_ncr.csv` / `.xlsx` are the synthetic sample orders
+  (regenerate with `python tests/fixtures/make_orders_fixture.py`; its docstring lists the
+  deliberate errors by row).
 - In `apps/web`: `pnpm test` runs Vitest (unit, components, route handlers, proxy).
   `pnpm build && pnpm test:e2e` runs Playwright against `next start` and a mock API
   (`e2e/mock-api.mjs`), desktop and tablet, with axe checks. `playwright test -c

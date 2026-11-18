@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from app.auth import passwords
 from app.auth.sms import FakeSmsSender
 from app.config import load_settings
+from app.jobs import InlineQueue
 from app.main import create_app
 from tests.conftest import sync_url
 
@@ -84,6 +85,7 @@ class Env:
     clock: Clock
     db: psycopg.Connection
     settings: object
+    jobs: InlineQueue | None = None
 
     def login(self, email: str, password: str = PASSWORD, **kw):
         return self.client.post("/v1/auth/login", json={"email": email, "password": password}, **kw)
@@ -124,10 +126,11 @@ def make_env(migrated_db, live_settings) -> Iterator[Callable[..., Env]]:
             **overrides,
         )
         sms, clock = FakeSmsSender(), Clock()
-        client = TestClient(create_app(settings, sms_sender=sms, clock=clock))
+        jobs = InlineQueue({"now": clock})  # background jobs run in-process
+        client = TestClient(create_app(settings, sms_sender=sms, clock=clock, job_queue=jobs))
         client.__enter__()
         made.append(client)
-        return Env(client, sms, clock, conn, settings)
+        return Env(client, sms, clock, conn, settings, jobs)
 
     yield make
     for c in made:

@@ -3,6 +3,7 @@
 import http from "node:http";
 
 import { fleet } from "./mock-fleet.mjs";
+import { ordersApi } from "./mock-orders.mjs";
 
 const PORT = Number(process.env.MOCK_API_PORT ?? 4010);
 const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata" };
@@ -39,11 +40,13 @@ function error(res, status, code, message, headers) {
 
 function readBody(req) {
   return new Promise((resolve) => {
-    let data = "";
-    req.on("data", (c) => (data += c));
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
+      const data = Buffer.concat(chunks).toString("latin1");
+      if ((req.headers["content-type"] ?? "").startsWith("multipart/")) return resolve({ raw: data });
       try {
-        resolve(data ? JSON.parse(data) : {});
+        resolve(data ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
       } catch {
         resolve({});
       }
@@ -53,7 +56,7 @@ function readBody(req) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  const body = req.method === "POST" || req.method === "PATCH" ? await readBody(req) : {};
+  const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
 
   if (url.pathname === "/health") return send(res, 200, { status: "ok" });
 
@@ -87,7 +90,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   const [kind, email] = (req.headers.authorization ?? "").replace(/^Bearer /, "").split(":");
-  const handled = fleet(req.method, url, body, kind === "access" ? userOf(email)?.role : undefined);
+  const role = kind === "access" ? userOf(email)?.role : undefined;
+  const ordersHandled = ordersApi(req.method, url, body, role);
+  if (ordersHandled) {
+    const [status, out, headers] = ordersHandled;
+    if (status === 204) return void res.writeHead(204).end();
+    if (Buffer.isBuffer(out)) return void res.writeHead(status, headers).end(out);
+    return send(res, status, out);
+  }
+  const handled = fleet(req.method, url, body, role);
   if (handled) {
     const [status, out] = handled;
     if (status === 204) return void res.writeHead(204).end();
