@@ -223,5 +223,130 @@ export type DriverCreate = {
 };
 export type DriverUpdate = Partial<DriverCreate>;
 
+// --------------------------------------------------------------------------- orders (#11)
+
+export type GeocodeStatus =
+  | "pending"
+  | "ok"
+  | "low_confidence"
+  | "pincode_fallback"
+  | "failed"
+  | "manual";
+
+export type OrderStatus =
+  | "pending"
+  | "planned"
+  | "out_for_delivery"
+  | "delivered"
+  | "failed"
+  | "cancelled";
+
+export type OrderAddress = {
+  id: string;
+  text: string;
+  /** Short label for tables, e.g. "Block C, Saket". */
+  area: string;
+  pincode: string | null;
+  landmark: string | null;
+  location: LatLng | null;
+  geocodeStatus: GeocodeStatus;
+  geocodeConfidence: number | null;
+};
+
+/** GET /v1/orders (items), GET /v1/orders/{id} */
+export type Order = {
+  id: string;
+  externalRef: string;
+  customerName: string | null;
+  /** E.164. Personal data: mask it in lists. */
+  customerPhone: string | null;
+  address: OrderAddress;
+  /** YYYY-MM-DD */
+  deliveryDate: string;
+  demand: number;
+  timeWindowStartS: number | null;
+  timeWindowEndS: number | null;
+  codPaise: Paise;
+  status: OrderStatus;
+  planId: string | null;
+  notes: string | null;
+  createdAt: string;
+};
+
+export type OrderTab = "all" | "needs_review" | "unassigned" | "delivered" | "failed";
+
+/** GET /v1/orders?date=&tab=&q=&page=&pageSize= */
+export type OrderList = {
+  items: Order[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: { all: number; needsReview: number; unassigned: number; delivered: number; failed: number };
+};
+
+export type ImportStatus =
+  | "staged"
+  | "validated"
+  | "queued"
+  | "importing"
+  | "geocoding"
+  | "done"
+  | "failed";
+
+export type ImportField = { key: string; label: string; required: boolean; example: string };
+
+export type ImportIssue = {
+  /** As in the spreadsheet: the header is row 1. */
+  row: number;
+  field: string;
+  level: "error" | "warning";
+  message: string;
+  /** The cell as uploaded. */
+  value: string | null;
+};
+
+/** POST /v1/imports, GET /v1/imports/{id} and the other import steps. */
+export type OrderImport = {
+  id: string;
+  filename: string;
+  fileKind: "csv" | "xlsx";
+  status: ImportStatus;
+  headers: string[];
+  sampleRows: string[][];
+  /** field key -> column index */
+  mapping: Record<string, number>;
+  mappingSource: "auto" | "saved" | "user" | null;
+  fields: ImportField[];
+  deliveryDate: string | null;
+  onDuplicate: "skip" | "update";
+  totalRows: number;
+  validRows: number;
+  warningRows: number;
+  errorRows: number;
+  skippedRows: number;
+  existingRefs: number;
+  createdOrders: number;
+  updatedOrders: number;
+  unchangedOrders: number;
+  geocode: {
+    total: number;
+    done: number;
+    /** Already located in the org's address book: no lookup. */
+    cached: number;
+    /** Located now (including low-confidence pins). */
+    new: number;
+    /** Located now with low confidence: needs review. */
+    low: number;
+    /** Pinned at the pincode centroid: needs review. */
+    approx: number;
+    failed: number;
+  };
+  issues: ImportIssue[];
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
 export * from "./design";
 export * from "./registration";

@@ -30,7 +30,10 @@ from tests.seed import Seed
 pytestmark = pytest.mark.integration
 
 TABLES = ("orgs", *TENANT_TABLES)
-KEY = {"gps_pings": "device_id"}  # primary identifying column (default: id)
+KEY = {
+    "gps_pings": "device_id",
+    "import_rows": "job_id",
+}  # primary identifying column (default: id)
 ORG = {"orgs": "id"}  # the org column (default: org_id)
 PING_DAYS = ("2026-01-05", "2026-01-06", "2026-01-07")  # three days = three chunks
 
@@ -79,6 +82,9 @@ def build_tenant(seed: Seed) -> Tenant:
         "pod": seed.pod(org, stop),
         "gps_pings": device,
         "refresh_tokens": seed.refresh_token(org, user),
+        "import_jobs": (job := seed.import_job(org)),
+        "import_rows": seed.import_row(org, job),
+        "import_mappings": seed.import_mapping(org),
     }
     assert set(keys) == set(TABLES), "add a row for every tenant table"
     return Tenant(org, keys, email)

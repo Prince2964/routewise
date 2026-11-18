@@ -122,3 +122,26 @@ class Seed:
             "VALUES (%s, %s, %s, %s, %s, %s)",
             (org, device, at, driver, vehicle, DELHI),
         )
+
+    def import_job(self, org: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO import_jobs (org_id, filename, file_kind, expires_at) "
+            "VALUES (%s, 'orders.csv', 'csv', now() + interval '1 day') RETURNING id",
+            org,
+        )
+
+    def import_row(self, org: uuid.UUID, job: uuid.UUID) -> uuid.UUID:
+        self.conn.execute(
+            "INSERT INTO import_rows (org_id, job_id, row_number, cells) "
+            "VALUES (%s, %s, 2, '[\"A-12, Saket\"]')",
+            (org, job),
+        )
+        return job
+
+    def import_mapping(self, org: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO import_mappings (org_id, fingerprint, mapping) "
+            "VALUES (%s, %s, '{\"address\": 0}') RETURNING id",
+            org,
+            uuid.uuid4().hex,
+        )

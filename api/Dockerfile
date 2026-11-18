@@ -18,6 +18,8 @@ WORKDIR /srv
 # Migrations ship with the image: `docker run ... alembic upgrade head` (used on deploy, #20).
 COPY alembic.ini ./
 COPY migrations ./migrations
+# Pincode centroids (GeoNames, CC BY 4.0): `python -m app.cli load-pincodes`.
+COPY data ./data
 USER routewise
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \

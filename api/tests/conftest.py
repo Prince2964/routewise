@@ -163,7 +163,23 @@ def migrated_db(make_database) -> DbUrls:
     """A database migrated to head (as the owner), shared by the session."""
     urls = make_database()
     command.upgrade(alembic_config(urls.owner), "head")
+    _load_test_pincodes(urls.owner)
     return urls
+
+
+def _load_test_pincodes(owner_url: str) -> None:
+    """The synthetic pincode centroids (tests/fixtures/pincodes_test.csv), as reference data."""
+    from app.pincodes import read_canonical
+
+    centroids = read_canonical(Path(__file__).parent / "fixtures" / "pincodes_test.csv")
+    with psycopg.connect(sync_url(owner_url)) as conn:
+        for c in centroids:
+            conn.execute(
+                "INSERT INTO pincodes (pincode, district, state, location, offices) VALUES "
+                "(%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s) "
+                "ON CONFLICT DO NOTHING",
+                (c.pincode, c.district, c.state, c.lng, c.lat, c.places),
+            )
 
 
 @pytest.fixture

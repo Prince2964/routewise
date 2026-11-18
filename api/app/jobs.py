@@ -1,0 +1,124 @@
+"""Background jobs (#11, reused by #12's optimizer): an arq queue on Redis, and the worker.
+
+    python -m app.worker          # runs the jobs below
+
+The API enqueues by name with `JobQueue.enqueue(name, **kwargs)`. Every job carries its org,
+and each transaction inside it sets that org (RLS), exactly like a request.
+
+Tests use `InlineQueue`, which runs the job in the same process before returning.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+from sqlalchemy import delete, select
+
+from app.config import Settings
+from app.db.models import ImportJob, ImportRow
+from app.deps import Resources, set_org
+from app.log import get_logger
+from app.orders.importer import make_geocoder, run_import
+
+log = get_logger(__name__)
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+# --------------------------------------------------------------------------- the jobs
+# Signature: (ctx, **kwargs). ctx carries "resources" and "settings" (and "now" in tests).
+
+
+async def import_orders(ctx: dict[str, Any], *, org_id: str, job_id: str) -> None:
+    resources: Resources = ctx["resources"]
+    settings: Settings = ctx["settings"]
+    org, job = uuid.UUID(org_id), uuid.UUID(job_id)
+    await run_import(
+        resources.sessions,
+        settings,
+        org,
+        job,
+        now=ctx.get("now", utc_now),
+        geocoder=ctx.get("geocoder") or make_geocoder(settings, resources.sessions, org),
+    )
+
+
+async def purge_import(ctx: dict[str, Any], *, org_id: str, job_id: str) -> None:
+    """Delete a staged import's rows (personal data) once it has expired unused."""
+    resources: Resources = ctx["resources"]
+    org, job_uuid = uuid.UUID(org_id), uuid.UUID(job_id)
+    async with resources.sessions() as s, s.begin():
+        await set_org(s, org)
+        job = await s.scalar(
+            select(ImportJob).where(ImportJob.org_id == org, ImportJob.id == job_uuid)
+        )
+        if job is None or job.status in ("queued", "importing", "geocoding"):
+            return
+        await s.execute(
+            delete(ImportRow).where(ImportRow.org_id == org, ImportRow.job_id == job_uuid)
+        )
+        if job.status in ("staged", "validated"):
+            await s.delete(job)
+
+
+JOBS: dict[str, Callable[..., Awaitable[None]]] = {
+    "import_orders": import_orders,
+    "purge_import": purge_import,
+}
+
+
+# --------------------------------------------------------------------------- queues
+
+
+class JobQueue(Protocol):
+    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: str) -> None: ...
+
+    async def aclose(self) -> None: ...
+
+
+class ArqQueue:
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._pool: Any = None
+
+    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: str) -> None:
+        from arq import create_pool
+        from arq.connections import RedisSettings
+
+        if name not in JOBS:
+            raise KeyError(name)
+        if self._pool is None:
+            self._pool = await create_pool(RedisSettings.from_dsn(str(self._settings.redis_url)))
+        await self._pool.enqueue_job(name, _defer_by=defer_s, **kwargs)
+
+    async def aclose(self) -> None:
+        if self._pool is not None:
+            await self._pool.aclose()
+
+
+class InlineQueue:
+    """Runs jobs immediately in-process (tests). Deferred jobs are recorded, not run."""
+
+    def __init__(self, ctx: dict[str, Any] | None = None) -> None:
+        self.ctx = ctx or {}
+        self.deferred: list[tuple[str, dict]] = []
+        self.ran: list[tuple[str, dict]] = []
+
+    def bind(self, resources: Resources, settings: Settings) -> None:
+        self.ctx.setdefault("resources", resources)
+        self.ctx.setdefault("settings", settings)
+
+    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: str) -> None:
+        if defer_s:
+            self.deferred.append((name, kwargs))
+            return
+        self.ran.append((name, kwargs))
+        await JOBS[name](self.ctx, **kwargs)
+
+    async def aclose(self) -> None:
+        return None

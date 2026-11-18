@@ -17,7 +17,7 @@ export const SESSION_EXPIRED: ActionResult<never> = {
 };
 
 export async function callApi<T>(
-  method: "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<ActionResult<T>> {
@@ -53,4 +53,9 @@ export async function callApi<T>(
     message: err?.error.message ?? "Something went wrong. Try again.",
     fieldErrors: fieldErrorsOf(err),
   };
+}
+
+/** GET as the signed-in user, for polling from client components (e.g. import progress). */
+export function callApiGet<T>(path: string): Promise<ActionResult<T>> {
+  return callApi<T>("GET", path);
 }
