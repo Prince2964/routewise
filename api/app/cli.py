@@ -8,6 +8,9 @@
     python -m app.cli deactivate-user --org acme --email dev@acme.in   (or --phone)
     python -m app.cli load-pincodes [data/pincodes.csv.gz]
     python -m app.cli aggregate-pincodes --source geonames IN.txt -o data/pincodes.csv.gz
+    python -m app.cli purge-geocode-cache          (expired shared-cache rows; owner role)
+    python -m app.cli geocode-bakeoff --prepare-truth
+    python -m app.cli geocode-bakeoff --providers mappls,nominatim
 
     python -m app.cli db-bootstrap --admin-url postgresql://postgres:...@localhost:5432/postgres
 
@@ -29,10 +32,10 @@ import getpass
 import selectors
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,6 +46,8 @@ from app.config import load_settings
 from app.db.bootstrap import BootstrapError, bootstrap, target_from
 from app.db.models import Depot, Driver, Org, User
 from app.deps import create_resources
+from app.geocode import LatLng
+from app.geocode.assess import haversine_km
 from app.phone import normalize_phone
 
 
@@ -129,7 +134,62 @@ async def _deactivate_user(session: AsyncSession, org: Org, args: argparse.Names
     return f"deactivated {user.email or user.phone}; revoked {revoked} refresh token(s)"
 
 
+async def _bakeoff(args: argparse.Namespace) -> str:
+    """Compare providers (see app/geocode/bakeoff.py). Calls the real APIs: keys come from the
+    environment (api/.env). Nominatim's public server is kept to 1 request/s."""
+    import httpx
+
+    from app.geocode import bakeoff
+    from app.geocode.factory import make_geocoder
+
+    settings = load_settings()
+    data = Path(args.data)
+    places = bakeoff.read_places(data)
+    async with httpx.AsyncClient(timeout=settings.geocode_timeout_s) as client:
+
+        def provider(name: str):
+            return make_geocoder(settings, None, None, client=client, provider=name)  # type: ignore[arg-type]
+
+        if args.prepare_truth:
+            filled = await bakeoff.prepare_truth(places, provider("nominatim"))
+            bakeoff.write_places(data, places)
+            return f"filled {filled} ground-truth points from OSM in {data}: verify them by hand"
+
+        runs = {}
+        for name in [p.strip() for p in args.providers.split(",") if p.strip()]:
+            try:
+                g = provider(name)
+            except ValueError as exc:
+                raise CliError(f"{name}: {exc}") from None
+            runs[name] = await bakeoff.run(places, g)
+
+    centroid_sets = {"geonames": pincodes.DEFAULT_PATH}
+    for spec in args.centroids:
+        label, _, path = spec.partition("=")
+        centroid_sets[label] = Path(path)
+    centroid_errors = {}
+    for label, path in centroid_sets.items():
+        if not path.exists():
+            continue
+        by_pin = {c.pincode: c for c in pincodes.read_canonical(path)}
+        errs = []
+        for p in places:
+            c = by_pin.get(p.pincode)
+            if c and p.truth:
+                errs.append(haversine_km(p.truth, LatLng(c.lat, c.lng)) * 1000)
+        centroid_errors[label] = errs
+
+    text_ = bakeoff.report(runs, centroid_errors, dataset=str(data), terms=bakeoff.TERMS)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    report_path = out / f"geocoding-{date.today().isoformat()}.md"  # same date as the title
+    report_path.write_text(text_, encoding="utf-8")
+    return f"report: {report_path}"
+
+
 async def _run(args: argparse.Namespace) -> str:
+    if args.command == "geocode-bakeoff":
+        return await _bakeoff(args)
     if args.command == "aggregate-pincodes":
         count = pincodes.aggregate_file(args.source, Path(args.input), Path(args.output))
         return f"{count} pincodes -> {args.output}"
@@ -147,12 +207,18 @@ async def _run(args: argparse.Namespace) -> str:
     )
     try:
         async with resources.sessions() as session, session.begin():
+            if args.command == "purge-geocode-cache":
+                result = await session.execute(
+                    text("DELETE FROM geocode_cache WHERE expires_at <= now()")
+                )
+                return f"purged {result.rowcount} expired geocode cache rows"
             if args.command == "load-pincodes":
                 try:
                     centroids = pincodes.read_canonical(Path(args.path))
                 except (OSError, ValueError) as exc:
                     raise CliError(str(exc)) from None
-                return f"loaded {await pincodes.load(session, centroids)} pincodes"
+                n = await pincodes.load(session, centroids, args.source)
+                return f"loaded {n} pincodes ({args.source})"
             if args.command == "create-org":
                 org = Org(name=args.name, slug=args.slug)
                 session.add(org)
@@ -213,6 +279,10 @@ def _parser() -> argparse.ArgumentParser:
 
     pins = sub.add_parser("load-pincodes", help="load pincode centroids (canonical CSV)")
     pins.add_argument("path", nargs="?", default=str(pincodes.DEFAULT_PATH))
+    pins.add_argument(
+        "--source", default="geonames", choices=("geonames", "indiapost"),
+        help="where the centroids came from (default: geonames, the committed data)",
+    )  # fmt: skip
 
     agg = sub.add_parser(
         "aggregate-pincodes", help="raw directory -> canonical pincode centroids (CSV.gz)"
@@ -220,6 +290,21 @@ def _parser() -> argparse.ArgumentParser:
     agg.add_argument("--source", required=True, choices=sorted(pincodes.READERS))
     agg.add_argument("input", help="GeoNames IN.txt or the India Post directory CSV")
     agg.add_argument("-o", "--output", default=str(pincodes.DEFAULT_PATH))
+
+    sub.add_parser("purge-geocode-cache", help="delete expired shared geocode cache rows")
+
+    bake = sub.add_parser("geocode-bakeoff", help="compare geocoders on known places (ADR 0002)")
+    bake.add_argument("--providers", default="mappls,nominatim", help="comma-separated")
+    bake.add_argument("--data", default="bakeoff/delhi_ncr_places.csv")
+    bake.add_argument("--out", default="../docs/bakeoff", help="folder for the report")
+    bake.add_argument(
+        "--prepare-truth", action="store_true",
+        help="fill missing ground truth from OpenStreetMap (then verify it by hand)",
+    )  # fmt: skip
+    bake.add_argument(
+        "--centroids", action="append", default=[], metavar="LABEL=PATH",
+        help="also measure these canonical pincode files, e.g. indiapost=ip.csv.gz",
+    )  # fmt: skip
 
     boot = sub.add_parser(
         "db-bootstrap", help="create roles, the database, extensions and grants (idempotent)"

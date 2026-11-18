@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
-from app.db.models import Address, ImportJob, ImportRow, Order
+from app.db.models import Address, ImportJob, ImportRow, Order, Pincode
 from app.deps import get_resources, set_org
 from app.errors import AppError, field_error
 from app.log import get_logger
@@ -59,6 +59,8 @@ from app.schemas import (
     OrderList,
     OrderOut,
     OrderTabCounts,
+    PincodeOut,
+    PinIn,
 )
 
 router = APIRouter()
@@ -423,22 +425,28 @@ async def _counts(session: AsyncSession, base: Select) -> OrderTabCounts:
     )
 
 
+def _address_out(a: Address, lat: float | None, lng: float | None) -> OrderAddressOut:
+    return OrderAddressOut(
+        id=a.id,
+        text=a.raw_text,
+        area=area_of(a.raw_text),
+        pincode=a.pincode,
+        landmark=a.landmark,
+        location=LatLng(lat=lat, lng=lng) if lat is not None and lng is not None else None,
+        geocode_status=a.geocode_status,
+        geocode_confidence=a.geocode_confidence,
+        geocode_reason=a.geocode_reason,
+        geocode_provider=a.geocode_provider,
+    )
+
+
 def _order_out(o: Order, a: Address, lat: float | None, lng: float | None) -> OrderOut:
     return OrderOut(
         id=o.id,
         external_ref=o.external_ref,
         customer_name=o.customer_name,
         customer_phone=o.customer_phone,
-        address=OrderAddressOut(
-            id=a.id,
-            text=a.raw_text,
-            area=area_of(a.raw_text),
-            pincode=a.pincode,
-            landmark=a.landmark,
-            location=LatLng(lat=lat, lng=lng) if lat is not None and lng is not None else None,
-            geocode_status=a.geocode_status,
-            geocode_confidence=a.geocode_confidence,
-        ),
+        address=_address_out(a, lat, lng),
         delivery_date=o.delivery_date,
         demand=o.demand,
         time_window_start_s=o.time_window_start_s,
@@ -464,3 +472,59 @@ async def get_order(order_id: uuid.UUID, claims: Console, session: TenantSession
     if row is None:
         raise not_found("order")
     return _order_out(*row)
+
+
+# --------------------------------------------------------------------------- pin review
+
+# Roughly India (with the islands): catches swapped or zero coordinates.
+INDIA_LAT, INDIA_LNG = (6.0, 37.5), (68.0, 98.0)
+
+
+@router.patch(
+    "/addresses/{address_id}/pin",
+    response_model=OrderAddressOut,
+    tags=["orders"],
+    summary="Correct a pin (every order at this address, and future imports of it)",
+)
+async def set_pin(
+    address_id: uuid.UUID, body: PinIn, claims: Console, session: TenantSession
+) -> OrderAddressOut:
+    lat, lng = body.location.lat, body.location.lng
+    if not (INDIA_LAT[0] <= lat <= INDIA_LAT[1] and INDIA_LNG[0] <= lng <= INDIA_LNG[1]):
+        raise field_error(
+            "location", "That point is outside India: check latitude and longitude",
+            code="validation_error", status_code=422,
+        )  # fmt: skip
+    a = await session.scalar(
+        select(Address).where(Address.org_id == claims.org_id, Address.id == address_id)
+    )
+    if a is None:
+        raise not_found("address")
+    # The org's own address book only: manual pins never go into the shared cache.
+    a.location = f"SRID=4326;POINT({lng} {lat})"
+    a.geocode_status = "manual"
+    a.geocode_reason = None
+    a.geocode_confidence = 1.0
+    a.geocode_provider = "manual"
+    await session.flush()
+    log.info("pin corrected", address_id=str(a.id))
+    return _address_out(a, lat, lng)
+
+
+@router.get(
+    "/pincodes/{pincode}", response_model=PincodeOut, tags=["orders"], summary="Pincode centroid"
+)
+async def get_pincode(pincode: str, claims: Console, session: TenantSession) -> PincodeOut:
+    point = cast(Pincode.location, Geometry)
+    row = (
+        await session.execute(
+            select(Pincode, func.ST_Y(point), func.ST_X(point)).where(Pincode.pincode == pincode)
+        )
+    ).first()
+    if row is None:
+        raise not_found("pincode")
+    p, lat, lng = row
+    return PincodeOut(
+        pincode=p.pincode, district=p.district, state=p.state,
+        location=LatLng(lat=lat, lng=lng), source=p.source,
+    )  # fmt: skip

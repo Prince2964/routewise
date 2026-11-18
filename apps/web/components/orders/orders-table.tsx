@@ -1,4 +1,5 @@
 import type { Order } from "@routewise/shared";
+import Link from "next/link";
 
 import { OrderStatusBadge, PinBadge } from "@/components/orders/badges";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -6,7 +7,18 @@ import { formatRupees, maskPhone, timeWindow } from "@/lib/format";
 
 /** Orders for the day. Phones are masked here (personal data); the full number is in the
  * order's detail. The Route column fills in once routes are planned (#12, #14). */
-export function OrdersTable({ orders }: { orders: Order[] }) {
+const REVIEW = new Set(["low_confidence", "pincode_fallback", "failed"]);
+
+export function OrdersTable({
+  orders,
+  reviewHref,
+  selectedId,
+}: {
+  orders: Order[];
+  /** Where a flagged pin's badge links to (the review card). */
+  reviewHref?: (order: Order) => string;
+  selectedId?: string | null;
+}) {
   return (
     <Table>
       <TableHeader>
@@ -24,7 +36,12 @@ export function OrdersTable({ orders }: { orders: Order[] }) {
       </TableHeader>
       <TableBody>
         {orders.map((o) => (
-          <TableRow key={o.id} className="h-14" data-testid="order-row">
+          <TableRow
+            key={o.id}
+            className="h-14 data-[state=selected]:bg-brand-subtle"
+            data-state={o.id === selectedId ? "selected" : undefined}
+            data-testid="order-row"
+          >
             <TableCell className="pl-5 font-mono text-[13px] font-semibold">{o.externalRef}</TableCell>
             <TableCell>
               <div className="max-w-44 truncate font-medium">{o.customerName ?? "—"}</div>
@@ -52,7 +69,14 @@ export function OrdersTable({ orders }: { orders: Order[] }) {
               )}
             </TableCell>
             <TableCell>
-              <PinBadge status={o.address.geocodeStatus} />
+              {reviewHref && REVIEW.has(o.address.geocodeStatus) ? (
+                <Link href={reviewHref(o)} className="rounded-full">
+                  <PinBadge status={o.address.geocodeStatus} />
+                  <span className="sr-only">: review pin for {o.externalRef}</span>
+                </Link>
+              ) : (
+                <PinBadge status={o.address.geocodeStatus} />
+              )}
             </TableCell>
             <TableCell>
               <span className="text-sm text-muted-foreground italic">Unassigned</span>

@@ -1,6 +1,6 @@
 "use server";
 
-import type { OrderImport } from "@routewise/shared";
+import type { OrderAddress, OrderImport } from "@routewise/shared";
 import { revalidatePath } from "next/cache";
 
 import type { ActionResult } from "@/lib/action-result";
@@ -54,4 +54,15 @@ export async function discardImport(id: string): Promise<ActionResult<null>> {
 /** After an import finishes: refresh the orders list. */
 export async function refreshOrders(): Promise<void> {
   revalidatePath("/orders");
+}
+
+/** Correct a pin: every order at this address, and future imports of it (this org only). */
+export async function setPin(
+  addressId: string,
+  location: { lat: number; lng: number },
+): Promise<ActionResult<OrderAddress>> {
+  check(addressId);
+  const result = await callApi<OrderAddress>("PATCH", `/v1/addresses/${addressId}/pin`, { location });
+  if (result.ok) revalidatePath("/orders");
+  return result;
 }

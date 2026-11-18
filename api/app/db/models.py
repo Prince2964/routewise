@@ -20,6 +20,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    PrimaryKeyConstraint,
     SmallInteger,
     Text,
     UniqueConstraint,
@@ -46,6 +47,11 @@ DAY_S = 86_400
 USER_ROLES = ("org_admin", "dispatcher", "driver")
 # pincode_fallback: no usable geocode, pinned at the pincode's centroid (#11); needs review.
 GEOCODE_STATUSES = ("pending", "ok", "low_confidence", "pincode_fallback", "failed", "manual")
+# Why a pin needs review (#11b). NULL when it doesn't.
+GEOCODE_REASONS = (
+    "pincode_mismatch", "far_from_pincode", "low_confidence", "pincode_fallback", "not_found",
+)  # fmt: skip
+PINCODE_SOURCES = ("geonames", "indiapost", "test")
 IMPORT_STATUSES = ("staged", "validated", "queued", "importing", "geocoding", "done", "failed")
 IMPORT_ROW_STATUSES = ("valid", "warning", "error", "skipped")
 ORDER_STATUSES = ("pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled")
@@ -211,10 +217,17 @@ class Address(IdMixin, TenantMixin, TimestampMixin, Base):
     geocode_status: Mapped[str] = mapped_column(Text, server_default="pending")
     geocode_confidence: Mapped[float | None] = mapped_column(Float)
     geocode_provider: Mapped[str | None] = mapped_column(Text)
+    geocode_reason: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         tenant_parent_unique("addresses"),
         one_of("geocode_status", GEOCODE_STATUSES),
+        CheckConstraint(
+            "geocode_reason IS NULL OR geocode_reason IN ("
+            + ", ".join(f"'{r}'" for r in GEOCODE_REASONS)
+            + ")",
+            name="geocode_reason",
+        ),
         matches("pincode", PINCODE),
         CheckConstraint(
             "geocode_confidence IS NULL OR geocode_confidence BETWEEN 0 AND 1",
@@ -548,8 +561,62 @@ class Pincode(Base):
     state: Mapped[str | None] = mapped_column(Text)
     location: Mapped[object] = mapped_column(point())
     offices: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    # Where the centroid came from. GeoNames centroids can be kilometres off, so the
+    # distance-from-centroid hint (#11b) ignores them.
+    source: Mapped[str] = mapped_column(Text, server_default="geonames")
 
-    __table_args__ = (matches("pincode", PINCODE), gist("pincodes", "location"))
+    __table_args__ = (
+        matches("pincode", PINCODE),
+        one_of("source", PINCODE_SOURCES),
+        gist("pincodes", "location"),
+    )
+
+
+class GeocodeCache(Base):
+    """Provider results shared across orgs, so one org's lookup saves the next org a paid
+    call. Holds no address text and no customer data: only the address key (a SHA-256 of the
+    normalized address and pincode) and what the provider answered. The app role can only
+    read and insert (never update, delete or expose it); expired rows are ignored and purged
+    with `python -m app.cli purge-geocode-cache`. Manual pin corrections never go here: they
+    stay in each org's address book."""
+
+    __tablename__ = "geocode_cache"
+
+    address_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    provider: Mapped[str] = mapped_column(Text, primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), primary_key=True, server_default=func.now()
+    )
+    found: Mapped[bool] = mapped_column(Boolean)
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    confidence: Mapped[float | None] = mapped_column(Float)
+    pincode: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint("octet_length(address_key) = 64", name="address_key"),
+        CheckConstraint(
+            "NOT found OR (lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180)", name="point"
+        ),
+        Index("ix_geocode_cache_expires_at", "expires_at"),
+    )
+
+
+class GeocodeUsage(TenantMixin, Base):
+    """Geocoding per org, day and provider: paid provider calls, shared-cache hits, address
+    book hits (already located) and pincode fallbacks. For future billing; no row data."""
+
+    __tablename__ = "geocode_usage"
+
+    day: Mapped[date] = mapped_column(Date)
+    provider: Mapped[str] = mapped_column(Text)
+    calls: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    cache_hits: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    known: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    fallbacks: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+
+    __table_args__ = (PrimaryKeyConstraint("org_id", "day", "provider"),)
 
 
 # Hypertables: table -> (time column, chunk interval). Used by the migration and tests.

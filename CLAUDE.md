@@ -76,9 +76,21 @@ Guidance for Claude Code when working in this repo.
     like a spreadsheet. Staged rows hold personal data: never log them; they're deleted after the
     import or when they expire. Orders share addresses through the org's address book
     (`addresses.address_key`), so a known address is never geocoded again.
-  - **Geocoding:** `app/geocode` (`Geocoder` interface, `FakeGeocoder` for tests and CI;
-    `GEOCODER=pincode|fake`). Real providers come in #11b. When nothing is found, the pin falls
-    back to the pincode centroid (`pincode_fallback`, shown as approximate).
+  - **Geocoding:** `app/geocode`. The `Geocoder` interface has these implementations:
+    `FakeGeocoder` (tests, CI), and `providers.py` (Google, Mappls, Nominatim).
+    `GEOCODER=pincode|fake|google|mappls|nominatim`; the production choice is in
+    [docs/adr/0002](docs/adr/0002-geocoding-provider.md).
+    - **Order of lookups:** the org's address book, then the shared `geocode_cache` (hashes
+      only; the app role may only SELECT and INSERT it; never expose it), then the provider.
+    - **`assess.py`:** turns a result into a status and review reason. The main area check is
+      the returned pincode differing from the given one. The distance-from-centroid hint is
+      off by default and never applies to GeoNames centroids.
+    - **Unavailable provider:** when it fails (bad key, quota), the job falls back to pincode
+      centroids and says so.
+    - **Manual pins:** `PATCH /v1/addresses/{id}/pin` stays in the org's address book only.
+    - **Tests:** never call a real provider. Use recorded responses (`httpx.MockTransport`) or
+      the fake. The bake-off (`python -m app.cli geocode-bakeoff`) is the only thing that
+      calls real APIs.
   - **Pincodes:** global reference table `pincodes` (read-only for the app role). Load with
     `python -m app.cli load-pincodes` (data from GeoNames, CC BY 4.0, in `api/data/`); rebuild or
     switch sources with `aggregate-pincodes` (`app/pincodes.py`). Tests load the synthetic

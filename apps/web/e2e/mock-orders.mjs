@@ -81,11 +81,13 @@ function finish(job) {
   for (let i = 0; i < n; i++) {
     const k = i % AREAS.length;
     const status = i === 3 ? "low_confidence" : i === 7 ? "pincode_fallback" : "ok";
+    const reason = i === 3 ? "pincode_mismatch" : i === 7 ? "pincode_fallback" : null;
     orders.push({
       id: randomUUID(), externalRef: `${job.id.slice(0, 4).toUpperCase()}-${1000 + i}`,
       customerName: NAMES[i % NAMES.length], customerPhone: `+9190000${String(10000 + i).slice(-5)}`,
       address: { id: randomUUID(), text: `${i + 1}, ${AREAS[k]}`, area: AREAS[k], pincode: PINS[k],
-        landmark: null, location: { lat: 28.55, lng: 77.2 }, geocodeStatus: status, geocodeConfidence: 0.9 },
+        landmark: null, location: { lat: 28.55, lng: 77.2 }, geocodeStatus: status, geocodeConfidence: 0.9,
+        geocodeReason: reason, geocodeProvider: i === 7 ? "pincode" : "fake" },
       deliveryDate: date, demand: 1 + (i % 4), timeWindowStartS: 36000 + (i % 3) * 3600,
       timeWindowEndS: 43200 + (i % 3) * 3600, codPaise: i % 3 === 0 ? 0 : 125000, status: "pending",
       planId: null, notes: null, createdAt: new Date().toISOString(),
@@ -102,10 +104,34 @@ const fail = (status, code, message, details) => [status, { error: { code, messa
 /** Handles /v1/imports* and /v1/orders*. Returns [status, body | Buffer, headers?] or null. */
 export function ordersApi(method, url, body, role) {
   const parts = url.pathname.split("/").filter(Boolean);
-  if (parts[0] !== "v1" || !["imports", "orders"].includes(parts[1])) return null;
+  if (parts[0] !== "v1" || !["imports", "orders", "addresses", "pincodes"].includes(parts[1])) return null;
   if (!role) return fail(401, "unauthorized", "Sign in");
   if (role === "driver") return fail(403, "forbidden", "your role can't do this");
 
+  if (parts[1] === "pincodes") {
+    return [200, { pincode: parts[2], district: "South Delhi", state: "Delhi",
+      location: { lat: 28.5245, lng: 77.2066 }, source: "geonames" }];
+  }
+  if (parts[1] === "addresses" && method === "PATCH") {
+    const { lat, lng } = body.location ?? {};
+    if (!(lat >= 6 && lat <= 37.5 && lng >= 68 && lng <= 98)) {
+      return fail(422, "validation_error", "That point is outside India: check latitude and longitude",
+        [{ loc: ["body", "location"], message: "That point is outside India: check latitude and longitude", type: "validation_error" }]);
+    }
+    const order = orders.find((o) => o.address.id === parts[2]);
+    if (!order) return fail(404, "not_found", "address not found");
+    for (const o of orders) {
+      if (o.address.id === parts[2]) {
+        Object.assign(o.address, { location: { lat, lng }, geocodeStatus: "manual", geocodeReason: null,
+          geocodeConfidence: 1, geocodeProvider: "manual" });
+      }
+    }
+    return [200, order.address];
+  }
+  if (parts[1] === "orders" && parts[2] && parts[2] !== "template") {
+    const order = orders.find((o) => o.id === parts[2]);
+    return order ? [200, order] : fail(404, "not_found", "order not found");
+  }
   if (parts[1] === "orders") {
     if (parts[2] === "template") {
       const csv = "﻿Order ref,Customer name,Phone,Address,Landmark,Pincode,Units,COD (₹),Time window,Delivery date,Notes\n";

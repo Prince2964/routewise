@@ -175,8 +175,9 @@ def _load_test_pincodes(owner_url: str) -> None:
     with psycopg.connect(sync_url(owner_url)) as conn:
         for c in centroids:
             conn.execute(
-                "INSERT INTO pincodes (pincode, district, state, location, offices) VALUES "
-                "(%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s) "
+                "INSERT INTO pincodes (pincode, district, state, location, offices, source) "
+                "VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s, "
+                "'test') "
                 "ON CONFLICT DO NOTHING",
                 (c.pincode, c.district, c.state, c.lng, c.lat, c.places),
             )

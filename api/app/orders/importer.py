@@ -15,16 +15,22 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
-from app.db.models import Address, ImportJob, ImportMapping, ImportRow, Order
+from app.db.models import Address, GeocodeUsage, ImportJob, ImportMapping, ImportRow, Order
 from app.deps import set_org
-from app.geocode import FakeGeocoder, Geocoder, GeocodeResult, LatLng, pincode_centroid
+from app.geocode import Geocoder, GeocodeResult, LatLng, pincode_centroid
+from app.geocode import cache as geocode_cache
+from app.geocode.assess import assess
+from app.geocode.cache import MISS
+from app.geocode.http import GeocoderUnavailable, redact
 from app.log import get_logger
 from app.orders.address import normalize_address
 from app.orders.files import read_table
@@ -277,18 +283,6 @@ async def _job(session: AsyncSession, org_id: uuid.UUID, job_id: uuid.UUID) -> I
     return job
 
 
-def make_geocoder(settings: Settings, sessions: Sessions, org_id: uuid.UUID) -> Geocoder | None:
-    if settings.geocoder == "fake":
-
-        async def centroid(pincode: str) -> LatLng | None:
-            async with sessions() as s, s.begin():
-                await set_org(s, org_id)
-                return await pincode_centroid(s, pincode)
-
-        return FakeGeocoder(centroid)
-    return None  # "pincode": centroid only
-
-
 async def run_import(
     sessions: Sessions,
     settings: Settings,
@@ -303,7 +297,7 @@ async def run_import(
     visible while it runs and a failure keeps what was already imported."""
     try:
         address_ids = await _import_rows(sessions, org_id, job_id, now)
-        await _geocode(sessions, settings, org_id, job_id, address_ids, geocoder, on_progress)
+        await _geocode(sessions, settings, org_id, job_id, address_ids, geocoder, on_progress, now)
         async with sessions() as s, s.begin():
             await set_org(s, org_id)
             job = await _job(s, org_id, job_id)
@@ -433,6 +427,17 @@ async def _upsert_batch(
     return created, updated, unchanged, touched
 
 
+@dataclass
+class _Tally:
+    cached: int = 0  # located without a paid call (shared cache)
+    new: int = 0  # located by a provider call
+    low: int = 0  # located, but flagged for review
+    approx: int = 0  # pincode centroid
+    failed: int = 0
+    calls: int = 0  # paid provider calls (found or not)
+    cache_hits: int = 0
+
+
 async def _geocode(
     sessions: Sessions,
     settings: Settings,
@@ -441,7 +446,9 @@ async def _geocode(
     address_ids: list[uuid.UUID],
     geocoder: Geocoder | None,
     on_progress: Callable[[], Awaitable[None]] | None,
+    now: Callable[[], datetime],
 ) -> None:
+    provider = geocoder.name if geocoder else "pincode"
     async with sessions() as s, s.begin():
         await set_org(s, org_id)
         job = await _job(s, org_id, job_id)
@@ -457,55 +464,127 @@ async def _geocode(
             )
         ) if address_ids else set()  # fmt: skip
         # Already located (an earlier import, or a pin a dispatcher fixed): reused, free.
-        job.geocode_cached = len(address_ids) - len(pending)
-        job.geocode_done = job.geocode_cached
+        known = len(address_ids) - len(pending)
+        job.geocode_cached = job.geocode_done = known
+        await _record_usage(s, org_id, now().date(), provider, known=known)
 
+    state: dict[str, Any] = {"geocoder": geocoder, "unavailable": False}
     todo = [a for a in address_ids if a in pending]
     for i in range(0, len(todo), 25):
         async with sessions() as s, s.begin():
             await set_org(s, org_id)
-            counts = {"new": 0, "low": 0, "approx": 0, "failed": 0}
+            t = _Tally()
             for a in await s.scalars(
                 select(Address).where(Address.org_id == org_id, Address.id.in_(todo[i : i + 25]))
             ):
-                outcome = await _locate(s, settings, a, geocoder)
-                counts[outcome] += 1
-                if outcome == "low":
-                    counts["new"] += 1
+                await _locate(s, settings, a, state, t, now)
             job = await _job(s, org_id, job_id)
-            job.geocode_new += counts["new"]
-            job.geocode_low += counts["low"]
-            job.geocode_approx += counts["approx"]
-            job.geocode_failed += counts["failed"]
-            job.geocode_done += counts["new"] + counts["approx"] + counts["failed"]
+            job.geocode_cached += t.cached
+            job.geocode_new += t.new
+            job.geocode_low += t.low
+            job.geocode_approx += t.approx
+            job.geocode_failed += t.failed
+            job.geocode_done += t.cached + t.new + t.approx + t.failed
+            if state["unavailable"] and not job.error:
+                job.error = (
+                    "The geocoding service was unavailable, so some pins are approximate "
+                    "(pincode centre) and listed under Needs review."
+                )
+            await _record_usage(
+                s, org_id, now().date(), provider,
+                calls=t.calls, cache_hits=t.cache_hits, fallbacks=t.approx,
+            )  # fmt: skip
         if on_progress:
             await on_progress()
 
 
 async def _locate(
-    s: AsyncSession, settings: Settings, a: Address, geocoder: Geocoder | None
-) -> str:
-    """Place one address: provider result, else the pincode centroid, else failed."""
+    s: AsyncSession,
+    settings: Settings,
+    a: Address,
+    state: dict[str, Any],
+    t: _Tally,
+    now: Callable[[], datetime],
+) -> None:
+    """Place one address: the shared cache, else the provider; then the area check; with the
+    pincode centroid when nothing is found."""
+    g: Geocoder | None = state["geocoder"]
     result: GeocodeResult | None = None
-    if geocoder is not None:
-        query = ", ".join(p for p in (a.raw_text, a.landmark) if p)
-        result = await geocoder.geocode(query, a.pincode)
-    if result is not None:
-        a.location = _point(result.location)
-        a.geocode_confidence = result.confidence
-        a.geocode_provider = result.provider
-        ok = result.confidence >= settings.geocode_min_confidence
-        a.geocode_status = "ok" if ok else "low_confidence"
-        return "new" if ok else "low"
-    centroid = await pincode_centroid(s, a.pincode)
-    if centroid is not None:
-        a.location = _point(centroid)
-        a.geocode_confidence = None
-        a.geocode_provider = "pincode"
-        a.geocode_status = "pincode_fallback"
-        return "approx"
-    a.geocode_status = "failed"
-    return "failed"
+    from_cache = False
+    if g is not None:
+        hit = await geocode_cache.lookup(s, a.address_key, g.name, now()) if a.address_key else MISS
+        if hit is not MISS:
+            result, from_cache = hit, True  # type: ignore[assignment]
+            t.cache_hits += 1
+        else:
+            query = ", ".join(p for p in (a.raw_text, a.landmark) if p)
+            try:
+                result = await g.geocode(query, a.pincode)
+                t.calls += 1
+            except GeocoderUnavailable as exc:
+                # Bad key, quota, outage: stop calling it for this job; fall back below.
+                log.warning("geocoder unavailable", provider=g.name, error=redact(str(exc)))
+                state["geocoder"], state["unavailable"] = None, True
+            else:
+                if a.address_key:
+                    await geocode_cache.store(
+                        s, a.address_key, g.name, result, now(), settings.geocode_cache_ttl_s
+                    )
+    verdict = assess(
+        result,
+        pincode=a.pincode,
+        centroid=await pincode_centroid(s, a.pincode),
+        min_confidence=settings.geocode_min_confidence,
+        centroid_hint_km=settings.geocode_centroid_hint_km,
+    )
+    a.geocode_status = verdict.status
+    a.geocode_reason = verdict.reason
+    a.geocode_confidence = verdict.confidence
+    a.geocode_provider = verdict.provider
+    if verdict.location is not None:
+        a.location = _point(verdict.location)
+    if verdict.status in ("ok", "low_confidence"):
+        if from_cache:
+            t.cached += 1
+        else:
+            t.new += 1
+        if verdict.status == "low_confidence":
+            t.low += 1
+    elif verdict.status == "pincode_fallback":
+        t.approx += 1
+    else:
+        t.failed += 1
+
+
+async def _record_usage(
+    s: AsyncSession,
+    org_id: uuid.UUID,
+    day: date,
+    provider: str,
+    *,
+    calls: int = 0,
+    cache_hits: int = 0,
+    known: int = 0,
+    fallbacks: int = 0,
+) -> None:
+    if not (calls or cache_hits or known or fallbacks):
+        return
+    stmt = pg_insert(GeocodeUsage).values(
+        org_id=org_id, day=day, provider=provider, calls=calls, cache_hits=cache_hits,
+        known=known, fallbacks=fallbacks,
+    )  # fmt: skip
+    ex = stmt.excluded
+    await s.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["org_id", "day", "provider"],
+            set_={
+                "calls": GeocodeUsage.calls + ex.calls,
+                "cache_hits": GeocodeUsage.cache_hits + ex.cache_hits,
+                "known": GeocodeUsage.known + ex.known,
+                "fallbacks": GeocodeUsage.fallbacks + ex.fallbacks,
+            },
+        )
+    )
 
 
 def _point(p: LatLng) -> str:

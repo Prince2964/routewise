@@ -324,6 +324,9 @@ class DriverOut(ApiModel):
 
 ImportStatus = Literal["staged", "validated", "queued", "importing", "geocoding", "done", "failed"]
 GeocodeStatus = Literal["pending", "ok", "low_confidence", "pincode_fallback", "failed", "manual"]
+GeocodeReason = Literal[
+    "pincode_mismatch", "far_from_pincode", "low_confidence", "pincode_fallback", "not_found"
+]
 OrderStatus = Literal["pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled"]
 
 
@@ -408,6 +411,27 @@ class OrderAddressOut(ApiModel):
     location: LatLng | None
     geocode_status: GeocodeStatus
     geocode_confidence: float | None
+    # Why the pin needs review (None when it doesn't).
+    geocode_reason: GeocodeReason | None
+    # Who placed the pin: a provider name, "pincode" (centroid) or "manual".
+    geocode_provider: str | None
+
+
+class PinIn(ApiModel):
+    """PATCH /v1/addresses/{id}/pin: a dispatcher's correction."""
+
+    location: LatLng
+
+
+class PincodeOut(ApiModel):
+    """GET /v1/pincodes/{pincode}: the centroid, for context on the review map."""
+
+    pincode: str
+    district: str | None
+    state: str | None
+    location: LatLng
+    # "geonames" centroids can be kilometres off; "indiapost" are post-office based.
+    source: str
 
 
 class OrderOut(ApiModel):

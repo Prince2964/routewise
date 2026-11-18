@@ -145,3 +145,11 @@ class Seed:
             org,
             uuid.uuid4().hex,
         )
+
+    def geocode_usage(self, org: uuid.UUID) -> str:
+        provider = f"p-{uuid.uuid4().hex[:8]}"
+        self.conn.execute(
+            "INSERT INTO geocode_usage (org_id, day, provider, calls) VALUES (%s, %s, %s, 1)",
+            (org, "2026-11-19", provider),
+        )
+        return provider
