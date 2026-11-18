@@ -8,9 +8,10 @@ The dataset (bakeoff/delhi_ncr_places.csv) is public places only (no personal da
 queries written the way dispatchers type addresses. Ground truth:
 - `--prepare-truth` fills empty truth columns from OpenStreetMap (Nominatim, searching the
   place's *name*), marked truth_source=osm and verified=no.
-- A person then checks each point on satellite imagery or another map and sets verified=yes
-  (correcting the point if needed). OSM truth favours Nominatim, an OSM geocoder, so the report
-  shows results for all rows and for verified rows only.
+- A person then checks points on satellite imagery or another map and sets verified=yes, with
+  verified_by saying how: "manual" (the point was placed by hand, independent of OSM) or
+  "osm_sampled" (an OSM point spot-checked and kept). OSM points still favour Nominatim, an OSM
+  geocoder, so the report shows all rows, verified rows, and hand-placed rows only.
 
 Metrics per provider: found, within 200 m, median and 90th-percentile error, pincode match
 (the provider's pincode equals the given one: the area check's main signal), accuracy of
@@ -32,7 +33,11 @@ from app.geocode import Geocoder, GeocodeResult, LatLng
 from app.geocode.assess import haversine_km
 from app.geocode.http import GeocoderUnavailable
 
-COLUMNS = ["id", "name", "query", "pincode", "truth_lat", "truth_lng", "truth_source", "verified"]
+COLUMNS = [
+    "id", "name", "query", "pincode", "truth_lat", "truth_lng", "truth_source", "verified",
+    "verified_by",
+]  # fmt: skip
+VERIFIED_BY = ("manual", "osm_sampled")
 NEAR_M = 200
 HIGH_CONFIDENCE = 0.7
 
@@ -46,6 +51,8 @@ class Place:
     truth: LatLng | None
     truth_source: str
     verified: bool
+    # "manual" (placed by hand) or "osm_sampled" (an OSM point spot-checked); "" otherwise.
+    verified_by: str = ""
 
 
 @dataclass
@@ -84,9 +91,15 @@ def read_places(path: Path) -> list[Place]:
     for r in rows:
         lat, lng = r.get("truth_lat"), r.get("truth_lng")
         truth = LatLng(float(lat), float(lng)) if lat and lng else None
+        verified = (r.get("verified") or "").lower() == "yes"
+        by = (r.get("verified_by") or "").strip().lower()
+        if verified and by not in VERIFIED_BY:
+            raise ValueError(
+                f"row {r['id']}: verified=yes needs verified_by = manual or osm_sampled"
+            )
         out.append(
             Place(r["id"], r["name"], r["query"], r["pincode"], truth,
-                  r.get("truth_source") or "", (r.get("verified") or "").lower() == "yes")
+                  r.get("truth_source") or "", verified, by if verified else "")
         )  # fmt: skip
     return out
 
@@ -100,6 +113,7 @@ def write_places(path: Path, places: Sequence[Place]) -> None:
                 p.id, p.name, p.query, p.pincode,
                 f"{p.truth.lat:.6f}" if p.truth else "", f"{p.truth.lng:.6f}" if p.truth else "",
                 p.truth_source, "yes" if p.verified else ("no" if p.truth else ""),
+                p.verified_by,
             ])  # fmt: skip
 
 
@@ -157,6 +171,18 @@ def summarize(provider: str, outcomes: list[Outcome]) -> Summary:
     return s
 
 
+def _truth_line(outcomes: list[Outcome]) -> str:
+    places = [o.place for o in outcomes]
+    manual = sum(p.verified_by == "manual" for p in places)
+    sampled = sum(p.verified_by == "osm_sampled" for p in places)
+    unchecked = sum(p.truth is not None and not p.verified for p in places)
+    missing = sum(p.truth is None for p in places)
+    return (
+        f"Ground truth: {manual} placed by hand (manual), {sampled} OSM points spot-checked "
+        f"(osm_sampled), {unchecked} OSM points not checked, {missing} without a point."
+    )
+
+
 def _pct(n: int, d: int) -> str:
     return f"{100 * n / d:.0f}% ({n}/{d})" if d else "–"
 
@@ -180,15 +206,18 @@ def report(
         "",
         (
             f"Dataset: `{dataset}` ({len(next(iter(runs.values()), []))} public places in Delhi NCR,"
-            " queries written as dispatchers type them). Ground truth from OpenStreetMap, checked by"
-            " hand where `verified=yes`. OSM truth favours Nominatim (an OSM geocoder), so the"
-            " verified-only table is the fair comparison."
+            " queries written as dispatchers type them). Ground truth: OpenStreetMap candidates,"
+            " checked by hand where `verified=yes`. OSM points favour Nominatim (an OSM geocoder),"
+            " so the hand-placed table is the fairest comparison."
         ),
+        "",
+        _truth_line(next(iter(runs.values()), [])),
         "",
     ]
     for title, keep in (
         ("All rows", lambda o: True),
-        ("Verified rows only", lambda o: o.place.verified),
+        ("Verified rows (manual + osm_sampled)", lambda o: o.place.verified),
+        ("Hand-placed rows only (verified_by=manual)", lambda o: o.place.verified_by == "manual"),
     ):
         lines += [f"## {title}", "",
                   "| | " + " | ".join(runs) + " |",

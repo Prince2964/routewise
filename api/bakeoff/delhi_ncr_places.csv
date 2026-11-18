@@ -1,61 +1,61 @@
-id,name,query,pincode,truth_lat,truth_lng,truth_source,verified
-1,Select Citywalk,"Select Citywalk Mall, A-3 District Centre, Saket, New Delhi",110017,28.527960,77.219493,osm,no
-2,DLF Avenue Saket,"DLF Avenue, Press Enclave Marg, Saket",110017,28.528242,77.217711,osm,no
-3,Max Super Speciality Hospital Saket,"Max hospital, 1-2 Press Enclave Rd, Saket, New Delhi",110017,,,,
-4,AIIMS New Delhi,"AIIMS, Ansari Nagar East, New Delhi",110029,28.566860,77.207806,osm,no
-5,Safdarjung Hospital,"Safdarjung Hosp, Ring Road, Ansari Nagar West",110029,28.567338,77.204973,osm,no
-6,Hauz Khas Metro Station,"Hauz Khas metro stn, Outer Ring Rd, New Delhi",110016,,,,
-7,IIT Delhi,"IIT Delhi main gate, Hauz Khas, New Delhi",110016,28.544997,77.189151,osm,no
-8,Lajpat Nagar Central Market,"Central Mkt, Lajpat Nagar 2, New Delhi",110024,28.568987,77.240827,osm,no
-9,Lajpat Nagar Metro Station,"Lajpat Nagar metro, Ring Road, Delhi",110024,28.570577,77.236480,osm,no
-10,Moolchand Hospital,"Moolchand Medcity, Lala Lajpat Rai Marg, Lajpat Nagar 3",110024,28.565525,77.235803,osm,no
-11,Nehru Place Metro Station,"Nehru Place metro station, Delhi",110019,28.551299,77.251455,osm,no
-12,Kalkaji Mandir,"Kalkaji Mandir, Maa Anandmayee Marg, Kalkaji",110019,28.549775,77.260667,osm,no
-13,Lotus Temple,"Lotus Temple, Bahapur, Kalkaji, New Delhi",110019,28.553363,77.258606,osm,no
-14,Greater Kailash M Block Market,"M Block Market, Greater Kailash 1, New Delhi",110048,28.550265,77.235112,osm,no
-15,Fortis Escorts Heart Institute,"Fortis Escorts, Okhla Road, Sukhdev Vihar, New Delhi",110025,,,,
-16,Jamia Millia Islamia,"Jamia Millia Islamia, Jamia Nagar, Okhla, New Delhi",110025,28.558490,77.281165,osm,no
-17,Connaught Place Inner Circle,"Block A, Inner Circle, Connaught Place, New Delhi",110001,28.632707,77.219695,osm,no
-18,Janpath Market,"Janpath Mkt, Janpath, New Delhi",110001,,,,
-19,India Gate,"India Gate, Kartavya Path, New Delhi",110001,28.612933,77.229493,osm,no
-20,New Delhi Railway Station,"New Delhi Rly Stn, Paharganj side, New Delhi",110055,28.643086,77.219267,osm,no
-21,Khan Market,"Khan Market, Rabindra Nagar, New Delhi",110003,28.599553,77.225951,osm,no
-22,Lodhi Garden,"Lodhi Gardens, Lodhi Road, New Delhi",110003,28.596300,77.221550,osm,no
-23,Sarojini Nagar Market,"Sarojini Nagar Mkt, New Delhi",110023,28.576916,77.196257,osm,no
-24,Chandni Chowk Metro Station,"Chandni Chowk metro stn, Delhi",110006,28.658700,77.237169,osm,no
-25,Red Fort,"Lal Qila, Netaji Subhash Marg, Chandni Chowk, Delhi",110006,28.656081,77.240796,osm,no
-26,Karol Bagh Metro Station,"Karol Bagh metro, Pusa Road, New Delhi",110005,28.644199,77.188947,osm,no
-27,Rajouri Garden Metro Station,"Rajouri Garden metro station, Najafgarh Rd, New Delhi",110027,,,,
-28,Pacific Mall Subhash Nagar,"Pacific Mall, Najafgarh Road, Subhash Nagar, New Delhi",110018,,,,
-29,Janakpuri District Centre,"District Centre, Janakpuri, New Delhi",110058,28.632696,77.080984,osm,no
-30,Dwarka Sector 21 Metro Station,"Dwarka Sec-21 metro stn, New Delhi",110077,,,,
-31,Vegas Mall Dwarka,"Vegas Mall, Sector 14, Dwarka, New Delhi",110078,28.601084,77.029601,osm,no
-32,IGI Airport Terminal 3,"Terminal 3, IGI Airport, New Delhi",110037,28.552689,77.104678,osm,no
-33,Ambience Mall Vasant Kunj,"Ambience Mall, Nelson Mandela Marg, Vasant Kunj",110070,28.541168,77.154758,osm,no
-34,Rohini West Metro Station,"Rohini West metro, Sector 9, Rohini, Delhi",110085,28.707198,77.126092,osm,no
-35,Netaji Subhash Place Metro Station,"NSP metro station, Pitampura, Delhi",110034,,,,
-36,Delhi University Arts Faculty,"Arts Faculty, North Campus, Delhi University",110007,28.692487,77.218177,osm,no
-37,Kamla Nagar Market,"Kamla Nagar market, near DU north campus, Delhi",110007,,,,
-38,Mayur Vihar Phase 1 Metro Station,"Mayur Vihar Ph-1 metro stn, Delhi",110091,28.603229,77.290134,osm,no
-39,Akshardham Temple,"Swaminarayan Akshardham, NH 24, near Pandav Nagar, Delhi",110092,,,,
-40,Laxmi Nagar Metro Station,"Laxmi Nagar metro station, Vikas Marg, Delhi",110092,28.630589,77.277502,osm,no
-41,Anand Vihar ISBT,"Anand Vihar ISBT, Delhi",110092,28.648984,77.318288,osm,no
-42,DLF Mall of India Noida,"DLF Mall of India, Sector 18, Noida",201301,28.567418,77.321113,osm,no
-43,Noida Sector 18 Metro Station,"Sec-18 metro stn, Noida",201301,28.629474,77.375229,osm,no
-44,Great India Place Noida,"The Great India Place, Sector 38A, Noida",201301,28.567523,77.325898,osm,no
-45,Botanical Garden Metro Station Noida,"Botanical Garden metro, Sector 38, Noida",201303,28.564034,77.333378,osm,no
-46,Jaypee Hospital Noida,"Jaypee Hospital, Sector 128, Noida",201304,28.515435,77.371355,osm,no
-47,Cyber Hub Gurugram,"DLF Cyber Hub, DLF Phase 2, Gurgaon",122002,28.495101,77.088513,osm,no
-48,MG Road Metro Station Gurugram,"MG Road metro station, Gurgaon",122002,,,,
-49,Ambience Mall Gurugram,"Ambience Mall, NH 48, DLF Phase 3, Gurgaon",122002,28.504202,77.096954,osm,no
-50,Medanta The Medicity,"Medanta Hospital, Sector 38, Gurgaon",122001,28.438947,77.040273,osm,no
-51,Huda City Centre Metro Station,"HUDA City Centre metro (Millennium City Centre), Sector 29, Gurgaon",122001,,,,
-52,Kingdom of Dreams,"Kingdom of Dreams, Sector 29, Gurgaon",122001,28.468130,77.069126,osm,no
-53,Ghaziabad Railway Station,"Ghaziabad Jn railway station, Ghaziabad UP",201001,28.672555,77.413731,osm,no
-54,Shipra Mall Indirapuram,"Shipra Mall, Indirapuram, Ghaziabad",201014,28.632608,77.366648,osm,no
-55,Vaishali Metro Station,"Vaishali metro stn, Ghaziabad",201010,28.649748,77.340139,osm,no
-56,Faridabad Old Railway Station,"Old Faridabad Rly Station, Faridabad, Haryana",121002,28.410890,77.311415,osm,no
-57,Crown Interiorz Mall Faridabad,"Crown Interiorz Mall, Mathura Road, Sector 35, Faridabad",121003,28.469708,77.307265,osm,no
-58,Qutub Minar,"Qutub Minar, Mehrauli, New Delhi",110030,28.524413,77.185450,osm,no
-59,Chhatarpur Metro Station,"Chhatarpur metro, Mehrauli-Gurgaon Rd, New Delhi",110074,28.506388,77.174802,osm,no
-60,Okhla Bird Sanctuary Metro Station,"Okhla Bird Sanctuary metro, Noida-Kalindi Kunj Rd",201303,,,,
+id,name,query,pincode,truth_lat,truth_lng,truth_source,verified,verified_by
+1,Select Citywalk,"Select Citywalk Mall, A-3 District Centre, Saket, New Delhi",110017,28.527960,77.219493,osm,no,
+2,DLF Avenue Saket,"DLF Avenue, Press Enclave Marg, Saket",110017,28.528242,77.217711,osm,no,
+3,Max Super Speciality Hospital Saket,"Max hospital, 1-2 Press Enclave Rd, Saket, New Delhi",110017,,,,,
+4,AIIMS New Delhi,"AIIMS, Ansari Nagar East, New Delhi",110029,28.566860,77.207806,osm,no,
+5,Safdarjung Hospital,"Safdarjung Hosp, Ring Road, Ansari Nagar West",110029,28.567338,77.204973,osm,no,
+6,Hauz Khas Metro Station,"Hauz Khas metro stn, Outer Ring Rd, New Delhi",110016,,,,,
+7,IIT Delhi,"IIT Delhi main gate, Hauz Khas, New Delhi",110016,28.544997,77.189151,osm,no,
+8,Lajpat Nagar Central Market,"Central Mkt, Lajpat Nagar 2, New Delhi",110024,28.568987,77.240827,osm,no,
+9,Lajpat Nagar Metro Station,"Lajpat Nagar metro, Ring Road, Delhi",110024,28.570577,77.236480,osm,no,
+10,Moolchand Hospital,"Moolchand Medcity, Lala Lajpat Rai Marg, Lajpat Nagar 3",110024,28.565525,77.235803,osm,no,
+11,Nehru Place Metro Station,"Nehru Place metro station, Delhi",110019,28.551299,77.251455,osm,no,
+12,Kalkaji Mandir,"Kalkaji Mandir, Maa Anandmayee Marg, Kalkaji",110019,28.549775,77.260667,osm,no,
+13,Lotus Temple,"Lotus Temple, Bahapur, Kalkaji, New Delhi",110019,28.553363,77.258606,osm,no,
+14,Greater Kailash M Block Market,"M Block Market, Greater Kailash 1, New Delhi",110048,28.550265,77.235112,osm,no,
+15,Fortis Escorts Heart Institute,"Fortis Escorts, Okhla Road, Sukhdev Vihar, New Delhi",110025,,,,,
+16,Jamia Millia Islamia,"Jamia Millia Islamia, Jamia Nagar, Okhla, New Delhi",110025,28.558490,77.281165,osm,no,
+17,Connaught Place Inner Circle,"Block A, Inner Circle, Connaught Place, New Delhi",110001,28.632707,77.219695,osm,no,
+18,Janpath Market,"Janpath Mkt, Janpath, New Delhi",110001,,,,,
+19,India Gate,"India Gate, Kartavya Path, New Delhi",110001,28.612933,77.229493,osm,no,
+20,New Delhi Railway Station,"New Delhi Rly Stn, Paharganj side, New Delhi",110055,28.643086,77.219267,osm,no,
+21,Khan Market,"Khan Market, Rabindra Nagar, New Delhi",110003,28.599553,77.225951,osm,no,
+22,Lodhi Garden,"Lodhi Gardens, Lodhi Road, New Delhi",110003,28.596300,77.221550,osm,no,
+23,Sarojini Nagar Market,"Sarojini Nagar Mkt, New Delhi",110023,28.576916,77.196257,osm,no,
+24,Chandni Chowk Metro Station,"Chandni Chowk metro stn, Delhi",110006,28.658700,77.237169,osm,no,
+25,Red Fort,"Lal Qila, Netaji Subhash Marg, Chandni Chowk, Delhi",110006,28.656081,77.240796,osm,no,
+26,Karol Bagh Metro Station,"Karol Bagh metro, Pusa Road, New Delhi",110005,28.644199,77.188947,osm,no,
+27,Rajouri Garden Metro Station,"Rajouri Garden metro station, Najafgarh Rd, New Delhi",110027,,,,,
+28,Pacific Mall Subhash Nagar,"Pacific Mall, Najafgarh Road, Subhash Nagar, New Delhi",110018,,,,,
+29,Janakpuri District Centre,"District Centre, Janakpuri, New Delhi",110058,28.632696,77.080984,osm,no,
+30,Dwarka Sector 21 Metro Station,"Dwarka Sec-21 metro stn, New Delhi",110077,,,,,
+31,Vegas Mall Dwarka,"Vegas Mall, Sector 14, Dwarka, New Delhi",110078,28.601084,77.029601,osm,no,
+32,IGI Airport Terminal 3,"Terminal 3, IGI Airport, New Delhi",110037,28.552689,77.104678,osm,no,
+33,Ambience Mall Vasant Kunj,"Ambience Mall, Nelson Mandela Marg, Vasant Kunj",110070,28.541168,77.154758,osm,no,
+34,Rohini West Metro Station,"Rohini West metro, Sector 9, Rohini, Delhi",110085,28.707198,77.126092,osm,no,
+35,Netaji Subhash Place Metro Station,"NSP metro station, Pitampura, Delhi",110034,,,,,
+36,Delhi University Arts Faculty,"Arts Faculty, North Campus, Delhi University",110007,28.692487,77.218177,osm,no,
+37,Kamla Nagar Market,"Kamla Nagar market, near DU north campus, Delhi",110007,,,,,
+38,Mayur Vihar Phase 1 Metro Station,"Mayur Vihar Ph-1 metro stn, Delhi",110091,28.603229,77.290134,osm,no,
+39,Akshardham Temple,"Swaminarayan Akshardham, NH 24, near Pandav Nagar, Delhi",110092,,,,,
+40,Laxmi Nagar Metro Station,"Laxmi Nagar metro station, Vikas Marg, Delhi",110092,28.630589,77.277502,osm,no,
+41,Anand Vihar ISBT,"Anand Vihar ISBT, Delhi",110092,28.648984,77.318288,osm,no,
+42,DLF Mall of India Noida,"DLF Mall of India, Sector 18, Noida",201301,28.567418,77.321113,osm,no,
+43,Noida Sector 18 Metro Station,"Sec-18 metro stn, Noida",201301,28.629474,77.375229,osm,no,
+44,Great India Place Noida,"The Great India Place, Sector 38A, Noida",201301,28.567523,77.325898,osm,no,
+45,Botanical Garden Metro Station Noida,"Botanical Garden metro, Sector 38, Noida",201303,28.564034,77.333378,osm,no,
+46,Jaypee Hospital Noida,"Jaypee Hospital, Sector 128, Noida",201304,28.515435,77.371355,osm,no,
+47,Cyber Hub Gurugram,"DLF Cyber Hub, DLF Phase 2, Gurgaon",122002,28.495101,77.088513,osm,no,
+48,MG Road Metro Station Gurugram,"MG Road metro station, Gurgaon",122002,,,,,
+49,Ambience Mall Gurugram,"Ambience Mall, NH 48, DLF Phase 3, Gurgaon",122002,28.504202,77.096954,osm,no,
+50,Medanta The Medicity,"Medanta Hospital, Sector 38, Gurgaon",122001,28.438947,77.040273,osm,no,
+51,Huda City Centre Metro Station,"HUDA City Centre metro (Millennium City Centre), Sector 29, Gurgaon",122001,,,,,
+52,Kingdom of Dreams,"Kingdom of Dreams, Sector 29, Gurgaon",122001,28.468130,77.069126,osm,no,
+53,Ghaziabad Railway Station,"Ghaziabad Jn railway station, Ghaziabad UP",201001,28.672555,77.413731,osm,no,
+54,Shipra Mall Indirapuram,"Shipra Mall, Indirapuram, Ghaziabad",201014,28.632608,77.366648,osm,no,
+55,Vaishali Metro Station,"Vaishali metro stn, Ghaziabad",201010,28.649748,77.340139,osm,no,
+56,Faridabad Old Railway Station,"Old Faridabad Rly Station, Faridabad, Haryana",121002,28.410890,77.311415,osm,no,
+57,Crown Interiorz Mall Faridabad,"Crown Interiorz Mall, Mathura Road, Sector 35, Faridabad",121003,28.469708,77.307265,osm,no,
+58,Qutub Minar,"Qutub Minar, Mehrauli, New Delhi",110030,28.524413,77.185450,osm,no,
+59,Chhatarpur Metro Station,"Chhatarpur metro, Mehrauli-Gurgaon Rd, New Delhi",110074,28.506388,77.174802,osm,no,
+60,Okhla Bird Sanctuary Metro Station,"Okhla Bird Sanctuary metro, Noida-Kalindi Kunj Rd",201303,,,,,
