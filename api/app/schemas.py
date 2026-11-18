@@ -1,7 +1,7 @@
 """Pydantic models. Keep in sync with packages/shared/src/index.ts. JSON is camelCase."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -318,3 +318,125 @@ class DriverOut(ApiModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+# --------------------------------------------------------------------------- orders (#11)
+
+ImportStatus = Literal["staged", "validated", "queued", "importing", "geocoding", "done", "failed"]
+GeocodeStatus = Literal["pending", "ok", "low_confidence", "pincode_fallback", "failed", "manual"]
+OrderStatus = Literal["pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled"]
+
+
+class ImportFieldOut(ApiModel):
+    key: str
+    label: str
+    required: bool
+    example: str
+
+
+class ImportIssue(ApiModel):
+    row: int  # as in the spreadsheet: the header is row 1
+    field: str
+    level: Literal["error", "warning"]
+    message: str
+    value: str | None  # the cell as uploaded, for fixing it in place
+
+
+class GeocodeProgress(ApiModel):
+    total: int
+    done: int
+    cached: int  # already located in the org's address book: no lookup, no cost
+    new: int  # located now
+    approx: int  # pinned at the pincode centroid (needs review)
+    failed: int
+
+
+class ImportOut(ApiModel):
+    id: uuid.UUID
+    filename: str
+    file_kind: Literal["csv", "xlsx"]
+    status: ImportStatus
+    headers: list[str]
+    sample_rows: list[list[str]]
+    # field key -> column index
+    mapping: dict[str, int]
+    mapping_source: Literal["auto", "saved", "user"] | None
+    fields: list[ImportFieldOut]
+    delivery_date: date | None
+    on_duplicate: Literal["skip", "update"]
+    total_rows: int
+    valid_rows: int
+    warning_rows: int
+    error_rows: int
+    skipped_rows: int
+    existing_refs: int
+    created_orders: int
+    updated_orders: int
+    unchanged_orders: int
+    geocode: GeocodeProgress
+    issues: list[ImportIssue]
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class ImportMappingIn(ApiModel):
+    mapping: dict[str, int | None]
+    delivery_date: date | None = None
+
+
+class ImportRowFix(ApiModel):
+    """Correct cells of one row (field key -> new text) and/or skip it."""
+
+    values: dict[str, str] | None = None
+    skip: bool | None = None
+
+
+class ImportCommit(ApiModel):
+    # Orders whose ref already exists: leave them, or update them (only while still pending).
+    on_duplicate: Literal["skip", "update"] = "skip"
+
+
+class OrderAddressOut(ApiModel):
+    id: uuid.UUID
+    text: str
+    area: str
+    pincode: str | None
+    landmark: str | None
+    location: LatLng | None
+    geocode_status: GeocodeStatus
+    geocode_confidence: float | None
+
+
+class OrderOut(ApiModel):
+    id: uuid.UUID
+    external_ref: str
+    customer_name: str | None
+    customer_phone: str | None
+    address: OrderAddressOut
+    delivery_date: date
+    demand: int
+    time_window_start_s: int | None
+    time_window_end_s: int | None
+    cod_paise: int
+    status: OrderStatus
+    plan_id: uuid.UUID | None
+    notes: str | None
+    created_at: datetime
+
+
+class OrderTabCounts(ApiModel):
+    all: int
+    needs_review: int
+    unassigned: int
+    delivered: int
+    failed: int
+
+
+class OrderList(ApiModel):
+    items: list[OrderOut]
+    total: int
+    page: int
+    page_size: int
+    counts: OrderTabCounts

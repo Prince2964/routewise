@@ -27,6 +27,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import (
@@ -43,7 +44,10 @@ from app.db.base import (
 DAY_S = 86_400
 
 USER_ROLES = ("org_admin", "dispatcher", "driver")
-GEOCODE_STATUSES = ("pending", "ok", "low_confidence", "failed", "manual")
+# pincode_fallback: no usable geocode, pinned at the pincode's centroid (#11); needs review.
+GEOCODE_STATUSES = ("pending", "ok", "low_confidence", "pincode_fallback", "failed", "manual")
+IMPORT_STATUSES = ("staged", "validated", "queued", "importing", "geocoding", "done", "failed")
+IMPORT_ROW_STATUSES = ("valid", "warning", "error", "skipped")
 ORDER_STATUSES = ("pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled")
 PLAN_STATUSES = ("draft", "optimizing", "ready", "published", "failed")
 ROUTE_STATUSES = ("planned", "in_progress", "completed")  # = RouteStatus in packages/shared
@@ -198,6 +202,9 @@ class Address(IdMixin, TenantMixin, TimestampMixin, Base):
 
     raw_text: Mapped[str] = mapped_column(Text)
     normalized_text: Mapped[str | None] = mapped_column(Text)
+    # sha256(normalized text + pincode): the org's address book key, reused by later imports
+    # (and their pins, including manual corrections). See app/orders/address.py.
+    address_key: Mapped[str | None] = mapped_column(Text)
     pincode: Mapped[str | None] = mapped_column(Text)
     landmark: Mapped[str | None] = mapped_column(Text)
     location: Mapped[object | None] = mapped_column(point(), nullable=True)
@@ -214,6 +221,13 @@ class Address(IdMixin, TenantMixin, TimestampMixin, Base):
             name="geocode_confidence",
         ),
         gist("addresses", "location"),
+        Index(
+            "uq_addresses_org_id_address_key",
+            "org_id",
+            "address_key",
+            unique=True,
+            postgresql_where=text("address_key IS NOT NULL"),
+        ),
     )
 
 
@@ -430,6 +444,110 @@ class RefreshToken(IdMixin, TenantMixin, TimestampMixin, Base):
         same_org_fk("user_id", "users", ondelete="CASCADE"),
         CheckConstraint("octet_length(token_hash) = 32", name="token_hash"),
     )
+
+
+# --------------------------------------------------------------------------- imports (#11)
+
+
+class ImportJob(IdMixin, TenantMixin, TimestampMixin, Base):
+    """One uploaded orders file, from staging through validation to import and geocoding.
+    Counters drive the progress shown in the console. Staged rows (personal data) are deleted
+    after the import, or 24 h after upload."""
+
+    __tablename__ = "import_jobs"
+
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    filename: Mapped[str] = mapped_column(Text)
+    file_kind: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default="staged")
+    headers: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    # field -> column index, e.g. {"address": 3, "pincode": 4}
+    mapping: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    mapping_source: Mapped[str | None] = mapped_column(Text)
+    delivery_date: Mapped[date | None] = mapped_column(Date)
+    on_duplicate: Mapped[str] = mapped_column(Text, server_default="skip")
+    total_rows: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    valid_rows: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    warning_rows: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    error_rows: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    skipped_rows: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    existing_refs: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    created_orders: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    updated_orders: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    unchanged_orders: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    geocode_total: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    geocode_done: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    geocode_cached: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    geocode_new: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    geocode_approx: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    geocode_failed: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        tenant_parent_unique("import_jobs"),
+        one_of("status", IMPORT_STATUSES),
+        one_of("file_kind", ("csv", "xlsx")),
+        one_of("on_duplicate", ("skip", "update")),
+        one_of("mapping_source", ("auto", "saved", "user"), name="mapping_source"),
+        Index("ix_import_jobs_org_id_created_at", "org_id", text("created_at DESC")),
+    )
+
+
+class ImportRow(TenantMixin, Base):
+    """A staged row: the raw cells as uploaded (row_number counts the header as row 1, like a
+    spreadsheet), plus the validation result."""
+
+    __tablename__ = "import_rows"
+
+    job_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    row_number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cells: Mapped[list] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(Text, server_default="valid")
+    issues: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    parsed: Mapped[dict | None] = mapped_column(JSONB)
+
+    __table_args__ = (
+        same_org_fk("job_id", "import_jobs", ondelete="CASCADE"),
+        one_of("status", IMPORT_ROW_STATUSES),
+    )
+
+
+class ImportMapping(IdMixin, TenantMixin, TimestampMixin, Base):
+    """The column mapping an org confirmed for a file layout (keyed by a fingerprint of its
+    headers), so next week's file with the same columns maps itself."""
+
+    __tablename__ = "import_mappings"
+
+    fingerprint: Mapped[str] = mapped_column(Text)
+    mapping: Mapped[dict] = mapped_column(JSONB)
+
+    __table_args__ = (
+        tenant_parent_unique("import_mappings"),
+        UniqueConstraint("org_id", "fingerprint"),
+    )
+
+
+# --------------------------------------------------------------------------- reference data
+
+
+class Pincode(Base):
+    """India Post pincodes with a centroid (median of the post offices' coordinates). Global
+    reference data, no personal data: the app role can only read it. Loaded with
+    `python -m app.cli load-pincodes` from the All India Pincode Directory (data.gov.in,
+    Government Open Data Licence - India)."""
+
+    __tablename__ = "pincodes"
+
+    pincode: Mapped[str] = mapped_column(Text, primary_key=True)
+    district: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[object] = mapped_column(point())
+    offices: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+
+    __table_args__ = (matches("pincode", PINCODE),)
 
 
 # Hypertables: table -> (time column, chunk interval). Used by the migration and tests.

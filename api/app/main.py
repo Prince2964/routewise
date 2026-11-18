@@ -17,6 +17,7 @@ from app.auth.sms import SmsSender, create_sms_sender
 from app.config import Settings, get_settings
 from app.deps import create_resources
 from app.errors import install_error_handlers
+from app.jobs import ArqQueue, InlineQueue, JobQueue
 from app.log import configure_logging, get_logger
 from app.middleware import RequestContextMiddleware
 from app.schemas import ERROR_RESPONSES
@@ -30,10 +31,12 @@ def create_app(
     ready_checks: Mapping[str, health.Check] | None = None,
     sms_sender: SmsSender | None = None,
     clock: Callable[[], datetime] | None = None,
+    job_queue: JobQueue | None = None,
 ) -> FastAPI:
     """Build the app. `settings` defaults to the environment (validated here, so bad config
     fails at startup). For tests: `ready_checks` replaces the Postgres/Redis checks,
-    `sms_sender` the SMS sender, and `clock` the current time used by auth."""
+    `sms_sender` the SMS sender, `clock` the current time used by auth, and `job_queue` the
+    background job queue (an `InlineQueue` runs jobs in-process)."""
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_format)
 
@@ -41,6 +44,10 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resources = create_resources(settings)
         app.state.resources = resources
+        queue = job_queue or ArqQueue(settings)
+        if isinstance(queue, InlineQueue):
+            queue.bind(resources, settings)
+        app.state.jobs = queue
         app.state.ready_checks = (
             dict(ready_checks)
             if ready_checks is not None
@@ -50,6 +57,7 @@ def create_app(
         try:
             yield
         finally:
+            await queue.aclose()
             await resources.aclose()
             log.info("shutdown")
 

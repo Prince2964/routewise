@@ -78,6 +78,16 @@ class Settings(BaseSettings):
     # SMS for OTPs. Only "console" (logs the code) exists until MSG91 (DLT registration pending).
     sms_sender: Literal["console"] = "console"
 
+    # --- orders import + geocoding (#11) ---
+    # "pincode": no geocoding service; every address gets its pincode's centroid (flagged for
+    # review). "fake": deterministic pins near the centroid, for tests and CI (no API calls).
+    # Real providers (Google, an Indian provider) arrive in #11b.
+    geocoder: Literal["pincode", "fake"] = "pincode"
+    # Pins with a lower confidence are flagged "Check pin".
+    geocode_min_confidence: float = Field(default=0.7, ge=0, le=1)
+    # Staged rows (personal data) are deleted this long after upload if never imported.
+    import_retention_s: int = Field(default=24 * HOUR, ge=60)
+
     @field_validator("log_level", mode="before")
     @classmethod
     def _upper(cls, v: object) -> object:
