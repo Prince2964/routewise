@@ -293,7 +293,10 @@ def test_local_rate_limiter_spaces_calls() -> None:
 
 def test_bakeoff_summary_and_report(tmp_path: Path) -> None:
     truth = LatLng(28.5286, 77.2193)
-    places = [Place(str(i), f"P{i}", f"q{i}", "110017", truth, "osm", i < 2) for i in range(4)]
+    by = ["manual", "osm_sampled", "", ""]
+    places = [
+        Place(str(i), f"P{i}", f"q{i}", "110017", truth, "osm", i < 2, by[i]) for i in range(4)
+    ]
     outs = [
         Outcome(places[0], GeocodeResult(truth, 0.9, "m", "110017"), None, 100),
         Outcome(places[1], GeocodeResult(LatLng(28.5386, 77.2193), 0.5, "m", "110001"), None, 120),
@@ -308,7 +311,11 @@ def test_bakeoff_summary_and_report(tmp_path: Path) -> None:
         {"mappls": outs}, {"geonames": [500.0, 3000.0]}, dataset="d.csv", terms={"mappls": "a | b"}
     )
     assert "| Within 200 m of truth | 50% (1/2) |" in md
-    assert "## Verified rows only" in md and "| geonames | 2 |" in md
+    assert "## Verified rows (manual + osm_sampled)" in md and "| geonames | 2 |" in md
+    assert "## Hand-placed rows only (verified_by=manual)" in md
+    assert "Ground truth: 1 placed by hand (manual), 1 OSM points spot-checked (osm_sampled)" in md
+    hand = md.split("## Hand-placed rows only")[1].split("##")[0]
+    assert "| Places | 1 |" in hand and "| Within 200 m of truth | 100% (1/1) |" in hand
 
     f = tmp_path / "p.csv"
     write_places(f, places)
@@ -337,3 +344,16 @@ def test_provider_settings_need_their_keys() -> None:
     assert ok.mappls_rest_key.get_secret_value() == "k"
     nominatim = load_settings(app_env="test", geocoder="nominatim", geocode_rps=10)
     assert nominatim.geocode_rps == 1.0  # the public server's policy
+
+
+def test_verified_rows_must_say_how(tmp_path: Path) -> None:
+    f = tmp_path / "p.csv"
+    f.write_text(
+        "id,name,query,pincode,truth_lat,truth_lng,truth_source,verified,verified_by"
+        + chr(10)
+        + "1,A,a,110017,28.5,77.2,manual,yes,"
+        + chr(10),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="verified_by"):
+        read_places(f)
