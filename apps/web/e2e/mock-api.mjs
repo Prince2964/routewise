@@ -2,6 +2,8 @@
 // Tokens are readable strings ("access:<email>:<n>") so the server can be stateless.
 import http from "node:http";
 
+import { fleet } from "./mock-fleet.mjs";
+
 const PORT = Number(process.env.MOCK_API_PORT ?? 4010);
 const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata" };
 const USERS = {
@@ -51,7 +53,7 @@ function readBody(req) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  const body = req.method === "POST" ? await readBody(req) : {};
+  const body = req.method === "POST" || req.method === "PATCH" ? await readBody(req) : {};
 
   if (url.pathname === "/health") return send(res, 200, { status: "ok" });
 
@@ -82,6 +84,14 @@ const server = http.createServer(async (req, res) => {
     const [kind, email] = (req.headers.authorization ?? "").replace(/^Bearer /, "").split(":");
     if (kind !== "access" || !userOf(email)) return error(res, 401, "unauthorized", "Sign in");
     return send(res, 200, { user: userOf(email), org: ORG });
+  }
+
+  const [kind, email] = (req.headers.authorization ?? "").replace(/^Bearer /, "").split(":");
+  const handled = fleet(req.method, url, body, kind === "access" ? userOf(email)?.role : undefined);
+  if (handled) {
+    const [status, out] = handled;
+    if (status === 204) return void res.writeHead(204).end();
+    return send(res, status, out);
   }
 
   error(res, 404, "not_found", `No mock for ${req.method} ${url.pathname}`);

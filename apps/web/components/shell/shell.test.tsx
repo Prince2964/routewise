@@ -8,10 +8,11 @@ import { me } from "@/test/fixtures";
 import { IconDock } from "./icon-dock";
 import { initials, UserMenu } from "./user-menu";
 
-const nav = { pathname: "/live-ops" };
+const nav = { pathname: "/live-ops", search: "" };
 const router = { replace: vi.fn(), refresh: vi.fn() };
 vi.mock("next/navigation", () => ({
   usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(nav.search),
   useRouter: () => router,
 }));
 const toastError = vi.fn();
@@ -24,8 +25,9 @@ beforeEach(() => {
   document.cookie = "rw_csrf=tok-1";
 });
 
-function renderDock(pathname: string) {
+function renderDock(pathname: string, search = "") {
   nav.pathname = pathname;
+  nav.search = search;
   return render(
     <TooltipProvider>
       <IconDock />
@@ -61,6 +63,12 @@ describe("IconDock", () => {
     renderDock(pathname);
     const current = screen.getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page");
     expect(current.map((a) => a.getAttribute("aria-label"))).toEqual([label]);
+  });
+
+  it("keeps the selected depot when moving between sections", () => {
+    renderDock("/vehicles", "depot=d-1&id=x");
+    expect(screen.getByRole("link", { name: "Drivers" })).toHaveAttribute("href", "/drivers?depot=d-1");
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings?depot=d-1");
   });
 
   it("does not mark /ordersx as Orders", () => {

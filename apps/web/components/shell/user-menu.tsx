@@ -16,14 +16,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { postJson } from "@/lib/client-api";
+import { initials } from "@/lib/initials";
 import { ROLE_LABEL } from "@/lib/roles";
 
-export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0]?.[0] ?? "";
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return (first + last).toUpperCase();
-}
+export { initials };
 
 export function UserMenu({ me }: { me: MeResponse }) {
   const router = useRouter();

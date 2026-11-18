@@ -51,12 +51,26 @@ class AppError(Exception):
         code: str = "bad_request",
         status_code: int = 400,
         headers: dict[str, str] | None = None,
+        details: list[dict[str, Any]] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
         self.status_code = status_code
         self.headers = headers
+        self.details = details
+
+
+def field_error(
+    field: str, message: str, *, code: str = "conflict", status_code: int = 409
+) -> AppError:
+    """An error about one body field (camelCase name), so forms can show it under the field."""
+    return AppError(
+        message,
+        code=code,
+        status_code=status_code,
+        details=[{"loc": ["body", field], "message": message, "type": code}],
+    )
 
 
 def error_response(
@@ -80,7 +94,9 @@ def error_response(
 
 async def _app_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
-    return error_response(request, exc.status_code, exc.code, exc.message, headers=exc.headers)
+    return error_response(
+        request, exc.status_code, exc.code, exc.message, exc.details, headers=exc.headers
+    )
 
 
 async def _http_error(request: Request, exc: Exception) -> JSONResponse:
@@ -96,7 +112,8 @@ async def _validation_error(request: Request, exc: Exception) -> JSONResponse:
     details = [
         {
             "loc": [str(p) for p in e.get("loc", ())],
-            "message": e.get("msg", ""),
+            # Our validators raise ValueError("..."); drop pydantic's "Value error, " prefix.
+            "message": e.get("msg", "").removeprefix("Value error, "),
             "type": e.get("type", ""),
         }
         for e in exc.errors()

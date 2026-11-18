@@ -35,6 +35,7 @@ async def _lookup(
 
 
 async def user_by_email(session: AsyncSession, email: str) -> User | None:
+    """The *active* user with this email (unique among active users; inactive ones never match)."""
     found = await _lookup(session, "auth_find_user_by_email", email.strip().lower())
     return await session.get(User, found[0]) if found else None
 

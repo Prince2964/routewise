@@ -17,6 +17,11 @@ describe("proxy", () => {
     );
   });
 
+  it("lets non-GET requests without a session through (server actions report it themselves)", () => {
+    const req = new NextRequest("http://localhost:3000/vehicles", { method: "POST" });
+    expect(proxy(req).headers.get("location")).toBeNull();
+  });
+
   it("lets signed-in requests through and passes the path to server components", () => {
     const res = proxy(page("/vehicles", "rw_access=a; rw_csrf=c"));
     expect(res.headers.get("location")).toBeNull();

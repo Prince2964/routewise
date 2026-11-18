@@ -1,0 +1,25 @@
+{
+  "_comment": "Shared by api/tests/test_registration.py and packages/shared/src/registration.test.ts. value null = rejected.",
+  "cases": [
+    { "input": "DL-1LA-1120", "value": "DL-1LA-1120", "unusual": false },
+    { "input": "dl 1la 1120", "value": "DL-1LA-1120", "unusual": false },
+    { "input": "DL1LA1120", "value": "DL-1LA-1120", "unusual": false },
+    { "input": " DL.1LA.1120 ", "value": "DL-1LA-1120", "unusual": false },
+    { "input": "MH12AB1234", "value": "MH-12AB-1234", "unusual": false },
+    { "input": "MH 12 AB 1234", "value": "MH-12AB-1234", "unusual": false },
+    { "input": "KA-01-F-4321", "value": "KA-01F-4321", "unusual": false },
+    { "input": "HR26 1234", "value": "HR-26-1234", "unusual": false },
+    { "input": "UP16ABC7", "value": "UP-16ABC-7", "unusual": false },
+    { "input": "22 BH 1234 AA", "value": "22-BH-1234-AA", "unusual": false },
+    { "input": "22bh1234a", "value": "22-BH-1234-A", "unusual": false },
+    { "input": "XX-12-AB-1234", "value": "XX-12AB-1234", "unusual": true },
+    { "input": "TEMP 4521 DL", "value": "TEMP-4521-DL", "unusual": true },
+    { "input": "dl--1la  1120x", "value": "DL-1LA-1120X", "unusual": true },
+    { "input": "", "value": null },
+    { "input": "   ", "value": null },
+    { "input": "DL/1LA/1120", "value": null },
+    { "input": "ABCDEFG", "value": null },
+    { "input": "A1", "value": null },
+    { "input": "DL-1LA-1120-1234567890", "value": null }
+  ]
+}

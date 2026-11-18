@@ -6,7 +6,7 @@ import { auth, fakeApi, json } from "@/test/fixtures";
 
 import { POST as login } from "./login/route";
 import { POST as logout } from "./logout/route";
-import { GET as refresh } from "./refresh/route";
+import { GET as refresh, POST as refreshSilently } from "./refresh/route";
 
 const ORIGIN = "http://localhost:3000";
 const CSRF = "csrf-token-1";
@@ -192,5 +192,35 @@ describe("GET /api/auth/refresh", () => {
     fakeApi({ "/v1/auth/refresh": () => json(200, auth()) });
     const res = await refresh(get("/api/auth/refresh?next=//evil.example/x", "rw_refresh=r"));
     expect(res.headers.get("location")).toBe(`${ORIGIN}/live-ops`);
+  });
+});
+
+describe("POST /api/auth/refresh (forms, after an action reports an expired session)", () => {
+  it("rotates the session and answers 204", async () => {
+    const calls = fakeApi({ "/v1/auth/refresh": () => json(200, auth("dispatcher", 3)) });
+    const res = await refreshSilently(
+      post("/api/auth/refresh", {}, { cookies: `rw_csrf=${CSRF}; rw_refresh=refresh-2` }),
+    );
+    expect(res.status).toBe(204);
+    expect(calls[0].body).toEqual({ refreshToken: "refresh-2" });
+    expect(res.cookies.get("rw_access")?.value).toBe("access-3");
+    expect(res.cookies.get("rw_refresh")).toMatchObject({ value: "refresh-3", path: "/api/auth" });
+  });
+
+  it("answers 401 and clears cookies when the refresh token is rejected or missing", async () => {
+    fakeApi({ "/v1/auth/refresh": () => json(401, { error: { code: "x", message: "x", requestId: null } }) });
+    for (const cookies of [`rw_csrf=${CSRF}; rw_refresh=old`, `rw_csrf=${CSRF}`]) {
+      const res = await refreshSilently(post("/api/auth/refresh", {}, { cookies }));
+      expect(res.status).toBe(401);
+      expect((await res.json()).error.code).toBe("session_expired");
+      expect(res.cookies.get("rw_refresh")?.maxAge).toBe(0);
+    }
+  });
+
+  it("requires the CSRF token", async () => {
+    const calls = fakeApi({});
+    const res = await refreshSilently(post("/api/auth/refresh", {}, { cookies: "rw_refresh=r" }));
+    expect(res.status).toBe(403);
+    expect(calls).toHaveLength(0);
   });
 });

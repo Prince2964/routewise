@@ -1,5 +1,7 @@
 // Runs before every page request (Next 16 "proxy", formerly middleware):
-// - no access cookie -> go through /api/auth/refresh, which rotates the session or sends to /login
+// - no access cookie on a GET -> go through /api/auth/refresh, which rotates the session or sends
+//   to /login. Other methods (server actions) pass through: the action reports the expired
+//   session and the form refreshes it with POST /api/auth/refresh and retries.
 // - makes sure the double-submit CSRF cookie exists
 // - passes the current path to server components (x-rw-pathname) for post-refresh redirects
 // Pages still verify the session themselves (lib/session.ts); this is not the only check.
@@ -16,7 +18,8 @@ export function proxy(request: NextRequest) {
   const isPublic = PUBLIC_PATHS.includes(pathname);
 
   let res: NextResponse;
-  if (!isPublic && !signedIn) {
+  const isRead = request.method === "GET" || request.method === "HEAD";
+  if (!isPublic && !signedIn && isRead) {
     const next = encodeURIComponent(pathname + search);
     res = NextResponse.redirect(new URL(`/api/auth/refresh?next=${next}`, request.url));
   } else if (isPublic && signedIn && !request.nextUrl.searchParams.has("error")) {

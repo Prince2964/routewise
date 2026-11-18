@@ -77,15 +77,16 @@ class Org(IdMixin, TimestampMixin, Base):
 
 
 class User(IdMixin, TenantMixin, TimestampMixin, Base):
-    """Console users and drivers. Email and phone are globally unique for the MVP (one user
-    row per person); users in several orgs are a #9 ADR question."""
+    """Console users and drivers. Email and phone are unique among *active* users across all
+    orgs (partial unique indexes), so a driver deactivated in one fleet can join another; see
+    docs/adr/0001-tenancy.md. Login (email or OTP) only ever matches active users."""
 
     __tablename__ = "users"
 
     name: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(Text)
-    email: Mapped[str | None] = mapped_column(Text, unique=True)
-    phone: Mapped[str | None] = mapped_column(Text, unique=True)
+    email: Mapped[str | None] = mapped_column(Text)
+    phone: Mapped[str | None] = mapped_column(Text)
     password_hash: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -96,6 +97,18 @@ class User(IdMixin, TenantMixin, TimestampMixin, Base):
         CheckConstraint("email IS NOT NULL OR phone IS NOT NULL", name="email_or_phone"),
         CheckConstraint("email IS NULL OR email = lower(email)", name="email_lowercase"),
         matches("phone", E164),
+        Index(
+            "uq_users_email_active",
+            "email",
+            unique=True,
+            postgresql_where=text("is_active AND email IS NOT NULL"),
+        ),
+        Index(
+            "uq_users_phone_active",
+            "phone",
+            unique=True,
+            postgresql_where=text("is_active AND phone IS NOT NULL"),
+        ),
     )
 
 
@@ -117,10 +130,14 @@ class Depot(IdMixin, TenantMixin, TimestampMixin, Base):
 class Vehicle(IdMixin, TenantMixin, TimestampMixin, Base):
     __tablename__ = "vehicles"
 
-    name: Mapped[str] = mapped_column(Text)
+    # Optional label; the console shows the registration number.
+    name: Mapped[str | None] = mapped_column(Text)
     registration_number: Mapped[str | None] = mapped_column(Text)
     vehicle_type: Mapped[str | None] = mapped_column(Text)
+    # Load units: the solver's capacity (stop demand uses the same units).
     capacity: Mapped[int] = mapped_column(Integer)
+    # Informational until the solver supports a second capacity dimension.
+    capacity_kg: Mapped[int | None] = mapped_column(Integer)
     depot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
     shift_start_s: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     shift_end_s: Mapped[int] = mapped_column(Integer, server_default=text(str(DAY_S)))
@@ -131,6 +148,7 @@ class Vehicle(IdMixin, TenantMixin, TimestampMixin, Base):
         UniqueConstraint("org_id", "registration_number"),
         same_org_fk("depot_id", "depots", ondelete="SET NULL (depot_id)"),
         CheckConstraint("capacity >= 0", name="capacity"),
+        CheckConstraint("capacity_kg IS NULL OR capacity_kg >= 0", name="capacity_kg"),
         CheckConstraint(
             f"shift_start_s >= 0 AND shift_start_s < shift_end_s AND shift_end_s <= {DAY_S}",
             name="shift",
@@ -144,6 +162,7 @@ class Driver(IdMixin, TenantMixin, TimestampMixin, Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, unique=True)
     name: Mapped[str] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(Text)
+    licence_number: Mapped[str | None] = mapped_column(Text)
     default_vehicle_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
 
@@ -152,6 +171,22 @@ class Driver(IdMixin, TenantMixin, TimestampMixin, Base):
         same_org_fk("user_id", "users", ondelete="SET NULL (user_id)"),
         same_org_fk("default_vehicle_id", "vehicles", ondelete="SET NULL (default_vehicle_id)"),
         matches("phone", E164),
+        # One active driver per phone in an org.
+        Index(
+            "uq_drivers_org_id_phone_active",
+            "org_id",
+            "phone",
+            unique=True,
+            postgresql_where=text("is_active AND phone IS NOT NULL"),
+        ),
+        # A vehicle is the default for at most one driver (the vehicle form edits this link).
+        Index(
+            "uq_drivers_org_id_default_vehicle_id",
+            "org_id",
+            "default_vehicle_id",
+            unique=True,
+            postgresql_where=text("default_vehicle_id IS NOT NULL"),
+        ),
     )
 
 

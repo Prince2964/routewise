@@ -2,18 +2,20 @@
 
 import { Menu } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { DEPOT_PARAM, withDepot } from "@/lib/depot-param";
 import { NAV, SETTINGS, isActive } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 /** Below 768px the dock becomes a slide-out menu. */
 export function MobileNav({ orgName }: { orgName: string }) {
   const pathname = usePathname();
+  const depot = useSearchParams().get(DEPOT_PARAM);
   const [open, setOpen] = useState(false);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -35,7 +37,7 @@ export function MobileNav({ orgName }: { orgName: string }) {
             return (
               <Link
                 key={item.href}
-                href={item.href}
+                href={withDepot(item.href, depot)}
                 onClick={() => setOpen(false)}
                 aria-current={active ? "page" : undefined}
                 className={cn(

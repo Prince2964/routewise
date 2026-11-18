@@ -23,12 +23,6 @@ export type Stop = {
   serviceTimeSeconds?: number;
 };
 
-export type Vehicle = {
-  id: string;
-  name: string;
-  capacity: number;
-  depot: LatLng;
-};
 
 export type RouteStatus = "planned" | "in_progress" | "completed";
 
@@ -74,7 +68,7 @@ export type ApiError = {
     message: string;
     /** Same as the X-Request-ID response header; quote it when reporting a problem. */
     requestId: string | null;
-    /** Only for validation errors: one entry per invalid field. */
+    /** Validation errors (422) and field conflicts (409): one entry per field, loc ["body", field]. */
     details?: ApiErrorDetail[];
   };
 };
@@ -131,7 +125,103 @@ export type DriverMeResponse = {
   id: string;
   name: string;
   phone: string | null;
-  defaultVehicle: { id: string; name: string; registrationNumber: string | null } | null;
+  defaultVehicle: { id: string; name: string | null; registrationNumber: string | null } | null;
 };
 
+/** PATCH /v1/users/{id} (Org Admin). Deactivating signs the user out (refresh tokens revoked). */
+export type UserUpdate = { isActive: boolean };
+
+// --------------------------------------------------------------------------- fleet (#10)
+// Clock times are seconds since midnight. `capacity` is load units (what the solver uses);
+// `capacityKg` is informational for now.
+
+export type DepotRef = { id: string; name: string };
+
+/** GET /v1/depots */
+export type Depot = DepotRef & {
+  address: string | null;
+  pincode: string | null;
+  location: LatLng;
+};
+
+/** POST /v1/depots (Org Admin) */
+export type DepotCreate = {
+  name: string;
+  address?: string | null;
+  pincode?: string | null;
+  location: LatLng;
+};
+
+export type DriverRef = { id: string; name: string };
+
+/** GET /v1/vehicles, /v1/vehicles/{id} */
+export type Vehicle = {
+  id: string;
+  /** Normalized, e.g. "DL-1LA-1120". */
+  registrationNumber: string | null;
+  /** The registration doesn't match a known Indian format (it was accepted anyway). */
+  registrationUnusual: boolean;
+  name: string | null;
+  vehicleType: string | null;
+  capacity: number;
+  capacityKg: number | null;
+  depot: DepotRef | null;
+  shiftStartS: number;
+  shiftEndS: number;
+  defaultDriver: DriverRef | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** POST /v1/vehicles. PATCH takes any subset (null clears an optional field). */
+export type VehicleCreate = {
+  registrationNumber: string;
+  vehicleType?: string | null;
+  capacity: number;
+  capacityKg?: number | null;
+  depotId?: string | null;
+  shiftStartS?: number;
+  shiftEndS?: number;
+  /** Makes this driver the vehicle's only default driver (moved off any other vehicle). */
+  defaultDriverId?: string | null;
+  isActive?: boolean;
+};
+export type VehicleUpdate = Partial<VehicleCreate>;
+
+export type VehicleSummary = {
+  id: string;
+  registrationNumber: string | null;
+  vehicleType: string | null;
+};
+
+/** GET /v1/drivers, /v1/drivers/{id} */
+export type Driver = {
+  id: string;
+  userId: string | null;
+  name: string;
+  /** E.164, e.g. "+919811045521" */
+  phone: string | null;
+  licenceNumber: string | null;
+  defaultVehicle: VehicleSummary | null;
+  /** The default vehicle's depot. */
+  depot: DepotRef | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** POST /v1/drivers (creates the driver's OTP login too). PATCH takes any subset; changing the
+ * phone or deactivating signs the driver out. */
+export type DriverCreate = {
+  name: string;
+  /** Any common format; +91 is the default. */
+  phone: string;
+  licenceNumber?: string | null;
+  defaultVehicleId?: string | null;
+  isActive?: boolean;
+};
+export type DriverUpdate = Partial<DriverCreate>;
+
 export * from "./design";
+export * from "./registration";

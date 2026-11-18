@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from app.phone import normalize_phone
+from app.registration import normalize_registration
 
 
 class ApiModel(BaseModel):
@@ -136,7 +137,7 @@ class UserListItem(UserOut):
 
 class VehicleRef(ApiModel):
     id: uuid.UUID
-    name: str
+    name: str | None
     registration_number: str | None
 
 
@@ -145,3 +146,175 @@ class DriverMeResponse(ApiModel):
     name: str
     phone: str | None
     default_vehicle: VehicleRef | None
+
+
+class UserUpdate(ApiModel):
+    """PATCH /v1/users/{id} (org admin). Deactivating revokes the user's refresh tokens."""
+
+    is_active: bool
+
+
+# --------------------------------------------------------------------------- fleet (#10)
+
+DAY_S = 86_400
+
+
+class LatLng(ApiModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class DepotRef(ApiModel):
+    id: uuid.UUID
+    name: str
+
+
+class DepotOut(DepotRef):
+    address: str | None
+    pincode: str | None
+    location: LatLng
+
+
+class DepotCreate(ApiModel):
+    name: str = Field(min_length=1, max_length=100)
+    address: str | None = Field(default=None, max_length=500)
+    pincode: str | None = Field(default=None, pattern=r"^[1-9][0-9]{5}$")
+    location: LatLng
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return _required_text(v, "enter a name")
+
+
+def _required_text(v: str, message: str) -> str:
+    v = " ".join(v.split())
+    if not v:
+        raise ValueError(message)
+    return v
+
+
+def _optional_text(v: str | None) -> str | None:
+    if v is None:
+        return None
+    v = " ".join(v.split())
+    return v or None
+
+
+class DriverRef(ApiModel):
+    id: uuid.UUID
+    name: str
+
+
+class VehicleSummary(ApiModel):
+    id: uuid.UUID
+    registration_number: str | None
+    vehicle_type: str | None
+
+
+class _VehicleFields(ApiModel):
+    """Shared validators. Clock times are seconds since midnight; capacity is load units."""
+
+    @field_validator("registration_number", check_fields=False)
+    @classmethod
+    def _registration(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_registration(v).value
+
+    @field_validator("vehicle_type", check_fields=False)
+    @classmethod
+    def _type(cls, v: str | None) -> str | None:
+        return _optional_text(v)
+
+
+class VehicleCreate(_VehicleFields):
+    registration_number: str = Field(max_length=40)
+    vehicle_type: str | None = Field(default=None, max_length=60)
+    capacity: int = Field(ge=0, le=1_000_000)
+    capacity_kg: int | None = Field(default=None, ge=0, le=1_000_000)
+    depot_id: uuid.UUID | None = None
+    shift_start_s: int = Field(default=8 * 3600, ge=0, le=DAY_S)
+    shift_end_s: int = Field(default=20 * 3600, ge=0, le=DAY_S)
+    default_driver_id: uuid.UUID | None = None
+    is_active: bool = True
+
+
+class VehicleUpdate(_VehicleFields):
+    """Only the fields sent are changed. Send null to clear an optional field."""
+
+    registration_number: str | None = Field(default=None, max_length=40)
+    vehicle_type: str | None = Field(default=None, max_length=60)
+    capacity: int | None = Field(default=None, ge=0, le=1_000_000)
+    capacity_kg: int | None = Field(default=None, ge=0, le=1_000_000)
+    depot_id: uuid.UUID | None = None
+    shift_start_s: int | None = Field(default=None, ge=0, le=DAY_S)
+    shift_end_s: int | None = Field(default=None, ge=0, le=DAY_S)
+    default_driver_id: uuid.UUID | None = None
+    is_active: bool | None = None
+
+
+class VehicleOut(ApiModel):
+    id: uuid.UUID
+    registration_number: str | None
+    # True when the registration doesn't match a known Indian format (accepted anyway).
+    registration_unusual: bool
+    name: str | None
+    vehicle_type: str | None
+    capacity: int
+    capacity_kg: int | None
+    depot: DepotRef | None
+    shift_start_s: int
+    shift_end_s: int
+    default_driver: DriverRef | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class _DriverFields(ApiModel):
+    @field_validator("name", check_fields=False)
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        return None if v is None else _required_text(v, "enter a name")
+
+    @field_validator("phone", check_fields=False)
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_phone(v)
+
+    @field_validator("licence_number", check_fields=False)
+    @classmethod
+    def _licence(cls, v: str | None) -> str | None:
+        v = _optional_text(v)
+        return v.upper() if v else None
+
+
+class DriverCreate(_DriverFields):
+    name: str = Field(max_length=100)
+    phone: str = Field(max_length=30, description="Any common format; +91 is the default")
+    licence_number: str | None = Field(default=None, max_length=30)
+    default_vehicle_id: uuid.UUID | None = None
+    is_active: bool = True
+
+
+class DriverUpdate(_DriverFields):
+    """Only the fields sent are changed. Changing the phone signs the driver out everywhere."""
+
+    name: str | None = Field(default=None, max_length=100)
+    phone: str | None = Field(default=None, max_length=30)
+    licence_number: str | None = Field(default=None, max_length=30)
+    default_vehicle_id: uuid.UUID | None = None
+    is_active: bool | None = None
+
+
+class DriverOut(ApiModel):
+    id: uuid.UUID
+    user_id: uuid.UUID | None
+    name: str
+    phone: str | None
+    licence_number: str | None
+    default_vehicle: VehicleSummary | None
+    # The default vehicle's depot (drivers have no depot of their own).
+    depot: DepotRef | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
