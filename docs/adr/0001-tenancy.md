@@ -114,9 +114,18 @@ auth_find_refresh_token(token_hash)      -> TABLE(id uuid, org_id uuid)
 
 ### Users who belong to more than one org
 
-**MVP:** email and phone are globally unique, so each person is one `users` row in exactly one
-org. A driver who works for two fleets needs two accounts with different phone numbers. That's
-acceptable for the pilot.
+**MVP:** each `users` row belongs to exactly one org. Email and phone are unique among
+**active** users across all orgs (partial unique indexes `uq_users_email_active` and
+`uq_users_phone_active`, migration 0004, #10). Inactive rows don't count.
+
+- **Moving between fleets:** drivers often change fleets. Once org A deactivates a driver, org B
+  can add the same phone number as a new user in B. A's old row stays, inactive, with its
+  history.
+- **Reactivating** a user whose email or phone is now active in another org fails with 409.
+- **Login only matches active users**, for both email and OTP. A deactivated account answers
+  like a wrong login. Because of the indexes, a lookup can never match two rows.
+- **Still not supported:** being active in two orgs at once. A driver who works for two fleets
+  at the same time needs two numbers; memberships (below) remove that limit.
 
 **Later:** a `memberships (user_id, org_id, role)` table replaces `users.org_id` and
 `users.role`.

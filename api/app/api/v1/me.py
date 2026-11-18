@@ -17,7 +17,6 @@ from app.schemas import (
     DriverMeResponse,
     MeResponse,
     OrgOut,
-    UserListItem,
     UserOut,
     VehicleRef,
 )
@@ -25,7 +24,6 @@ from app.schemas import (
 router = APIRouter()
 
 Console = Annotated[AccessClaims, Depends(require_role("org_admin", "dispatcher"))]
-Admin = Annotated[AccessClaims, Depends(require_role("org_admin"))]
 DriverUser = Annotated[AccessClaims, Depends(require_role("driver"))]
 
 
@@ -53,16 +51,6 @@ async def me(claims: CurrentUser, session: TenantSession) -> MeResponse:
 @router.get("/org", response_model=OrgOut, tags=["org"], summary="Org details (console)")
 async def get_org(claims: Console, session: TenantSession) -> OrgOut:
     return OrgOut.model_validate(await _org(session, claims.org_id), from_attributes=True)
-
-
-@router.get(
-    "/users", response_model=list[UserListItem], tags=["users"], summary="Org users (admin)"
-)
-async def list_users(claims: Admin, session: TenantSession) -> list[UserListItem]:
-    users = await session.scalars(
-        select(User).where(User.org_id == claims.org_id).order_by(User.name, User.id)
-    )
-    return [UserListItem.model_validate(u, from_attributes=True) for u in users]
 
 
 @router.get(

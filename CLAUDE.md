@@ -22,8 +22,16 @@ Guidance for Claude Code when working in this repo.
     (`lib/auth/`). Server code calls the API with `api()` from `lib/api.ts` (server-only, reads
     `API_URL`). Pages under `app/(app)/` get the user and org from `requireSession()`
     (`lib/session.ts`). `proxy.ts` sends requests without an access cookie through
-    `/api/auth/refresh`. Browser POSTs to our own handlers use `postJson` (`lib/client-api.ts`),
-    which adds the CSRF header.
+    `/api/auth/refresh` (GET only). Browser POSTs to our own handlers use `postJson`
+    (`lib/client-api.ts`), which adds the CSRF header.
+  - **Reads and writes:** server components read with `apiGet()` (`lib/session.ts`). Forms write
+    through Server Actions (an `actions.ts` next to the page) that call `callApi()`
+    (`lib/server-action.ts`) and return an `ActionResult` with per-field errors from the API's
+    `details`. Forms run actions through `runAction()` (`lib/run-action.ts`): when the session
+    expired mid-form, it refreshes it (`POST /api/auth/refresh`) and retries once.
+  - **List pages** (Vehicles, Drivers): filters, the selected row (`?id=`), `?new=1` and the
+    depot (`?depot=`, set by the top-right select and carried by the dock) live in the URL. The
+    edit card sits beside the table and becomes a sheet below 1024px (`components/fleet/`).
   - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
 - `apps/driver`: Expo with expo-router (file routes in `apps/driver/app/`). Env vars the app
   reads must be prefixed `EXPO_PUBLIC_`.
@@ -44,7 +52,13 @@ Guidance for Claude Code when working in this repo.
     before the org is known) lives in `app/auth/repository.py`. SMS goes through `SmsSender`
     (`app/auth/sms.py`, one method per DLT template); dev uses the console sender, tests use
     `FakeSmsSender`. Phones are normalized with `app.phone.normalize_phone` (E.164, +91 default).
-  - **Users:** no signup yet; create orgs and users with `python -m app.cli` (see its `--help`).
+  - **Users:** no signup yet; create orgs, users and depots with `python -m app.cli` (see its
+    `--help`). Email and phone are unique among **active** users across orgs, and login only
+    matches active users. Whenever a user is deactivated (or a driver's phone changes), call
+    `revoke_all_for_user`. A driver is a `drivers` row plus a `users` row (role `driver`) that
+    `/v1/drivers` keeps in sync.
+  - **Field errors:** raise `app.errors.field_error("camelField", "message")` (409 by default)
+    so forms can show the message under the field.
   - **Tenancy (RLS):** read [docs/adr/0001-tenancy.md](docs/adr/0001-tenancy.md). The API
     connects as `routewise_app`, so Postgres row-level security filters every query by
     `app.current_org_id`. Endpoints take `TenantSession` (org from the token, set per

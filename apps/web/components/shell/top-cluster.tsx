@@ -1,14 +1,15 @@
-import type { MeResponse } from "@routewise/shared";
+import type { Depot, MeResponse } from "@routewise/shared";
 import { Building2 } from "lucide-react";
 
+import { DepotSelect } from "@/components/shell/depot-select";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { UserMenu } from "@/components/shell/user-menu";
 
 /**
- * Top-right cluster: org name and user menu. The depot select joins it in #10, when the depots
- * API exists. Below 768px the menu button for the slide-out navigation sits here too.
+ * Top-right cluster: org name, depot select (#10) and user menu. Below 768px the menu button
+ * for the slide-out navigation sits here too.
  */
-export function TopCluster({ me }: { me: MeResponse }) {
+export function TopCluster({ me, depots }: { me: MeResponse; depots: Pick<Depot, "id" | "name">[] }) {
   return (
     <div className="flex items-center gap-2 rounded-xl bg-panel p-1.5 shadow-panel backdrop-blur-[16px]">
       <MobileNav orgName={me.org.name} />
@@ -16,9 +17,10 @@ export function TopCluster({ me }: { me: MeResponse }) {
         data-testid="org-name"
         className="hidden items-center gap-1.5 px-2 text-sm font-medium text-muted-foreground sm:flex"
       >
-        <Building2 aria-hidden className="size-4" />
-        {me.org.name}
+        <Building2 aria-hidden className="size-4 shrink-0" />
+        <span className="max-w-40 truncate">{me.org.name}</span>
       </span>
+      <DepotSelect depots={depots} />
       <UserMenu me={me} />
     </div>
   );

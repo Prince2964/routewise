@@ -4,13 +4,17 @@
         --admin-name "Asha" --admin-email asha@acme.in
     python -m app.cli create-user --org acme --role dispatcher --name "Dev" --email dev@acme.in
     python -m app.cli create-user --org acme --role driver --name "Ravi" --phone 9876543210
+    python -m app.cli create-depot --org acme --name "Okhla Hub" --lat 28.5355 --lng 77.2910         --address "Okhla Phase II, New Delhi" --pincode 110020
+    python -m app.cli deactivate-user --org acme --email dev@acme.in   (or --phone)
 
     python -m app.cli db-bootstrap --admin-url postgresql://postgres:...@localhost:5432/postgres
 
 Passwords are prompted for (or read from stdin with --password-stdin). Drivers log in by OTP
 and get no password; creating a driver user also creates their driver profile.
 
-create-org / create-user act across orgs, so they connect as the owner role
+deactivate-user also revokes the user's refresh tokens (and deactivates a driver's profile).
+
+create-org / create-user / create-depot / deactivate-user act across orgs, so they connect as the owner role
 (MIGRATION_DATABASE_URL), which bypasses row-level security. db-bootstrap needs an admin
 (superuser) URL; see app/db/bootstrap.py.
 """
@@ -23,15 +27,17 @@ import getpass
 import selectors
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.passwords import MIN_PASSWORD_LENGTH, hash_password
+from app.auth.repository import revoke_all_for_user
 from app.config import load_settings
 from app.db.bootstrap import BootstrapError, bootstrap, target_from
-from app.db.models import Driver, Org, User
+from app.db.models import Depot, Driver, Org, User
 from app.deps import create_resources
 from app.phone import normalize_phone
 
@@ -83,6 +89,42 @@ async def _create_user(
     return user
 
 
+async def _create_depot(session: AsyncSession, org: Org, args: argparse.Namespace) -> str:
+    if not (-90 <= args.lat <= 90 and -180 <= args.lng <= 180):
+        raise CliError("--lat must be -90..90 and --lng -180..180")
+    depot = Depot(
+        org_id=org.id,
+        name=args.name,
+        address=args.address,
+        pincode=args.pincode,
+        location=f"SRID=4326;POINT({args.lng} {args.lat})",  # PostGIS order: lng, lat
+    )
+    session.add(depot)
+    await session.flush()
+    return f"depot {depot.name} ({depot.id}) in {org.slug}"
+
+
+async def _deactivate_user(session: AsyncSession, org: Org, args: argparse.Namespace) -> str:
+    email, phone = _contact(args)
+    if not (email or phone):
+        raise CliError("give --email or --phone")
+    user = await session.scalar(
+        select(User).where(
+            User.org_id == org.id,
+            User.is_active,
+            User.email == email if email else User.phone == phone,
+        )
+    )
+    if user is None:
+        raise CliError("no active user with that email or phone in this org")
+    user.is_active = False
+    driver = await session.scalar(select(Driver).where(Driver.user_id == user.id))
+    if driver is not None:
+        driver.is_active = False
+    revoked = await revoke_all_for_user(session, user.id, datetime.now(UTC))
+    return f"deactivated {user.email or user.phone}; revoked {revoked} refresh token(s)"
+
+
 async def _run(args: argparse.Namespace) -> str:
     settings = load_settings()
     if args.command == "db-bootstrap":
@@ -109,6 +151,10 @@ async def _run(args: argparse.Namespace) -> str:
             org = await session.scalar(select(Org).where(Org.slug == args.org))
             if org is None:
                 raise CliError(f"no org with slug {args.org!r}")
+            if args.command == "create-depot":
+                return await _create_depot(session, org, args)
+            if args.command == "deactivate-user":
+                return await _deactivate_user(session, org, args)
             user = await _create_user(session, org, args, args.role, args.name)
             return f"{user.role} {user.email or user.phone} ({user.id}) in {org.slug}"
     except IntegrityError as exc:
@@ -138,6 +184,19 @@ def _parser() -> argparse.ArgumentParser:
     user.add_argument("--email")
     user.add_argument("--phone")
     user.add_argument("--password-stdin", action="store_true")
+
+    depot = sub.add_parser("create-depot", help="add a depot to an org")
+    depot.add_argument("--org", required=True, help="org slug")
+    depot.add_argument("--name", required=True)
+    depot.add_argument("--lat", required=True, type=float)
+    depot.add_argument("--lng", required=True, type=float)
+    depot.add_argument("--address")
+    depot.add_argument("--pincode", help="6 digits")
+
+    off = sub.add_parser("deactivate-user", help="deactivate a user and sign them out")
+    off.add_argument("--org", required=True, help="org slug")
+    off.add_argument("--email")
+    off.add_argument("--phone")
 
     boot = sub.add_parser(
         "db-bootstrap", help="create roles, the database, extensions and grants (idempotent)"

@@ -19,6 +19,9 @@ from app.config import Settings, load_settings
 from app.db.bootstrap import BootstrapError, bootstrap, target_from
 from app.main import create_app
 
+# Shared API fixtures (env, make_env, people).
+pytest_plugins = ["tests.apienv"]
+
 if sys.platform == "win32":
     # Psycopg's async mode can't use the default Proactor loop on Windows.
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
