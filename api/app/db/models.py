@@ -37,6 +37,7 @@ from app.db.base import (
     TenantMixin,
     TimestampMixin,
     gist,
+    line,
     point,
     same_org_fk,
     tenant_parent_unique,
@@ -88,8 +89,13 @@ class Org(IdMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(Text)
     slug: Mapped[str] = mapped_column(Text, unique=True)
     timezone: Mapped[str] = mapped_column(Text, server_default="Asia/Kolkata")
+    # Running cost per km (fuel, wear, driver time), for "₹ saved" in the planner. Default ₹8.
+    cost_per_km_paise: Mapped[int] = mapped_column(BigInteger, server_default=text("800"))
 
-    __table_args__ = (CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),)
+    __table_args__ = (
+        CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),
+        CheckConstraint("cost_per_km_paise >= 0", name="cost_per_km"),
+    )
 
 
 class User(IdMixin, TenantMixin, TimestampMixin, Base):
@@ -310,6 +316,11 @@ class Plan(IdMixin, TenantMixin, TimestampMixin, Base):
     # [{"code", "level": "high" | "info", "message"}] from the last run.
     warnings: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     optimized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The nearest-neighbour baseline on the same problem ("manual-style planning", #13):
+    # its total distance and how many stops it served (km saved is only fair when it served
+    # at least as many as the optimized plan).
+    baseline_distance_m: Mapped[int | None] = mapped_column(BigInteger)
+    baseline_served: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (
         tenant_parent_unique("plans"),
@@ -334,6 +345,10 @@ class Route(IdMixin, TenantMixin, TimestampMixin, Base):
     planned_end_s: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The line the route follows (depot -> stops -> depot), for the map; and #17's off-route
+    # check. "osrm" = along roads, "straight" = straight lines (OSRM was unavailable).
+    path: Mapped[object | None] = mapped_column(line(), nullable=True)
+    path_source: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         tenant_parent_unique("routes"),
@@ -342,9 +357,11 @@ class Route(IdMixin, TenantMixin, TimestampMixin, Base):
         same_org_fk("vehicle_id", "vehicles"),
         same_org_fk("driver_id", "drivers", ondelete="SET NULL (driver_id)"),
         one_of("status", ROUTE_STATUSES),
+        one_of("path_source", ("osrm", "straight"), name="path_source"),
         CheckConstraint(
             "planned_distance_m >= 0 AND planned_duration_s >= 0", name="planned_totals"
         ),
+        gist("routes", "path"),
     )
 
 

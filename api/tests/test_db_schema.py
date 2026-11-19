@@ -20,7 +20,8 @@ ALL_TABLES = {
 GLOBAL_TABLES = {"orgs", "pincodes", "geocode_cache"}
 # Spatial columns: table -> column, all geography(Point, 4326).
 SPATIAL = {("depots", "location"), ("addresses", "location"), ("pod", "location"),
-           ("gps_pings", "location"), ("pincodes", "location")}  # fmt: skip
+           ("gps_pings", "location"), ("pincodes", "location"), ("routes", "path")}  # fmt: skip
+LINES = {("routes", "path")}  # every other spatial column is a point
 
 
 def rows(conn: psycopg.Connection, sql: str, *args: object) -> list[tuple]:
@@ -126,7 +127,9 @@ def test_spatial_columns_are_geography_points_with_gist_indexes(db) -> None:
         "WHERE f_table_schema = 'public'",
     )
     assert {(t, c) for t, c, _, _ in geo} == SPATIAL
-    assert all(kind == "Point" and srid == 4326 for _, _, kind, srid in geo)
+    for t, c, kind, srid in geo:
+        assert srid == 4326, (t, c)
+        assert kind == ("LineString" if (t, c) in LINES else "Point"), (t, c, kind)
     for table, column in SPATIAL:
         gist = rows(
             db,

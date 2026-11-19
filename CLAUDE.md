@@ -33,6 +33,14 @@ Guidance for Claude Code when working in this repo.
     depot (`?depot=`, set by the top-right select and carried by the dock) live in the URL. The
     edit card sits beside the table and becomes a sheet below 1024px (`components/fleet/`).
   - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
+  - **Maps:** load MapLibre with `loadMapLibre()` (`lib/maplibre.ts`; it points MapLibre at the
+    worker file the bundler emits). Size the map container with `size-full` (MapLibre's CSS
+    makes it `position: relative`). Add data layers below the style's first symbol layer so
+    labels stay on top. Tests block tiles (`page.route("**/tiles.openfreemap.org/**", ...)`).
+  - **Route Planner (#13):** `components/planner/`, display maths in `lib/planner.ts`. The
+    date, plan and selected route are in the URL (`?date=&plan=&route=`; `?route=` changes
+    with `history.replaceState`, so selecting doesn't refetch). Panels over the map carry
+    `data-map-avoid="left|right|top|bottom"` so the map fits routes beside them.
 - `apps/driver`: Expo with expo-router (file routes in `apps/driver/app/`). Env vars the app
   reads must be prefixed `EXPO_PUBLIC_`.
 - `packages/shared`: raw TypeScript, no build step. Consumed via `workspace:*`. Next compiles it
@@ -102,6 +110,14 @@ Guidance for Claude Code when working in this repo.
     heartbeated while they run, and one active job per plan is enforced by
     `uq_jobs_plan_id_active`. `fail_stale_jobs()` (SECURITY DEFINER) fails jobs with no
     heartbeat for 2 minutes; it runs on worker startup and before each optimize request.
+    - **Route lines and km saved (#13):** after solving, the job runs the nearest-neighbour
+      baseline (`routewise_optimizer.baseline`) on the same problem and fetches each route's road
+      path (`matrix_builder.build_route_path`, OSRM `/route`; straight lines if that fails, with
+      a high warning). Paths are stored in `routes.path` (LineString) and sent as encoded
+      polylines (precision 6, `app/plans/polyline.py`). `savings` (% and ₹ via the org's
+      `cost_per_km_paise`) is `None` when the baseline served fewer stops than the plan.
+  - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
+    Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
     selector event loop). The API depends on `../optimizer`: `pip install -e ../optimizer` before
     `pip install -e ".[dev]"`. `api/Dockerfile` builds the image (API and worker) from the repo

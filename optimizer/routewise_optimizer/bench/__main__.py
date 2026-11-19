@@ -13,9 +13,9 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
+from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.bench import dataset as ds
 from routewise_optimizer.bench import matrix as mx
-from routewise_optimizer.bench.baseline import nearest_neighbour
 from routewise_optimizer.checks import check_solution
 from routewise_optimizer.matrix_builder import Matrix
 from routewise_optimizer.vrptw import (

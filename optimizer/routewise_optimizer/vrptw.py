@@ -328,9 +328,7 @@ def solve(problem: VrpProblem) -> VrpSolution:
                 stop = p.stops[si]
                 load += stop.demand
                 arrival = assignment.Value(tdim.CumulVar(nxt))
-                visits.append(
-                    Visit(si, stop.id, node, arrival, arrival + stop.service_s, load)
-                )
+                visits.append(Visit(si, stop.id, node, arrival, arrival + stop.service_s, load))
                 served.add(si)
             index = nxt
         end_s = assignment.Value(tdim.CumulVar(index))

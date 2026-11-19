@@ -504,15 +504,27 @@ class JobOut(ApiModel):
     finished_at: datetime | None
 
 
+class PlanSavings(ApiModel):
+    """Optimized vs the nearest-neighbour baseline ("manual-style planning"). Only reported
+    when the baseline served at least as many stops (otherwise it's not a fair comparison)."""
+
+    baseline_distance_m: int
+    distance_m: int  # baseline minus optimized (negative if the baseline was shorter)
+    percent: float  # of the baseline distance
+    rupees_paise: int  # distance saved x the org's cost per km
+
+
 class PlanSummary(ApiModel):
     id: uuid.UUID
     date: date
     depot: DepotRef
+    depot_location: LatLng | None
     name: str | None
     status: PlanStatus
     error: str | None
     orders: int
     routes: int
+    served: int  # stops on routes
     unserved: int
     total_distance_m: int | None
     total_duration_s: int | None
@@ -520,6 +532,10 @@ class PlanSummary(ApiModel):
     warnings: list[PlanWarning]
     optimized_at: datetime | None
     created_at: datetime
+    baseline_distance_m: int | None
+    baseline_served: int | None
+    savings: PlanSavings | None
+    cost_per_km_paise: int
 
 
 class RouteStopOut(ApiModel):
@@ -540,7 +556,12 @@ class RouteStopOut(ApiModel):
 class PlanRouteOut(ApiModel):
     id: uuid.UUID
     vehicle: VehicleSummary
+    capacity: int
     driver: DriverRef | None
+    # Encoded polyline (precision 6) of depot -> stops -> depot; "straight" when road data
+    # was unavailable (draw it dashed, marked approximate).
+    path: str | None
+    path_source: Literal["osrm", "straight"] | None
     planned_distance_m: int
     planned_duration_s: int
     planned_start_s: int | None
@@ -553,6 +574,9 @@ class UnservedOut(ApiModel):
     order_id: uuid.UUID
     external_ref: str
     reason: UnservedReason
+    customer_name: str | None
+    area: str
+    location: LatLng | None
 
 
 class PlanDetail(PlanSummary):

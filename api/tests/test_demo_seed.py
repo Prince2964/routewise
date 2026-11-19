@@ -1,0 +1,78 @@
+"""`python -m app.cli seed-demo` (#13): a ready-to-plan demo org, idempotent, and plannable."""
+
+import io
+
+import pytest
+
+from app import cli, demo
+from tests.apienv import Env
+from tests.test_orders_api import Api
+from tests.test_plans_api import fake_osrm
+
+pytestmark = pytest.mark.integration
+
+DAY = "2026-11-19"
+EMAIL = "demo-admin@demo-logistics.test"
+PASSWORD = "demo-password-123"
+
+
+@pytest.fixture
+def env(make_env, migrated_db, monkeypatch) -> Env:
+    # The CLI connects as the owner role from MIGRATION_DATABASE_URL: point it at the test DB.
+    monkeypatch.setenv("DATABASE_URL", migrated_db.app)
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", migrated_db.owner)
+    e = make_env(geocoder="fake")
+    e.jobs.ctx["osrm_fetch"] = fake_osrm
+    return e
+
+
+def seed(monkeypatch, *args: str) -> int:
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    return cli.main(["seed-demo", "--date", DAY, *args])
+
+
+def counts(env: Env) -> dict[str, int]:
+    org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    out = {}
+    for table in ("depots", "vehicles", "drivers", "users", "addresses"):
+        out[table] = env.db.execute(
+            f"SELECT count(*) FROM {table} WHERE org_id = %s", (org,)
+        ).fetchone()[0]
+    out["orders"] = env.db.execute(
+        "SELECT count(*) FROM orders WHERE org_id = %s AND delivery_date = %s", (org, DAY)
+    ).fetchone()[0]
+    env.db.commit()
+    return out
+
+
+def test_seed_demo_is_idempotent_and_plannable(env, monkeypatch, capsys) -> None:
+    assert seed(monkeypatch, "--password-stdin") == 0
+    assert "200 orders for 2026-11-19" in capsys.readouterr().out
+    first = counts(env)
+    assert first == {
+        "depots": 1, "vehicles": 10, "drivers": 10, "users": 11, "addresses": 200, "orders": 200,
+    }  # fmt: skip
+
+    api = Api(env, EMAIL, access=env.login(EMAIL, PASSWORD).json()["accessToken"])
+    depot = api.get("/v1/depots").json()[0]
+    res = api.post("/v1/plans", {"date": DAY, "depotId": depot["id"]})
+    assert res.status_code == 201, res.text
+    plan = res.json()
+    assert plan["orders"] == 200
+
+    # Run again (no password: the admin exists): same rows, the draft plan replaced.
+    assert seed(monkeypatch) == 0
+    assert "refreshed demo-logistics" in capsys.readouterr().out
+    assert counts(env) == first
+    assert api.get(f"/v1/plans/{plan['id']}").status_code == 404
+
+
+def test_set_cost_per_km(env, monkeypatch, capsys) -> None:
+    assert seed(monkeypatch, "--password-stdin") == 0
+    assert cli.main(["set-cost-per-km", "--org", demo.SLUG, "--rupees", "9.5"]) == 0
+    assert "Rs 9.50" in capsys.readouterr().out
+    cost = env.db.execute(
+        "SELECT cost_per_km_paise FROM orgs WHERE slug = %s", (demo.SLUG,)
+    ).fetchone()[0]
+    assert cost == 950
+    assert cli.main(["set-cost-per-km", "--org", "no-such-org", "--rupees", "8"]) == 1

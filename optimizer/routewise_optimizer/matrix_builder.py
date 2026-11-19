@@ -123,8 +123,10 @@ def _checked_table(body: Mapping[str, Any], rows: int, cols: int) -> Mapping[str
         raise OsrmError(f"OSRM code {code!r} {msg}".strip())
     for key in ("distances", "durations"):
         table = body.get(key)
-        if not isinstance(table, list) or len(table) != rows or any(
-            not isinstance(r, list) or len(r) != cols for r in table
+        if (
+            not isinstance(table, list)
+            or len(table) != rows
+            or any(not isinstance(r, list) or len(r) != cols for r in table)
         ):
             raise OsrmError(f"OSRM response has a malformed '{key}' table")
     return body
@@ -286,3 +288,83 @@ def build_matrix(
         return Matrix([[0] * n for _ in range(n)], [[0] * n for _ in range(n)], "osrm", [0.0] * n)
 
     return haversine_matrix(pts, detour_factor=detour_factor, avg_speed_kmh=avg_speed_kmh)
+
+
+# --------------------------------------------------------------------------- route paths
+
+
+@dataclass(frozen=True)
+class RoutePath:
+    """The line a route follows, for drawing it on a map."""
+
+    points: list[LatLng]
+    # "osrm": along roads; "straight": straight lines between the stops (OSRM unavailable).
+    source: Literal["osrm", "straight"]
+
+
+def _route_url(osrm_url: str, points: Sequence[LatLng]) -> str:
+    coords = ";".join(_coord(p) for p in points)
+    return f"{osrm_url.rstrip('/')}/route/v1/driving/{coords}?overview=full&geometries=geojson"
+
+
+def _chunks(points: Sequence[LatLng], size: int) -> list[Sequence[LatLng]]:
+    """Consecutive chunks of at most `size` waypoints that share their end points, so the
+    pieces join up: [a b c d e] in 3s -> [a b c], [c d e]."""
+    if len(points) <= size:
+        return [points]
+    out, start = [], 0
+    while start < len(points) - 1:
+        out.append(points[start : start + size])
+        start += size - 1
+    return out
+
+
+def build_route_path(
+    waypoints: Iterable[LatLng | Sequence[float] | Mapping[str, float]],
+    osrm_url: str | None = None,
+    *,
+    fetch: Fetch | None = None,
+    timeout_s: float = 30.0,
+    max_waypoints: int = 100,
+) -> RoutePath:
+    """The road path through `waypoints` in order (depot, stops..., depot) from OSRM `/route`,
+    in chunks of `max_waypoints`. If OSRM is unavailable or fails, straight lines between the
+    waypoints, marked "straight"."""
+    pts = [_as_latlng(p) for p in waypoints]
+    if max_waypoints < 2:
+        raise ValueError("max_waypoints must be >= 2")
+    if osrm_url and len(pts) > 1:
+        try:
+            path: list[LatLng] = []
+            for chunk in _chunks(pts, max_waypoints):
+                body = (fetch or urllib_fetch)(_route_url(osrm_url, chunk), timeout_s)
+                if (
+                    not isinstance(body, Mapping)
+                    or body.get("code") != "Ok"
+                    or not body.get("routes")
+                ):
+                    raise OsrmError(
+                        f"OSRM route code {body.get('code') if isinstance(body, Mapping) else None!r}"
+                    )
+                coords = body["routes"][0]["geometry"]["coordinates"]
+                piece = [LatLng(float(lat), float(lng)) for lng, lat in coords]
+                path.extend(piece[1:] if path and piece and piece[0] == path[-1] else piece)
+            if len(path) >= 2:
+                return RoutePath(path, "osrm")
+        except (
+            OsrmError,
+            urllib.error.URLError,
+            http.client.HTTPException,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+        ) as exc:
+            logger.warning(
+                "OSRM route unavailable at %s (%s: %s); drawing straight lines",
+                osrm_url,
+                type(exc).__name__,
+                exc,
+            )
+    return RoutePath(pts, "straight")

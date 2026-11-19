@@ -4,6 +4,7 @@ import http from "node:http";
 
 import { fleet } from "./mock-fleet.mjs";
 import { ordersApi } from "./mock-orders.mjs";
+import { plansApi } from "./mock-plans.mjs";
 
 const PORT = Number(process.env.MOCK_API_PORT ?? 4010);
 const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata" };
@@ -98,6 +99,8 @@ const server = http.createServer(async (req, res) => {
     if (Buffer.isBuffer(out)) return void res.writeHead(status, headers).end(out);
     return send(res, status, out);
   }
+  const planned = plansApi(req.method, url, body, role);
+  if (planned) return send(res, planned[0], planned[1]);
   const handled = fleet(req.method, url, body, role);
   if (handled) {
     const [status, out] = handled;

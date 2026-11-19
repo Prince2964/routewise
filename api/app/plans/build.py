@@ -139,6 +139,7 @@ def warnings_for(
     servable: list[OrderIn],
     snap_m: list[float] | None,
     unserved: dict[uuid.UUID, str],
+    straight_paths: int = 0,
 ) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     if matrix_source != "osrm":
@@ -146,6 +147,13 @@ def warnings_for(
             "code": "straight_line",
             "level": "high",
             "message": "Road distances unavailable — routes are approximate",
+        })  # fmt: skip
+    elif straight_paths:
+        # Distances came from roads, but some route lines couldn't be fetched.
+        out.append({
+            "code": "approximate_lines",
+            "level": "high",
+            "message": "Approximate route lines (road data unavailable)",
         })  # fmt: skip
     approx = sum(o.pin_status in ("pincode_fallback", "low_confidence") for o in servable)
     if approx:

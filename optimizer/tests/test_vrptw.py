@@ -267,7 +267,10 @@ def test_unused_vehicle_has_empty_route() -> None:
         distance_m=m,
         duration_s=m,
         stops=[Stop(node=1, demand=1)],
-        vehicles=[Vehicle(capacity=5, start_node=0, id="v1"), Vehicle(capacity=5, start_node=0, id="v2")],
+        vehicles=[
+            Vehicle(capacity=5, start_node=0, id="v1"),
+            Vehicle(capacity=5, start_node=0, id="v2"),
+        ],
         options=FAST,
     )
 
@@ -373,7 +376,11 @@ def _p(**overrides):
         ({"stops": [Stop(node=1, demand=-1), Stop(node=2)]}, ValueError, ">= 0"),
         ({"stops": [Stop(node=1, service_s=1.5), Stop(node=2)]}, TypeError, "units"),
         ({"vehicles": []}, ValueError, "at least one vehicle"),
-        ({"vehicles": [Vehicle(capacity=5, start_node=0, shift=(100, 0))]}, ValueError, "starts after"),
+        (
+            {"vehicles": [Vehicle(capacity=5, start_node=0, shift=(100, 0))]},
+            ValueError,
+            "starts after",
+        ),
         ({"options": SolveOptions(first_solution="FASTEST")}, ValueError, "first_solution"),
         ({"options": SolveOptions(metaheuristic="magic")}, ValueError, "metaheuristic"),
         ({"options": SolveOptions(time_limit_s=0)}, ValueError, "time_limit_s"),
@@ -440,7 +447,9 @@ def test_random_instances_satisfy_all_constraints(seed: int) -> None:
 def test_delhi_instance_from_matrix_builder() -> None:
     rng = random.Random(11)
     depot = LatLng(28.5355, 77.2100)  # Saket
-    pts = [depot] + [LatLng(rng.uniform(28.45, 28.70), rng.uniform(77.00, 77.40)) for _ in range(30)]
+    pts = [depot] + [
+        LatLng(rng.uniform(28.45, 28.70), rng.uniform(77.00, 77.40)) for _ in range(30)
+    ]
     m = build_matrix(pts)  # haversine (no OSRM in CI)
     stops = [
         Stop(node=i, demand=rng.randint(1, 4), service_s=180, time_window=(9 * HOUR, 18 * HOUR))

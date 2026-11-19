@@ -14,6 +14,7 @@ plan was created), unless it's published. One active job per plan is enforced by
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import date
 from typing import Annotated
@@ -32,6 +33,7 @@ from app.db.models import (
     Driver,
     Job,
     Order,
+    Org,
     Plan,
     PlanUnserved,
     Route,
@@ -42,6 +44,7 @@ from app.deps import get_resources, set_org
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.orders.address import area_of
+from app.plans import polyline
 from app.plans.runner import fail_stale_jobs, plan_vehicles, sync_orders, workers_alive
 from app.schemas import (
     DepotRef,
@@ -52,6 +55,7 @@ from app.schemas import (
     PlanCreate,
     PlanDetail,
     PlanRouteOut,
+    PlanSavings,
     PlanSummary,
     PlanWarning,
     RouteStopOut,
@@ -83,9 +87,37 @@ def job_out(j: Job) -> JobOut:
     return JobOut.model_validate(j, from_attributes=True)
 
 
+def savings(plan: Plan, served: int, cost_per_km_paise: int) -> PlanSavings | None:
+    """Km and Rs saved vs the baseline; None when there's nothing fair to compare."""
+    base, total = plan.baseline_distance_m, plan.total_distance_m
+    if not base or total is None or plan.baseline_served is None or plan.baseline_served < served:
+        return None
+    saved = base - total
+    return PlanSavings(
+        baseline_distance_m=base,
+        distance_m=saved,
+        percent=round(100 * saved / base, 1),
+        rupees_paise=round(saved / 1000 * cost_per_km_paise),
+    )
+
+
 async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
     depot = await s.scalar(
         select(Depot).where(Depot.org_id == plan.org_id, Depot.id == plan.depot_id)
+    )
+    dg = cast(Depot.location, Geometry)
+    depot_point = (
+        await s.execute(select(func.ST_Y(dg), func.ST_X(dg)).where(Depot.id == plan.depot_id))
+    ).first()
+    cost = await s.scalar(select(Org.cost_per_km_paise).where(Org.id == plan.org_id)) or 0
+    served = (
+        await s.scalar(
+            select(func.count())
+            .select_from(RouteStop)
+            .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
+            .where(RouteStop.org_id == plan.org_id, Route.plan_id == plan.id)
+        )
+        or 0
     )
     orders = await s.scalar(
         select(func.count()).where(Order.org_id == plan.org_id, Order.plan_id == plan.id)
@@ -101,11 +133,15 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
     return PlanSummary(
         id=plan.id, date=plan.plan_date,
         depot=DepotRef(id=plan.depot_id, name=depot.name if depot else "?"),
+        depot_location=LatLng(lat=depot_point[0], lng=depot_point[1]) if depot_point else None,
         name=plan.name, status=plan.status, error=plan.error, orders=orders or 0,
-        routes=routes or 0, unserved=unserved or 0, total_distance_m=plan.total_distance_m,
+        routes=routes or 0, served=served, unserved=unserved or 0,
+        total_distance_m=plan.total_distance_m,
         total_duration_s=plan.total_duration_s, matrix_source=plan.matrix_source,
         warnings=[PlanWarning(**w) for w in plan.warnings], optimized_at=plan.optimized_at,
-        created_at=plan.created_at,
+        created_at=plan.created_at, baseline_distance_m=plan.baseline_distance_m,
+        baseline_served=plan.baseline_served, savings=savings(plan, served, cost),
+        cost_per_km_paise=cost,
     )  # fmt: skip
 
 
@@ -189,8 +225,9 @@ async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
         )  # fmt: skip
         loads[st.route_id] = loads.get(st.route_id, 0) + o.demand
     routes = []
-    for r, v, d in await s.execute(
-        select(Route, Vehicle, Driver)
+    path_json = func.ST_AsGeoJSON(cast(Route.path, Geometry))
+    for r, v, d, path in await s.execute(
+        select(Route, Vehicle, Driver, path_json)
         .join(Vehicle, and_(Vehicle.org_id == Route.org_id, Vehicle.id == Route.vehicle_id))
         .outerjoin(Driver, and_(Driver.org_id == Route.org_id, Driver.id == Route.driver_id))
         .where(Route.org_id == org, Route.plan_id == plan.id)
@@ -201,19 +238,29 @@ async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
                 id=r.id,
                 vehicle=VehicleSummary(id=v.id, registration_number=v.registration_number,
                                        vehicle_type=v.vehicle_type),
+                capacity=v.capacity,
                 driver=DriverRef(id=d.id, name=d.name) if d else None,
+                path=_encoded(path), path_source=r.path_source,
                 planned_distance_m=r.planned_distance_m, planned_duration_s=r.planned_duration_s,
                 planned_start_s=r.planned_start_s, planned_end_s=r.planned_end_s,
                 load=loads.get(r.id, 0), stops=stops.get(r.id, []),
             )
         )  # fmt: skip
     unserved = [
-        UnservedOut(order_id=u.order_id, external_ref=ref, reason=u.reason)
-        for u, ref in await s.execute(
-            select(PlanUnserved, Order.external_ref)
+        UnservedOut(
+            order_id=u.order_id,
+            external_ref=o.external_ref,
+            reason=u.reason,
+            customer_name=o.customer_name,
+            area=area_of(text_),
+            location=LatLng(lat=lat, lng=lng) if lat is not None else None,
+        )
+        for u, o, text_, lat, lng in await s.execute(
+            select(PlanUnserved, Order, Address.raw_text, func.ST_Y(g), func.ST_X(g))
             .join(
                 Order, and_(Order.org_id == PlanUnserved.org_id, Order.id == PlanUnserved.order_id)
             )
+            .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
             .where(PlanUnserved.org_id == org, PlanUnserved.plan_id == plan.id)
             .order_by(Order.external_ref)
         )
@@ -230,6 +277,13 @@ async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
         unserved_orders=unserved,
         latest_job=job_out(latest) if latest else None,
     )
+
+
+def _encoded(geojson: str | None) -> str | None:
+    if not geojson:
+        return None
+    coords = json.loads(geojson)["coordinates"]
+    return polyline.encode((lat, lng) for lng, lat in coords)
 
 
 @router.delete("/plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)

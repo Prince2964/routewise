@@ -39,7 +39,10 @@ class FakeOsrm:
         parts = urlsplit(url)
         coords = parts.path.split("/table/v1/driving/")[1].split(";")
         if len(coords) < 2:  # like real OSRM
-            return {"code": "InvalidOptions", "message": "Number of coordinates needs to be at least two."}
+            return {
+                "code": "InvalidOptions",
+                "message": "Number of coordinates needs to be at least two.",
+            }
         gidx = [self.index[c] for c in coords]  # KeyError here = wrong coordinate format
         q = parse_qs(parts.query)
         src = [gidx[int(k)] for k in q["sources"][0].split(";")]
@@ -162,8 +165,14 @@ def test_no_single_point_block_when_one_point_is_left_over(n: int, block_size: i
 
 @pytest.mark.parametrize(
     ("n", "size", "sizes"),
-    [(0, 100, []), (1, 100, [1]), (100, 100, [100]), (101, 100, [51, 50]),
-     (201, 100, [67, 67, 67]), (250, 100, [84, 83, 83])],
+    [
+        (0, 100, []),
+        (1, 100, [1]),
+        (100, 100, [100]),
+        (101, 100, [51, 50]),
+        (201, 100, [67, 67, 67]),
+        (250, 100, [84, 83, 83]),
+    ],
 )
 def test_blocks_are_balanced(n: int, size: int, sizes: list[int]) -> None:
     from routewise_optimizer.matrix_builder import _ranges
@@ -233,8 +242,15 @@ def _answer(body: object):
         (_answer({"code": "Ok", "distances": [[0]], "durations": [[0]]}), "malformed"),
         (_answer(["not", "an", "object"]), "None"),
     ],
-    ids=["timeout", "conn-refused", "conn-reset", "bad-json",
-         "non-ok-code", "malformed-table", "non-object"],
+    ids=[
+        "timeout",
+        "conn-refused",
+        "conn-reset",
+        "bad-json",
+        "non-ok-code",
+        "malformed-table",
+        "non-object",
+    ],
 )
 def test_falls_back_to_haversine_and_warns(
     fetch, reason: str, caplog: pytest.LogCaptureFixture

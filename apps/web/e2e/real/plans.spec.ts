@@ -1,6 +1,6 @@
-// Against the real API image and worker (#12), through the API itself: there's no planning UI
-// until #13. Imports orders, creates a plan, optimizes it in the worker (solver in a separate
-// process; straight-line distances in CI, which has no OSRM) and reads the routes back.
+// Against the real API image and worker (#12, #13). Imports orders, creates a plan and optimizes
+// it in the worker through the API (solver in a separate process; straight-line distances in
+// CI, which has no OSRM), reads the routes back, then opens the plan in the Route Planner.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -21,7 +21,10 @@ async function poll<T>(fn: () => Promise<T>, done: (v: T) => boolean, timeoutMs 
   }
 }
 
-test("optimize a plan through the real API and worker", async ({ playwright }) => {
+test("optimize a plan through the real API and worker, and see it in the planner", async ({
+  playwright,
+  page,
+}) => {
   if (process.env.CI) expect(EMAIL && PASSWORD, "E2E_* variables").toBeTruthy();
   test.skip(!EMAIL || !PASSWORD, "set E2E_EMAIL and E2E_PASSWORD");
   test.setTimeout(180_000);
@@ -87,4 +90,22 @@ test("optimize a plan through the real API and worker", async ({ playwright }) =
   if (detail.matrixSource === "haversine") {
     expect(detail.warnings[0]).toMatchObject({ code: "straight_line", level: "high" });
   }
+  expect(detail.routesDetail[0].path).toBeTruthy();
+
+  // The Route Planner shows it: routes, the map, the timeline, and a selected route's stops.
+  await page.route("**/tiles.openfreemap.org/**", (r) => r.abort());
+  await page.goto("/login");
+  await page.getByLabel("Work email").fill(EMAIL!);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/live-ops$/);
+  await page.goto(`/route-planner?date=${DATE}&depot=${depot.id}&plan=${plan.id}`);
+  await expect(page.getByTestId("plan-status")).toHaveText("Ready");
+  await expect(page.getByTestId("route-list").getByRole("button")).toHaveCount(detail.routes);
+  await expect(page.getByTestId("planner-map")).toHaveAttribute("data-routes-drawn", String(detail.routes));
+  await page.getByTestId("route-row-1").click();
+  await expect(page.getByTestId("stop-list").getByRole("listitem")).toHaveCount(
+    detail.routesDetail[0].stops.length,
+  );
+  await expect(page.getByTestId("timeline")).toBeVisible();
 });

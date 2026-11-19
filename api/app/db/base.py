@@ -45,6 +45,11 @@ def point() -> Geography:
     return Geography(geometry_type="POINT", srid=4326, spatial_index=False)
 
 
+def line() -> Geography:
+    """WGS84 line (e.g. a route's path) as PostGIS geography."""
+    return Geography(geometry_type="LINESTRING", srid=4326, spatial_index=False)
+
+
 def gist(table: str, column: str) -> Index:
     return Index(f"ix_{table}_{column}_gist", column, postgresql_using="gist")
 

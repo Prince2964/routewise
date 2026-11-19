@@ -1,6 +1,7 @@
 """Plans and optimization (#12), end to end: create a plan from imported orders, optimize it
 (the worker job runs in-process), read routes back. OSRM is faked; no network."""
 
+import itertools
 import math
 import threading
 import time
@@ -12,7 +13,7 @@ import pytest
 import redis
 
 from app.jobs import InlineQueue
-from app.plans import runner
+from app.plans import polyline, runner
 from tests.apienv import Env, People, seed
 from tests.conftest import sync_url
 from tests.test_orders_api import DATE, Api
@@ -23,9 +24,16 @@ H = 3600
 
 
 def fake_osrm(url: str, timeout: float) -> dict:
-    """A /table answer: road distance = 1.3 x straight line, at 25 km/h; 40 m snaps."""
+    """/table: road distance = 1.3 x straight line, at 25 km/h, 40 m snaps. /route: a path
+    through the waypoints with a bend between each pair."""
     coords = urlsplit(url).path.split("/driving/")[1].split(";")
     pts = [tuple(map(float, c.split(","))) for c in coords]  # (lng, lat)
+    if "/route/" in url:
+        line = []
+        for (x1, y1), (x2, y2) in itertools.pairwise(pts):
+            line += [[x1, y1], [(x1 + x2) / 2, (y1 + y2) / 2 + 0.0005]]
+        line.append(list(pts[-1]))
+        return {"code": "Ok", "routes": [{"geometry": {"type": "LineString", "coordinates": line}}]}
 
     def km(a, b):
         dx = (b[0] - a[0]) * 111.32 * math.cos(math.radians(a[1]))
@@ -44,6 +52,13 @@ def fake_osrm(url: str, timeout: float) -> dict:
 
 def osrm_down(url: str, timeout: float) -> dict:
     raise OSError("connection refused")
+
+
+def routes_down(url: str, timeout: float) -> dict:
+    """Distances work, route paths don't."""
+    if "/route/" in url:
+        raise OSError("connection refused")
+    return fake_osrm(url, timeout)
 
 
 class RecordingQueue(InlineQueue):
@@ -160,6 +175,28 @@ def test_create_optimize_and_read_routes(env, org) -> None:
     statuses = {o["status"] for o in api.get("/v1/orders", date=DATE, pageSize=50).json()["items"]}
     assert statuses == {"planned"}
 
+    # Road paths: depot -> stops -> depot, as encoded polylines.
+    depot_at = (p["depotLocation"]["lat"], p["depotLocation"]["lng"])
+    for rt in routes:
+        assert rt["pathSource"] == "osrm"
+        pts = polyline.decode(rt["path"])
+        assert pts[0] == pytest.approx(depot_at, abs=1e-5) and pts[-1] == pytest.approx(
+            depot_at, abs=1e-5
+        )
+        assert len(pts) == 2 * (len(rt["stops"]) + 2) - 1  # waypoints + a bend between each
+        assert rt["capacity"] in (6, 8)
+
+    # Km and Rs saved vs the nearest-neighbour baseline (default Rs 8/km).
+    assert p["baselineDistanceM"] > 0 and p["baselineServed"] >= p["served"] == 12
+    sv = p["savings"]
+    assert sv["baselineDistanceM"] == p["baselineDistanceM"]
+    assert sv["distanceM"] == p["baselineDistanceM"] - p["totalDistanceM"]
+    assert sv["percent"] == round(100 * sv["distanceM"] / sv["baselineDistanceM"], 1)
+    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 800)
+    assert (
+        p["costPerKmPaise"] == 800 and job["result"]["baselineDistanceM"] == p["baselineDistanceM"]
+    )
+
 
 def test_straight_line_fallback_is_flagged(env, org) -> None:
     _, depot, _, api = org
@@ -173,6 +210,34 @@ def test_straight_line_fallback_is_flagged(env, org) -> None:
         "level": "high",
         "message": "Road distances unavailable — routes are approximate",
     }
+
+
+def test_route_lines_fall_back_to_straight_and_say_so(env, org) -> None:
+    _, depot, _, api = org
+    env.jobs.ctx["osrm_fetch"] = routes_down
+    plan = create_plan(api, depot)
+    optimize(api, plan["id"])
+    p = api.get(f"/v1/plans/{plan['id']}").json()
+    assert p["matrixSource"] == "osrm"
+    assert {rt["pathSource"] for rt in p["routesDetail"]} == {"straight"}
+    assert p["warnings"][0] == {
+        "code": "approximate_lines",
+        "level": "high",
+        "message": "Approximate route lines (road data unavailable)",
+    }
+    rt = p["routesDetail"][0]
+    assert len(polyline.decode(rt["path"])) == len(rt["stops"]) + 2  # straight: just the stops
+
+
+def test_savings_are_hidden_when_the_baseline_served_fewer_stops(env, org) -> None:
+    people, depot, _, api = org
+    plan = create_plan(api, depot)
+    optimize(api, plan["id"])
+    env.db.execute("UPDATE plans SET baseline_served = 3 WHERE id = %s", (uuid.UUID(plan["id"]),))
+    env.db.execute("UPDATE orgs SET cost_per_km_paise = 1200 WHERE id = %s", (people.org_id,))
+    env.db.commit()
+    p = api.get(f"/v1/plans/{plan['id']}").json()
+    assert p["savings"] is None and p["baselineServed"] == 3 and p["costPerKmPaise"] == 1200
 
 
 def test_unserved_orders_and_reasons(env, org) -> None:

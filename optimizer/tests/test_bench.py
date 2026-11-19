@@ -6,10 +6,10 @@ import json
 import pytest
 
 from routewise_optimizer import SolveOptions, check_solution, solve
+from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.bench import dataset as ds
 from routewise_optimizer.bench import matrix as mx
 from routewise_optimizer.bench.__main__ import main, run
-from routewise_optimizer.bench.baseline import nearest_neighbour
 
 # Delhi NCR bounding box used for the OSRM cut (infra/osrm): west, south, east, north.
 NCR = (76.75, 28.15, 77.65, 28.95)

@@ -369,5 +369,114 @@ export type OrderImport = {
   finishedAt: string | null;
 };
 
+// ---------------------------------------------------------------- plans (#12, #13)
+// Mirrors PlanSummary / PlanDetail / JobOut in api/app/schemas.py.
+
+export type PlanStatus = "draft" | "optimizing" | "ready" | "published" | "failed";
+export type JobStatus = "queued" | "running" | "done" | "failed";
+export type UnservedReason = "no_location" | "too_large" | "outside_shifts" | "no_room";
+
+export type PlanWarning = { code: string; level: "high" | "info"; message: string };
+
+export type Job = {
+  id: string;
+  kind: "optimize_plan";
+  planId: string | null;
+  status: JobStatus;
+  /** "matrix", "solving", "checking", "paths", "saving" */
+  stage: string | null;
+  /** 0..1 */
+  progress: number;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+/** Optimized vs the nearest-neighbour baseline. Only present when the baseline served at
+ * least as many stops (otherwise the comparison isn't fair). */
+export type PlanSavings = {
+  baselineDistanceM: number;
+  /** Baseline minus optimized (negative if the baseline was shorter). */
+  distanceM: number;
+  percent: number;
+  rupeesPaise: Paise;
+};
+
+export type PlanSummary = {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  depot: DepotRef;
+  depotLocation: LatLng | null;
+  name: string | null;
+  status: PlanStatus;
+  error: string | null;
+  orders: number;
+  routes: number;
+  /** Stops on routes. */
+  served: number;
+  unserved: number;
+  totalDistanceM: number | null;
+  totalDurationS: number | null;
+  matrixSource: "osrm" | "haversine" | null;
+  warnings: PlanWarning[];
+  optimizedAt: string | null;
+  createdAt: string;
+  baselineDistanceM: number | null;
+  baselineServed: number | null;
+  savings: PlanSavings | null;
+  costPerKmPaise: Paise;
+};
+
+export type RouteStop = {
+  id: string;
+  sequence: number;
+  orderId: string;
+  externalRef: string;
+  customerName: string | null;
+  area: string;
+  location: LatLng | null;
+  /** Seconds since midnight: when service starts. */
+  plannedArrivalS: number | null;
+  plannedDepartureS: number | null;
+  timeWindowStartS: number | null;
+  timeWindowEndS: number | null;
+  demand: number;
+};
+
+export type PlanRoute = {
+  id: string;
+  vehicle: VehicleSummary;
+  capacity: number;
+  driver: DriverRef | null;
+  /** Encoded polyline (precision 6), depot -> stops -> depot. */
+  path: string | null;
+  /** "straight": road data was unavailable; draw dashed, marked approximate. */
+  pathSource: "osrm" | "straight" | null;
+  plannedDistanceM: number;
+  plannedDurationS: number;
+  plannedStartS: number | null;
+  plannedEndS: number | null;
+  load: number;
+  stops: RouteStop[];
+};
+
+export type UnservedOrder = {
+  orderId: string;
+  externalRef: string;
+  reason: UnservedReason;
+  customerName: string | null;
+  area: string;
+  location: LatLng | null;
+};
+
+export type PlanDetail = PlanSummary & {
+  routesDetail: PlanRoute[];
+  unservedOrders: UnservedOrder[];
+  latestJob: Job | null;
+};
+
 export * from "./design";
 export * from "./registration";
