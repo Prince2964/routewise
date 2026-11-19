@@ -18,7 +18,9 @@ export function TopCluster({ me, depots }: { me: MeResponse; depots: Pick<Depot,
         className="hidden items-center gap-1.5 px-2 text-sm font-medium text-muted-foreground sm:flex"
       >
         <Building2 aria-hidden className="size-4 shrink-0" />
-        <span className="max-w-40 truncate">{me.org.name}</span>
+        <span className="max-w-64 truncate whitespace-nowrap" title={me.org.name}>
+          {me.org.name}
+        </span>
       </span>
       <DepotSelect depots={depots} />
       <UserMenu me={me} />

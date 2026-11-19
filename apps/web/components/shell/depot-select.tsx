@@ -33,7 +33,7 @@ export function DepotSelect({ depots }: { depots: Pick<Depot, "id" | "name">[] }
       <SelectTrigger
         aria-label="Filter by depot"
         data-testid="depot-select"
-        className="h-9 max-w-44 gap-1.5 border-0 bg-transparent shadow-none hover:bg-accent"
+        className="h-9 max-w-60 gap-1.5 border-0 bg-transparent shadow-none hover:bg-accent"
       >
         <Warehouse aria-hidden className="size-4 text-muted-foreground" />
         <SelectValue />
