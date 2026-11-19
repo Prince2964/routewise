@@ -3,11 +3,13 @@
 
 import math
 import threading
+import time
 import uuid
 from urllib.parse import urlsplit
 
 import psycopg
 import pytest
+import redis
 
 from app.jobs import InlineQueue
 from app.plans import runner
@@ -291,24 +293,101 @@ def test_stale_jobs_are_failed_before_the_conflict_check(make_env, org) -> None:
     assert (old["status"], old["error"]) == ("failed", "worker stopped")
 
 
-def test_worker_startup_sweep_fails_stale_jobs_in_every_org(migrated_db, env, org) -> None:
-    people, depot, _, api = org
-    plan = create_plan(api, depot)
+def worker_heartbeat(env: Env, *, age_s: float | None) -> None:
+    """Pretend a worker heartbeated `age_s` seconds ago (None: no worker ever ran)."""
+    r = redis.Redis.from_url(str(env.settings.redis_url))
+    key = f"{env.settings.redis_key_prefix}{runner.WORKER_HEARTBEAT_KEY}"
+    if age_s is None:
+        r.delete(key)
+    else:
+        r.set(key, f"{time.time() - age_s:.3f}", ex=600)
+    r.close()
+
+
+def age_job(env: Env, job_id: str, *, status: str, minutes: int) -> None:
     env.db.execute(
-        "INSERT INTO jobs (org_id, kind, plan_id, status, created_at) VALUES "
-        "(%s, 'optimize_plan', %s, 'queued', now() - interval '5 minutes')",
-        (people.org_id, uuid.UUID(plan["id"])),
+        f"UPDATE jobs SET status = %s, created_at = now() - interval '{minutes} minutes', "
+        f"heartbeat_at = CASE WHEN %s = 'running' THEN now() - interval '{minutes} minutes' END "
+        "WHERE id = %s",
+        (status, status, uuid.UUID(job_id)),
     )
-    env.db.execute("UPDATE plans SET status = 'optimizing' WHERE id = %s", (uuid.UUID(plan["id"]),))
     env.db.commit()
-    # As the app role with no org set (like the worker at startup).
+
+
+def test_queued_jobs_wait_while_a_worker_is_alive(make_env, org) -> None:
+    people, depot, _, _ = org
+    env = make_env(geocoder="fake", job_queue=RecordingQueue())
+    api = Api(env, people.dispatcher)
+    plan = create_plan(api, depot)
+    first = optimize(api, plan["id"]).json()
+    age_job(env, first["id"], status="queued", minutes=5)  # waiting behind a busy worker
+
+    worker_heartbeat(env, age_s=5)  # a worker is alive: the queued job is kept
+    assert optimize(api, plan["id"]).status_code == 409
+    assert api.get(f"/v1/jobs/{first['id']}").json()["status"] == "queued"
+
+    worker_heartbeat(env, age_s=None)  # no worker at all: the queued job is stuck
+    assert optimize(api, plan["id"]).status_code == 202
+    old = api.get(f"/v1/jobs/{first['id']}").json()
+    assert (old["status"], old["error"]) == ("failed", "worker stopped")
+
+
+def test_a_silent_running_job_fails_even_with_a_live_worker(make_env, org) -> None:
+    people, depot, _, _ = org
+    env = make_env(geocoder="fake", job_queue=RecordingQueue())
+    api = Api(env, people.dispatcher)
+    plan = create_plan(api, depot)
+    first = optimize(api, plan["id"]).json()
+    age_job(env, first["id"], status="running", minutes=3)
+    worker_heartbeat(env, age_s=1)
+    assert optimize(api, plan["id"]).status_code == 202
+    assert api.get(f"/v1/jobs/{first['id']}").json()["status"] == "failed"
+
+
+def test_worker_startup_sweep(migrated_db, env, org) -> None:
+    """Like the worker at startup: the app role with no org set; queued jobs are kept (this
+    worker will run them), stale running jobs in every org are failed."""
+    people, depot, _, api = org
+    queued_plan, running_plan = create_plan(api, depot), create_plan(api, depot)
+    for plan, status in ((queued_plan, "queued"), (running_plan, "running")):
+        env.db.execute(
+            "INSERT INTO jobs (org_id, kind, plan_id, status, created_at, heartbeat_at) VALUES "
+            "(%s, 'optimize_plan', %s, %s, now() - interval '5 minutes', "
+            "now() - interval '5 minutes')",
+            (people.org_id, uuid.UUID(plan["id"]), status),
+        )
+        env.db.execute("UPDATE plans SET status = 'optimizing' WHERE id = %s",
+                       (uuid.UUID(plan["id"]),))  # fmt: skip
+    env.db.commit()
     with psycopg.connect(sync_url(migrated_db.app)) as conn:
-        n = conn.execute("SELECT fail_stale_jobs(120)").fetchone()[0]
+        n = conn.execute("SELECT fail_stale_jobs(120, false)").fetchone()[0]
         conn.commit()
     assert n >= 1
-    p = api.get(f"/v1/plans/{plan['id']}").json()
-    assert p["status"] == "failed" and "worker stopped" in p["error"]
-    assert p["latestJob"]["status"] == "failed"
+    running = api.get(f"/v1/plans/{running_plan['id']}").json()
+    assert running["status"] == "failed" and "worker stopped" in running["error"]
+    assert api.get(f"/v1/plans/{queued_plan['id']}").json()["latestJob"]["status"] == "queued"
+
+
+def test_worker_heartbeat_helpers(env) -> None:
+    import asyncio
+
+    from redis.asyncio import Redis
+
+    async def go() -> tuple[bool, bool, bool]:
+        r = Redis.from_url(str(env.settings.redis_url))
+        prefix = env.settings.redis_key_prefix
+        try:
+            await r.delete(f"{prefix}{runner.WORKER_HEARTBEAT_KEY}")
+            before = await runner.workers_alive(r, prefix, 120)
+            await runner.write_worker_heartbeat(r, prefix, 600)
+            after = await runner.workers_alive(r, prefix, 120)
+            await r.set(f"{prefix}{runner.WORKER_HEARTBEAT_KEY}", f"{time.time() - 300:.3f}")
+            stale = await runner.workers_alive(r, prefix, 120)
+            return before, after, stale
+        finally:
+            await r.aclose()
+
+    assert asyncio.run(go()) == (False, True, False)
 
 
 # ------------------------------------------------------------------ rules

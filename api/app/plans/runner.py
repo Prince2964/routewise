@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Self
 
 from geoalchemy2 import Geometry
+from redis.asyncio import Redis
 from routewise_optimizer.checks import check_solution
 from routewise_optimizer.matrix_builder import LatLng as MLatLng
 from routewise_optimizer.matrix_builder import Matrix, build_matrix
@@ -52,9 +53,35 @@ class PlanError(RuntimeError):
     """A problem the dispatcher can act on (no vehicles, no orders...)."""
 
 
-async def fail_stale_jobs(session: AsyncSession, stale_s: int) -> int:
-    """Fail queued/running jobs (any org) with no heartbeat for `stale_s` seconds."""
-    return int(await session.scalar(text("SELECT fail_stale_jobs(:s)"), {"s": stale_s}) or 0)
+WORKER_HEARTBEAT_KEY = "workers:heartbeat"
+
+
+async def write_worker_heartbeat(redis: Redis, prefix: str, ttl_s: int) -> None:
+    """Any running worker writes this every few seconds: "a worker is alive" (wall clock)."""
+    await redis.set(f"{prefix}{WORKER_HEARTBEAT_KEY}", f"{time.time():.3f}", ex=ttl_s)
+
+
+async def workers_alive(redis: Redis, prefix: str, stale_s: int) -> bool:
+    """True if some worker heartbeated within `stale_s` seconds."""
+    raw = await redis.get(f"{prefix}{WORKER_HEARTBEAT_KEY}")
+    if raw is None:
+        return False
+    try:
+        return time.time() - float(raw) <= stale_s
+    except ValueError:
+        return False
+
+
+async def fail_stale_jobs(session: AsyncSession, stale_s: int, *, fail_queued: bool) -> int:
+    """Fail stale jobs in every org (SECURITY DEFINER, see ADR 0001): running jobs with no job
+    heartbeat for `stale_s`, and, only if `fail_queued` (no worker alive), queued jobs older
+    than `stale_s`. Returns how many were failed."""
+    return int(
+        await session.scalar(
+            text("SELECT fail_stale_jobs(:s, :q)"), {"s": stale_s, "q": fail_queued}
+        )
+        or 0
+    )
 
 
 async def sync_orders(s: AsyncSession, plan: Plan) -> int:
