@@ -115,7 +115,8 @@ Guidance for Claude Code when working in this repo.
       path (`matrix_builder.build_route_path`, OSRM `/route`; straight lines if that fails, with
       a high warning). Paths are stored in `routes.path` (LineString) and sent as encoded
       polylines (precision 6, `app/plans/polyline.py`). `savings` (% and ₹ via the org's
-      `cost_per_km_paise`) is `None` when the baseline served fewer stops than the plan.
+      `cost_per_km_paise`, extra stops served, vans saved) is `None` only when the plan served
+      fewer stops than the baseline.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a

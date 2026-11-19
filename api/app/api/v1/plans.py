@@ -87,10 +87,11 @@ def job_out(j: Job) -> JobOut:
     return JobOut.model_validate(j, from_attributes=True)
 
 
-def savings(plan: Plan, served: int, cost_per_km_paise: int) -> PlanSavings | None:
-    """Km and Rs saved vs the baseline; None when there's nothing fair to compare."""
+def savings(plan: Plan, served: int, vans: int, cost_per_km_paise: int) -> PlanSavings | None:
+    """The plan vs the nearest-neighbour baseline. None when there's no baseline, or when the
+    plan served fewer stops (fewer km would then just mean less work done)."""
     base, total = plan.baseline_distance_m, plan.total_distance_m
-    if not base or total is None or plan.baseline_served is None or plan.baseline_served < served:
+    if not base or total is None or plan.baseline_served is None or served < plan.baseline_served:
         return None
     saved = base - total
     return PlanSavings(
@@ -98,6 +99,8 @@ def savings(plan: Plan, served: int, cost_per_km_paise: int) -> PlanSavings | No
         distance_m=saved,
         percent=round(100 * saved / base, 1),
         rupees_paise=round(saved / 1000 * cost_per_km_paise),
+        extra_stops=served - plan.baseline_served,
+        vans_saved=(plan.baseline_vehicles - vans) if plan.baseline_vehicles is not None else 0,
     )
 
 
@@ -140,7 +143,8 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
         total_duration_s=plan.total_duration_s, matrix_source=plan.matrix_source,
         warnings=[PlanWarning(**w) for w in plan.warnings], optimized_at=plan.optimized_at,
         created_at=plan.created_at, baseline_distance_m=plan.baseline_distance_m,
-        baseline_served=plan.baseline_served, savings=savings(plan, served, cost),
+        baseline_served=plan.baseline_served, baseline_vehicles=plan.baseline_vehicles,
+        savings=savings(plan, served, routes or 0, cost),
         cost_per_km_paise=cost,
     )  # fmt: skip
 

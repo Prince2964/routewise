@@ -187,12 +187,15 @@ def test_create_optimize_and_read_routes(env, org) -> None:
         assert rt["capacity"] in (6, 8)
 
     # Km and Rs saved vs the nearest-neighbour baseline (default Rs 8/km).
-    assert p["baselineDistanceM"] > 0 and p["baselineServed"] >= p["served"] == 12
+    assert p["baselineDistanceM"] > 0 and p["served"] == 12 >= p["baselineServed"]
+    assert p["baselineVehicles"] >= 1
     sv = p["savings"]
     assert sv["baselineDistanceM"] == p["baselineDistanceM"]
     assert sv["distanceM"] == p["baselineDistanceM"] - p["totalDistanceM"]
     assert sv["percent"] == round(100 * sv["distanceM"] / sv["baselineDistanceM"], 1)
     assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 800)
+    assert sv["extraStops"] == 12 - p["baselineServed"]
+    assert sv["vansSaved"] == p["baselineVehicles"] - p["routes"]
     assert (
         p["costPerKmPaise"] == 800 and job["result"]["baselineDistanceM"] == p["baselineDistanceM"]
     )
@@ -229,15 +232,41 @@ def test_route_lines_fall_back_to_straight_and_say_so(env, org) -> None:
     assert len(polyline.decode(rt["path"])) == len(rt["stops"]) + 2  # straight: just the stops
 
 
-def test_savings_are_hidden_when_the_baseline_served_fewer_stops(env, org) -> None:
+def set_baseline(env: Env, plan_id: str, *, served: int, vehicles: int | None) -> None:
+    env.db.execute(
+        "UPDATE plans SET baseline_served = %s, baseline_vehicles = %s WHERE id = %s",
+        (served, vehicles, uuid.UUID(plan_id)),
+    )
+    env.db.commit()
+
+
+def test_savings_count_extra_stops_and_vans_when_the_plan_served_more(env, org) -> None:
     people, depot, _, api = org
     plan = create_plan(api, depot)
     optimize(api, plan["id"])
-    env.db.execute("UPDATE plans SET baseline_served = 3 WHERE id = %s", (uuid.UUID(plan["id"]),))
     env.db.execute("UPDATE orgs SET cost_per_km_paise = 1200 WHERE id = %s", (people.org_id,))
-    env.db.commit()
     p = api.get(f"/v1/plans/{plan['id']}").json()
-    assert p["savings"] is None and p["baselineServed"] == 3 and p["costPerKmPaise"] == 1200
+    set_baseline(env, plan["id"], served=p["served"] - 2, vehicles=p["routes"] + 1)
+    p = api.get(f"/v1/plans/{plan['id']}").json()
+    sv = p["savings"]
+    assert sv["extraStops"] == 2 and sv["vansSaved"] == 1
+    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 1200)
+    assert p["costPerKmPaise"] == 1200
+
+    # Plans optimized before baseline vans were stored: no van comparison.
+    set_baseline(env, plan["id"], served=p["served"], vehicles=None)
+    sv = api.get(f"/v1/plans/{plan['id']}").json()["savings"]
+    assert sv["extraStops"] == 0 and sv["vansSaved"] == 0
+
+
+def test_savings_are_hidden_when_the_plan_served_fewer_stops(env, org) -> None:
+    _people, depot, _, api = org
+    plan = create_plan(api, depot)
+    optimize(api, plan["id"])
+    served = api.get(f"/v1/plans/{plan['id']}").json()["served"]
+    set_baseline(env, plan["id"], served=served + 1, vehicles=1)
+    p = api.get(f"/v1/plans/{plan['id']}").json()
+    assert p["savings"] is None and p["baselineServed"] == served + 1
 
 
 def test_unserved_orders_and_reasons(env, org) -> None:

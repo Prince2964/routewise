@@ -394,14 +394,18 @@ export type Job = {
   finishedAt: string | null;
 };
 
-/** Optimized vs the nearest-neighbour baseline. Only present when the baseline served at
- * least as many stops (otherwise the comparison isn't fair). */
+/** Optimized vs the nearest-neighbour baseline. Only present when the optimized plan served
+ * at least as many stops as the baseline (fewer km for less work wouldn't be a saving). */
 export type PlanSavings = {
   baselineDistanceM: number;
   /** Baseline minus optimized (negative if the baseline was shorter). */
   distanceM: number;
   percent: number;
   rupeesPaise: Paise;
+  /** Stops served beyond the baseline (>= 0). */
+  extraStops: number;
+  /** Baseline vans minus the plan's (negative if the plan used more). */
+  vansSaved: number;
 };
 
 export type PlanSummary = {
@@ -426,6 +430,7 @@ export type PlanSummary = {
   createdAt: string;
   baselineDistanceM: number | null;
   baselineServed: number | null;
+  baselineVehicles: number | null;
   savings: PlanSavings | null;
   costPerKmPaise: Paise;
 };

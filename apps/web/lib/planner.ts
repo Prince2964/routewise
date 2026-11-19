@@ -31,14 +31,32 @@ export function approxRupees(paise: number): string {
 }
 
 /**
- * "34% fewer km · ≈ ₹2,400 saved", or null. The API leaves `savings` out when the baseline
- * served fewer stops (not a fair comparison); a non-positive saving isn't shown either.
+ * "34% fewer km · ≈ ₹2,400 saved · +2 stops served · 1 van fewer", or null. The API leaves
+ * `savings` out when the plan served fewer stops than the baseline; each part is only shown
+ * when it's a gain.
  */
 export function savingsText(plan: Pick<PlanSummary, "savings">): string | null {
   const s = plan.savings;
-  if (!s || s.distanceM <= 0 || s.percent <= 0) return null;
-  const pct = `${Math.round(s.percent)}% fewer km`;
-  return s.rupeesPaise > 0 ? `${pct} · ≈ ${approxRupees(s.rupeesPaise)} saved` : pct;
+  if (!s) return null;
+  const parts: string[] = [];
+  if (s.distanceM > 0 && s.percent > 0) {
+    const pct = s.percent < 1 ? s.percent.toFixed(1) : String(Math.round(s.percent));
+    parts.push(`${pct}% fewer km`);
+    if (s.rupeesPaise > 0) parts.push(`≈ ${approxRupees(s.rupeesPaise)} saved`);
+  }
+  if (s.extraStops > 0) parts.push(`+${s.extraStops} ${s.extraStops === 1 ? "stop" : "stops"} served`);
+  if (s.vansSaved > 0) parts.push(`${s.vansSaved} ${s.vansSaved === 1 ? "van" : "vans"} fewer`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** What the savings compare against, for the tooltip next to them. */
+export function savingsExplainer(costPerKmPaise: number): string {
+  return (
+    "Compared with nearest-neighbour planning (each van always drives to the closest " +
+    "remaining stop) on the same orders and vans. Shown when this plan serves at least as " +
+    "many stops; extra stops served and vans saved are counted too." +
+    (costPerKmPaise > 0 ? ` ₹ at ${formatRupees(costPerKmPaise)} per km.` : "")
+  );
 }
 
 /** Load as a 0..100 bar width (over-capacity is shown full). */

@@ -506,12 +506,15 @@ class JobOut(ApiModel):
 
 class PlanSavings(ApiModel):
     """Optimized vs the nearest-neighbour baseline ("manual-style planning"). Only reported
-    when the baseline served at least as many stops (otherwise it's not a fair comparison)."""
+    when the optimized plan served at least as many stops as the baseline (fewer km for less
+    work wouldn't be a saving)."""
 
     baseline_distance_m: int
     distance_m: int  # baseline minus optimized (negative if the baseline was shorter)
     percent: float  # of the baseline distance
     rupees_paise: int  # distance saved x the org's cost per km
+    extra_stops: int  # stops the plan served beyond the baseline (>= 0)
+    vans_saved: int  # baseline vans minus the plan's (negative if the plan used more)
 
 
 class PlanSummary(ApiModel):
@@ -534,6 +537,7 @@ class PlanSummary(ApiModel):
     created_at: datetime
     baseline_distance_m: int | None
     baseline_served: int | None
+    baseline_vehicles: int | None
     savings: PlanSavings | None
     cost_per_km_paise: int
 
