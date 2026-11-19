@@ -42,7 +42,7 @@ from app.deps import get_resources, set_org
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.orders.address import area_of
-from app.plans.runner import fail_stale_jobs, plan_vehicles, sync_orders
+from app.plans.runner import fail_stale_jobs, plan_vehicles, sync_orders, workers_alive
 from app.schemas import (
     DepotRef,
     DriverRef,
@@ -259,8 +259,12 @@ async def optimize(
     # Its own transaction, committed before the job is enqueued (the worker must find it).
     async with get_resources(request).sessions() as s:
         async with s.begin():
-            # A job left "running" by a worker that died would block the plan forever.
-            await fail_stale_jobs(s, settings.optimize_stale_s)
+            # A job left "running" by a worker that died would block the plan forever;
+            # queued jobs only count as stuck when no worker is alive to pick them up.
+            alive = await workers_alive(
+                get_resources(request).redis, settings.redis_key_prefix, settings.optimize_stale_s
+            )
+            await fail_stale_jobs(s, settings.optimize_stale_s, fail_queued=not alive)
             await set_org(s, claims.org_id)
             plan = await _plan(s, claims.org_id, plan_id)
             if plan.status == "published":

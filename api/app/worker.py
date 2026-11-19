@@ -19,9 +19,11 @@ from app.config import get_settings
 from app.deps import create_resources
 from app.jobs import JOBS
 from app.log import configure_logging, get_logger
-from app.plans.runner import fail_stale_jobs
+from app.plans.runner import fail_stale_jobs, write_worker_heartbeat
 
 log = get_logger("app.worker")
+HEARTBEAT_EVERY_S = 10
+HEARTBEAT_TTL_S = 600
 _settings = get_settings()
 
 
@@ -32,14 +34,29 @@ async def startup(ctx: dict[str, Any]) -> None:
     # OR-Tools is CPU-bound: solve in a separate process so this worker's other jobs and
     # heartbeats keep running.
     ctx["solver_pool"] = ProcessPoolExecutor(max_workers=1)
-    # Jobs a previous worker left behind (crash, deploy) would otherwise stay "running".
+    # "A worker is alive", for the API's stale-job check; refreshed until shutdown.
+    redis = ctx["resources"].redis
+    await write_worker_heartbeat(redis, _settings.redis_key_prefix, HEARTBEAT_TTL_S)
+    ctx["heartbeat_task"] = asyncio.get_running_loop().create_task(_heartbeat(redis))
+    # Running jobs a previous worker left behind (crash, deploy) would otherwise stay "running".
+    # Queued ones are kept: this worker will pick them up.
     async with ctx["resources"].sessions() as s, s.begin():
-        stale = await fail_stale_jobs(s, _settings.optimize_stale_s)
+        stale = await fail_stale_jobs(s, _settings.optimize_stale_s, fail_queued=False)
     log.info("worker startup", env=_settings.app_env, geocoder=_settings.geocoder,
              stale_jobs_failed=stale)  # fmt: skip
 
 
+async def _heartbeat(redis: Any) -> None:
+    while True:
+        await asyncio.sleep(HEARTBEAT_EVERY_S)
+        try:
+            await write_worker_heartbeat(redis, _settings.redis_key_prefix, HEARTBEAT_TTL_S)
+        except Exception as exc:  # noqa: BLE001 - keep beating through a Redis blip
+            log.warning("worker heartbeat failed", error=type(exc).__name__)
+
+
 async def shutdown(ctx: dict[str, Any]) -> None:
+    ctx["heartbeat_task"].cancel()
     ctx["solver_pool"].shutdown(cancel_futures=True)
     await ctx["resources"].aclose()
     log.info("worker shutdown")

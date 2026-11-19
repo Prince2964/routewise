@@ -76,7 +76,7 @@ These were rejected:
 |---|---|---|---|
 | `routewise_owner` | yes | owns all tables; `BYPASSRLS` | Alembic migrations, `app.cli` admin commands |
 | `routewise_app` | yes | `NOSUPERUSER NOBYPASSRLS`, owns nothing; `SELECT/INSERT/UPDATE/DELETE` on tenant tables, `SELECT/UPDATE` on `orgs` | the API (`DATABASE_URL`) |
-| `routewise_auth` | no | `BYPASSRLS`; column-level `SELECT` on `users` and `refresh_tokens` only | owns the lookup functions below |
+| `routewise_auth` | no | `BYPASSRLS`; column-level `SELECT` on `users` and `refresh_tokens`, and column-level `SELECT`/`UPDATE` on `jobs` and `plans` for the stale-job sweep only | owns the lookup functions and the sweep below |
 
 - **Why the API can't be the owner.** Superusers, roles with `BYPASSRLS`, and table owners all
   skip RLS. Owners are only covered when `FORCE` is set, unless they also have `BYPASSRLS`.
@@ -111,6 +111,33 @@ auth_find_refresh_token(token_hash)      -> TABLE(id uuid, org_id uuid)
 - **Everything after the lookup runs under normal RLS.** `app/auth/repository.py` calls a
   lookup, sets that org for the transaction, and then does the rest normally: loading the user,
   checking the password, locking and rotating the refresh token.
+
+### The stale-job sweep (the one cross-org write)
+
+Optimization jobs (#12) are heartbeated by the worker. A job left `running` by a worker that
+died would block its plan forever, and a worker starting up doesn't know which orgs have such
+jobs. So one more `SECURITY DEFINER` function, also owned by `routewise_auth`, is the only place
+where the app writes across orgs:
+
+```text
+fail_stale_jobs(stale_s, fail_queued) -> integer   -- jobs failed
+```
+
+- **What it does, and nothing else.** It sets jobs to `failed` ("worker stopped") and their
+  plans from `optimizing` to `failed`:
+  - `running` jobs with no job heartbeat for `stale_s` seconds;
+  - `queued` jobs older than `stale_s`, only when `fail_queued` is true. The app passes true
+    only when no worker has written its Redis heartbeat for `stale_s`, so jobs waiting behind a
+    busy worker are never failed.
+- **Narrow privileges.** `routewise_auth` holds column-level `SELECT (id, plan_id, status,
+  heartbeat_at, started_at, created_at)` and `UPDATE (status, error, finished_at, updated_at)` on
+  `jobs`, and `SELECT (id, status)` / `UPDATE (status, error, updated_at)` on `plans`. It can't
+  read plan contents, orders or anything else.
+- **Same rules as the lookups.** Pinned `search_path`, no dynamic SQL, no arguments that reach
+  other tables, returns a count only; `EXECUTE` revoked from `PUBLIC` and granted only to
+  `routewise_app`.
+- **Who calls it.** The worker on startup, and the API before checking whether a plan already
+  has an active job (`POST /v1/plans/{id}/optimize`).
 
 ### Users who belong to more than one org
 
