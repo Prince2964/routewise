@@ -23,6 +23,11 @@ export function formatDuration(seconds: number): string {
   return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
 }
 
+/** Van hours across the plan: 277200 -> "77h total"; under 10 hours, with minutes. */
+export function formatTotalTime(seconds: number): string {
+  return `${seconds >= 10 * 3600 ? `${Math.round(seconds / 3600)}h` : formatDuration(seconds)} total`;
+}
+
 /** Rough rupees for "≈ ₹2,400": nearest ₹100 from ₹1,000, else nearest ₹10. */
 export function approxRupees(paise: number): string {
   const rupees = paise / 100;

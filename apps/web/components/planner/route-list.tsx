@@ -14,6 +14,7 @@ import { formatDay, plural } from "@/lib/format";
 import {
   formatDuration,
   formatKm,
+  formatTotalTime,
   loadPercent,
   type NumberedRoute,
   ROUTE_SORTS,
@@ -31,9 +32,10 @@ export function PlanSummaryLine({ plan }: { plan: PlanDetail }) {
   return (
     <p className="text-sm leading-5" data-testid="plan-summary">
       <span className="font-semibold tabular-nums">
-        {plural(plan.orders, "order")} · {plural(plan.routes, "van")}
+        {plural(plan.orders, "order")}
         {plan.totalDistanceM !== null ? ` · ${formatKm(plan.totalDistanceM)}` : ""}
-        {plan.totalDurationS !== null ? ` · ${formatDuration(plan.totalDurationS)} driving` : ""}
+        {plan.totalDurationS !== null ? ` · ${formatTotalTime(plan.totalDurationS)}` : ""}
+        {` · ${plural(plan.routes, "van")}`}
       </span>
       {saved ? (
         <>

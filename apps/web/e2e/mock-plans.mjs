@@ -119,6 +119,14 @@ const ready = withRoutes(
       area: "", location: null },
   ],
 );
+// Long names and addresses on R1: times must stay visible, names wrap or truncate.
+{
+  const r1 = ready.routesDetail[0];
+  r1.driver.name = "Venkataraghavan Subramaniam Iyer";
+  r1.vehicle.vehicleType = "Ashok Leyland Dost+ Strong (refrigerated)";
+  Object.assign(r1.stops[0], { customerName: "Shri Bhagwan Das Memorial Charitable Trust Hospital",
+    area: "Plot 14, Institutional Area, Sector 44, Near Huda City Centre Metro, Gurugram" });
+}
 ready.baselineDistanceM = Math.round(ready.totalDistanceM * 1.52);
 ready.baselineServed = ready.served - 2;
 ready.baselineVehicles = ready.routes + 1;

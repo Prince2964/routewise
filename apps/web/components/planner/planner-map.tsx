@@ -9,6 +9,7 @@ import { MAP_STYLE } from "@/components/orders/pin-map";
 import { loadMapLibre } from "@/lib/maplibre";
 import type { NumberedRoute } from "@/lib/planner";
 import { decodePolyline } from "@/lib/polyline";
+import { groupLabel, groupStops } from "@/lib/stop-groups";
 
 type MapLibre = typeof import("maplibre-gl");
 type LMap = import("maplibre-gl").Map;
@@ -305,26 +306,51 @@ export function PlannerMap({
         .setLngLat([depot.location.lng, depot.location.lat])
         .addTo(map),
     );
-    const sel = routes.find((r) => r.route.id === selectedId);
-    if (sel) {
-      const { color, onColor } = routeStyle(sel.n);
-      for (const s of sel.route.stops) {
-        if (!s.location) continue;
-        const el = document.createElement("div");
-        el.className =
-          "flex size-[22px] items-center justify-center rounded-full text-[11px] font-bold tabular-nums ring-2 ring-white shadow";
-        el.style.backgroundColor = color;
-        el.style.color = onColor;
-        el.textContent = String(s.sequence);
-        el.setAttribute("data-testid", "stop-marker");
-        el.setAttribute("aria-hidden", "true");
-        markers.current.push(
-          new maplibre.Marker({ element: el }).setLngLat([s.location.lng, s.location.lat]).addTo(map),
-        );
-      }
-    }
     box.current?.setAttribute("data-routes-drawn", String(routes.length));
   }, [ready, routes, selectedId, depot, unserved]);
+
+  // The selected route's numbered stops. Stops that would overlap at this zoom share one
+  // marker ("3–5"); they're regrouped after every zoom.
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibre = libRef.current;
+    if (!ready || !map || !maplibre) return;
+    const sel = routes.find((r) => r.route.id === selectedId);
+    const stopMarkers: Marker[] = [];
+    const clear = () => {
+      for (const m of stopMarkers.splice(0)) m.remove();
+    };
+    const draw = () => {
+      clear();
+      if (!sel) return;
+      const { color, onColor } = routeStyle(sel.n);
+      const onScreen = sel.route.stops.flatMap((s) => {
+        if (!s.location) return [];
+        const pt = map.project([s.location.lng, s.location.lat]);
+        return [{ sequence: s.sequence, x: pt.x, y: pt.y }];
+      });
+      for (const g of groupStops(onScreen)) {
+        const el = document.createElement("div");
+        el.className =
+          "flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold whitespace-nowrap tabular-nums ring-2 ring-white shadow";
+        el.style.backgroundColor = color;
+        el.style.color = onColor;
+        el.textContent = groupLabel(g.sequences);
+        el.setAttribute("data-testid", "stop-marker");
+        el.setAttribute("data-stops", String(g.sequences.length));
+        el.setAttribute("aria-hidden", "true");
+        stopMarkers.push(
+          new maplibre.Marker({ element: el }).setLngLat(map.unproject([g.x, g.y])).addTo(map),
+        );
+      }
+    };
+    draw();
+    map.on("zoomend", draw);
+    return () => {
+      map.off("zoomend", draw);
+      clear();
+    };
+  }, [ready, routes, selectedId]);
 
   // Fit the view: the selected route, else everything; beside the panels.
   useEffect(() => {
