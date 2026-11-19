@@ -34,13 +34,14 @@ export function StopsPanel({
         <div className="flex items-start gap-2">
           <RouteChip n={n} className="mt-0.5" />
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[15px] leading-6 font-semibold">
+            {/* Names wrap rather than truncate: the panel header has room for two lines. */}
+            <h2 className="text-[15px] leading-6 font-semibold break-words">
               {route.driver?.name ?? "No driver"}
-              <span className="ml-1.5 text-sm font-normal text-muted-foreground">
+              <span className="ml-1.5 text-sm font-normal whitespace-nowrap text-muted-foreground">
                 · {plural(route.stops.length, "stop")}
               </span>
             </h2>
-            <p className="truncate text-xs text-muted-foreground">
+            <p className="text-xs break-words text-muted-foreground">
               {[route.vehicle.registrationNumber, route.vehicle.vehicleType].filter(Boolean).join(" · ")}
             </p>
           </div>
@@ -68,14 +69,15 @@ export function StopsPanel({
         Order of delivery
       </h3>
       <ol
-        className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3"
+        // The scrollbar gets its own gutter, so it never covers or pushes out the times.
+        className="min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto px-3 pb-3 [scrollbar-gutter:stable]"
         data-testid="stop-list"
         tabIndex={0}
         aria-label="Stops in delivery order"
       >
         {route.stops.map((s) => (
-          <li key={s.id} className="rounded-lg bg-background/70 px-3 py-2">
-            <div className="flex items-start gap-2">
+          <li key={s.id} className="min-w-0 rounded-lg bg-background/70 px-3 py-2" data-testid="stop">
+            <div className="flex min-w-0 items-start gap-2">
               <span
                 className="flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums"
                 style={{ backgroundColor: color, color: onColor }}
@@ -90,7 +92,11 @@ export function StopsPanel({
                 </span>
               </span>
               {s.plannedArrivalS !== null ? (
-                <span className="text-xs font-semibold text-brand tabular-nums">
+                // Times always show in full; the name and address truncate instead.
+                <span
+                  className="shrink-0 text-xs font-semibold whitespace-nowrap text-brand tabular-nums"
+                  data-testid="stop-eta"
+                >
                   <span className="sr-only">Arrives </span>
                   {clock(s.plannedArrivalS)}
                 </span>

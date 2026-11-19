@@ -45,7 +45,8 @@ test("a ready plan: summary with savings, warnings, routes, unserved and the tim
   const rows = page.getByTestId("route-list").getByRole("button");
   await expect(rows).toHaveCount(12);
   await expect(page.getByTestId("route-row-3")).toContainText("approx.");
-  await expect(page.getByTestId("route-row-1")).toContainText("Ravi Kumar");
+  await expect(page.getByTestId("route-row-1")).toContainText("Venkataraghavan");
+  await expect(page.getByTestId("plan-summary")).toContainText(/ · \d+h total · 12 vans/);
 
   // Sorting by stops puts the longest routes first (3 extra stops on R3, R6, R9, R12).
   await page.getByRole("combobox", { name: "Sort routes" }).click();
@@ -71,7 +72,14 @@ test("selecting a route shows its stops, numbered on the map, with window bracke
   const panel = page.getByTestId("stops-panel");
   await expect(panel.getByRole("heading", { level: 2 })).toContainText("Suresh Yadav");
   await expect(panel.getByTestId("stop-list").getByRole("listitem")).toHaveCount(6);
-  await expect(page.getByTestId("stop-marker")).toHaveCount(6);
+  // Overlapping stops share a marker ("3–5"); together the markers cover every stop.
+  await expect
+    .poll(() =>
+      page
+        .getByTestId("stop-marker")
+        .evaluateAll((els) => els.reduce((n, e) => n + Number(e.getAttribute("data-stops")), 0)),
+    )
+    .toBe(6);
   await expect(page.getByTestId("timeline-row-2")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("window-bracket").first()).toBeVisible();
   await expectNoAxeViolations(page);
@@ -97,7 +105,8 @@ test("optimize a draft with live progress", async ({ page }) => {
 
   await page.getByRole("button", { name: "Optimize", exact: true }).click();
   await expect(page.getByRole("progressbar", { name: "Optimizing" })).toBeVisible();
-  await expect(page.getByTestId("optimize-done")).toContainText("Plan ready: 4 routes");
+  // The mock job takes 4 polls (1 s apart, plus the server action each time).
+  await expect(page.getByTestId("optimize-done")).toContainText("Plan ready: 4 routes", { timeout: 20_000 });
   await expect(page.getByTestId("optimize-done")).toContainText("2 orders added");
   await expect(page.getByTestId("route-list").getByRole("button")).toHaveCount(4);
   await expect(page.getByRole("button", { name: "Re-optimize" })).toBeEnabled();
@@ -117,3 +126,31 @@ test("phones get the route list only", async ({ page }) => {
   await expect(page.getByTestId("planner-map")).toHaveCount(0);
   await expect(page.getByTestId("timeline")).toHaveCount(0);
 });
+
+for (const width of [1280, 1366]) {
+  test(`stop times are never cut off, and long names don't clip the header (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 768 });
+    await page.goto(`/route-planner?date=${READY}`);
+    await page.getByTestId("route-row-1").click();
+    const panel = page.getByTestId("stops-panel");
+    const heading = panel.getByRole("heading", { level: 2 });
+    await expect(heading).toContainText("Venkataraghavan Subramaniam Iyer");
+    // Wrapped, not truncated: nothing hidden in the header.
+    for (const el of [heading, panel.getByText(/refrigerated/)]) {
+      expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    }
+    const stops = panel.getByTestId("stop");
+    await expect(stops).toHaveCount(5);
+    for (let i = 0; i < 5; i++) {
+      const stop = stops.nth(i);
+      const eta = stop.getByTestId("stop-eta");
+      await expect(eta).toHaveText(/\d{2}:\d{2}$/);
+      const [s, e] = [await stop.boundingBox(), await eta.boundingBox()];
+      expect(e!.width).toBeGreaterThan(20);
+      expect(e!.x + e!.width).toBeLessThanOrEqual(s!.x + s!.width);
+    }
+    // The long address is the part that gives way.
+    const address = stops.first().getByText(/Institutional Area/);
+    expect(await address.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  });
+}
