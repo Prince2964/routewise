@@ -62,7 +62,9 @@ services:
   #   docker compose --env-file .env -f infra/docker-compose.yml --profile api up -d --build
   api:
     profiles: ["api"]
-    build: ../api
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
     restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-dev}
@@ -85,7 +87,9 @@ services:
   # as the API. Developers usually run `python -m app.worker` in api/ instead.
   worker:
     profiles: ["api"]
-    build: ../api
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
     command: ["python", "-m", "app.worker"]
     restart: unless-stopped
     environment:

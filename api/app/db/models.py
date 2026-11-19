@@ -56,6 +56,12 @@ IMPORT_STATUSES = ("staged", "validated", "queued", "importing", "geocoding", "d
 IMPORT_ROW_STATUSES = ("valid", "warning", "error", "skipped")
 ORDER_STATUSES = ("pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled")
 PLAN_STATUSES = ("draft", "optimizing", "ready", "published", "failed")
+JOB_KINDS = ("optimize_plan",)
+JOB_STATUSES = ("queued", "running", "done", "failed")
+ACTIVE_JOB_STATUSES = ("queued", "running")
+# Why an order in a plan got no route (#12).
+UNSERVED_REASONS = ("no_location", "too_large", "outside_shifts", "no_room")
+MATRIX_SOURCES = ("osrm", "haversine")
 ROUTE_STATUSES = ("planned", "in_progress", "completed")  # = RouteStatus in packages/shared
 ROUTE_STOP_STATUSES = ("pending", "arrived", "delivered", "failed", "skipped")
 POD_OUTCOMES = ("delivered", "failed")
@@ -295,11 +301,22 @@ class Plan(IdMixin, TenantMixin, TimestampMixin, Base):
     total_distance_m: Mapped[int | None] = mapped_column(BigInteger)
     total_duration_s: Mapped[int | None] = mapped_column(BigInteger)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Vehicles to plan with; NULL = every active vehicle at the depot.
+    vehicle_ids: Mapped[list | None] = mapped_column(JSONB)
+    # Service time for orders that don't set one (seconds).
+    default_service_s: Mapped[int] = mapped_column(Integer, server_default=text("300"))
+    # Where the last run's distances came from: OSRM roads, or the straight-line fallback.
+    matrix_source: Mapped[str | None] = mapped_column(Text)
+    # [{"code", "level": "high" | "info", "message"}] from the last run.
+    warnings: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    optimized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         tenant_parent_unique("plans"),
         same_org_fk("depot_id", "depots"),
         one_of("status", PLAN_STATUSES),
+        one_of("matrix_source", MATRIX_SOURCES, name="matrix_source"),
+        CheckConstraint("default_service_s BETWEEN 0 AND 7200", name="default_service"),
         Index("ix_plans_org_id_plan_date", "org_id", "plan_date"),
     )
 
@@ -456,6 +473,61 @@ class RefreshToken(IdMixin, TenantMixin, TimestampMixin, Base):
         tenant_parent_unique("refresh_tokens"),
         same_org_fk("user_id", "users", ondelete="CASCADE"),
         CheckConstraint("octet_length(token_hash) = 32", name="token_hash"),
+    )
+
+
+class PlanUnserved(TenantMixin, Base):
+    """An order in a plan that got no route in its last run, and why."""
+
+    __tablename__ = "plan_unserved"
+
+    plan_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    reason: Mapped[str] = mapped_column(Text)
+
+    __table_args__ = (
+        same_org_fk("plan_id", "plans", ondelete="CASCADE"),
+        same_org_fk("order_id", "orders", ondelete="CASCADE"),
+        one_of("reason", UNSERVED_REASONS),
+        Index("ix_plan_unserved_org_id_plan_id", "org_id", "plan_id"),
+        Index("ix_plan_unserved_order_id", "order_id"),
+    )
+
+
+class Job(IdMixin, TenantMixin, TimestampMixin, Base):
+    """A background job (#12: optimizing a plan). The worker heartbeats it while it runs; a
+    queued or running job without a heartbeat for 2 minutes is failed ("worker stopped").
+    One active job per plan, enforced by a partial unique index."""
+
+    __tablename__ = "jobs"
+
+    kind: Mapped[str] = mapped_column(Text)
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    status: Mapped[str] = mapped_column(Text, server_default="queued")
+    stage: Mapped[str | None] = mapped_column(Text)
+    progress: Mapped[float] = mapped_column(Float, server_default=text("0"))
+    # What the run did, for the console: orders added, routes, unserved, distance...
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        tenant_parent_unique("jobs"),
+        same_org_fk("plan_id", "plans", ondelete="CASCADE"),
+        one_of("kind", JOB_KINDS),
+        one_of("status", JOB_STATUSES),
+        CheckConstraint("progress BETWEEN 0 AND 1", name="progress"),
+        Index(
+            "uq_jobs_plan_id_active",
+            "plan_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+        Index("ix_jobs_plan_id", "plan_id"),
+        Index("ix_jobs_status_heartbeat", "status", "heartbeat_at"),
     )
 
 

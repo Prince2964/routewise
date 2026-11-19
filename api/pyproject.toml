@@ -19,6 +19,8 @@ dependencies = [
   "arq>=0.26",
   "openpyxl>=3.1",
   "python-multipart>=0.0.18",
+  # The solver library in ../optimizer (install it first: pip install -e ../optimizer).
+  "routewise-optimizer",
 ]
 
 [project.optional-dependencies]

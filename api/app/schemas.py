@@ -465,3 +465,102 @@ class OrderList(ApiModel):
     page: int
     page_size: int
     counts: OrderTabCounts
+
+
+# --------------------------------------------------------------------------- plans (#12)
+
+PlanStatus = Literal["draft", "optimizing", "ready", "published", "failed"]
+JobStatus = Literal["queued", "running", "done", "failed"]
+UnservedReason = Literal["no_location", "too_large", "outside_shifts", "no_room"]
+
+
+class PlanCreate(ApiModel):
+    date: date
+    depot_id: uuid.UUID
+    name: str | None = Field(default=None, max_length=100)
+    # Default: every active vehicle at the depot.
+    vehicle_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+    # For orders without their own service time (seconds).
+    default_service_s: int = Field(default=300, ge=0, le=7200)
+
+
+class PlanWarning(ApiModel):
+    code: str
+    level: Literal["high", "info"]
+    message: str
+
+
+class JobOut(ApiModel):
+    id: uuid.UUID
+    kind: Literal["optimize_plan"]
+    plan_id: uuid.UUID | None
+    status: JobStatus
+    stage: str | None
+    progress: float
+    result: dict[str, Any] | None
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class PlanSummary(ApiModel):
+    id: uuid.UUID
+    date: date
+    depot: DepotRef
+    name: str | None
+    status: PlanStatus
+    error: str | None
+    orders: int
+    routes: int
+    unserved: int
+    total_distance_m: int | None
+    total_duration_s: int | None
+    matrix_source: Literal["osrm", "haversine"] | None
+    warnings: list[PlanWarning]
+    optimized_at: datetime | None
+    created_at: datetime
+
+
+class RouteStopOut(ApiModel):
+    id: uuid.UUID
+    sequence: int
+    order_id: uuid.UUID
+    external_ref: str
+    customer_name: str | None
+    area: str
+    location: LatLng | None
+    planned_arrival_s: int | None
+    planned_departure_s: int | None
+    time_window_start_s: int | None
+    time_window_end_s: int | None
+    demand: int
+
+
+class PlanRouteOut(ApiModel):
+    id: uuid.UUID
+    vehicle: VehicleSummary
+    driver: DriverRef | None
+    planned_distance_m: int
+    planned_duration_s: int
+    planned_start_s: int | None
+    planned_end_s: int | None
+    load: int
+    stops: list[RouteStopOut]
+
+
+class UnservedOut(ApiModel):
+    order_id: uuid.UUID
+    external_ref: str
+    reason: UnservedReason
+
+
+class PlanDetail(PlanSummary):
+    routes_detail: list[PlanRouteOut]
+    unserved_orders: list[UnservedOut]
+    latest_job: JobOut | None
+
+
+class OptimizeIn(ApiModel):
+    # Override the solver's time limit (seconds; capped by the server).
+    time_limit_s: float | None = Field(default=None, gt=0, le=600)

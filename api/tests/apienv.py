@@ -115,7 +115,7 @@ def make_env(migrated_db, live_settings) -> Iterator[Callable[..., Env]]:
     made: list[TestClient] = []
     conn = psycopg.connect(sync_url(migrated_db.owner))  # seeding bypasses RLS
 
-    def make(**overrides) -> Env:
+    def make(job_queue: InlineQueue | None = None, **overrides) -> Env:
         settings = load_settings(
             app_env="test",
             database_url=migrated_db.app,
@@ -126,7 +126,8 @@ def make_env(migrated_db, live_settings) -> Iterator[Callable[..., Env]]:
             **overrides,
         )
         sms, clock = FakeSmsSender(), Clock()
-        jobs = InlineQueue({"now": clock})  # background jobs run in-process
+        jobs = job_queue or InlineQueue()  # background jobs run in-process
+        jobs.ctx.setdefault("now", clock)
         client = TestClient(create_app(settings, sms_sender=sms, clock=clock, job_queue=jobs))
         client.__enter__()
         made.append(client)

@@ -95,8 +95,18 @@ Guidance for Claude Code when working in this repo.
     `python -m app.cli load-pincodes` (data from GeoNames, CC BY 4.0, in `api/data/`); rebuild or
     switch sources with `aggregate-pincodes` (`app/pincodes.py`). Tests load the synthetic
     `tests/fixtures/pincodes_test.csv`.
+  - **Plans and optimization (#12):** `app/plans/build.py` (pure: orders and vehicles -> solver
+    problem -> routes, unserved reasons, warnings) and `app/plans/runner.py` (the
+    `optimize_plan` worker job: load -> matrix -> solve in a separate process -> `check_solution`
+    -> save in one transaction). Jobs live in the `jobs` table (`GET /v1/jobs/{id}`), are
+    heartbeated while they run, and one active job per plan is enforced by
+    `uq_jobs_plan_id_active`. `fail_stale_jobs()` (SECURITY DEFINER) fails jobs with no
+    heartbeat for 2 minutes; it runs on worker startup and before each optimize request.
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
-    selector event loop). `api/Dockerfile` builds the image (API and worker).
+    selector event loop). The API depends on `../optimizer`: `pip install -e ../optimizer` before
+    `pip install -e ".[dev]"`. `api/Dockerfile` builds the image (API and worker) from the repo
+    root: `docker build -f api/Dockerfile .` (`api/Dockerfile.dockerignore` keeps the context
+    small).
 - `optimizer`: Python library around OR-Tools (`routewise_optimizer`), with no web framework; the API
   calls it. Solver modules (`vrptw.py`, `checks.py`) do no I/O. `matrix_builder.py` is the only
   module that makes network calls (to OSRM), through an injected `fetch` callable so tests can

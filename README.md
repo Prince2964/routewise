@@ -45,6 +45,7 @@ API:
 cd api
 python -m venv .venv
 .venv/Scripts/activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
+pip install -e ../optimizer   # the solver library the API uses (not on PyPI)
 pip install -e ".[dev]"
 # Once per machine (and after `pnpm infra:up` on a fresh volume): roles, database, extensions
 python -m app.cli db-bootstrap --admin-url postgresql://routewise:routewise@localhost:5432/postgres
