@@ -51,8 +51,8 @@ export function UserMenu({ me }: { me: MeResponse }) {
           </AvatarFallback>
         </Avatar>
         <span className="hidden text-left leading-tight lg:block">
-          <span className="block text-sm font-medium">{me.user.name}</span>
-          <span className="block text-xs text-muted-foreground">{ROLE_LABEL[me.user.role]}</span>
+          <span className="block text-sm font-medium whitespace-nowrap">{me.user.name}</span>
+          <span className="block text-xs whitespace-nowrap text-muted-foreground">{ROLE_LABEL[me.user.role]}</span>
         </span>
         <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
       </DropdownMenuTrigger>

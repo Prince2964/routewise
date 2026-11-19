@@ -72,3 +72,22 @@ test.describe("phone width", () => {
     await expectNoAxeViolations(page);
   });
 });
+
+test("the top-right org, depot and user names are never cut off", async ({ page }) => {
+  await signInFresh(page);
+  for (const path of ["/live-ops", "/route-planner?date=2030-01-15", "/orders"]) {
+    for (const width of [1024, 1280, 1366, 1440]) {
+      await page.setViewportSize({ width, height: 768 });
+      await page.goto(path);
+      const cluster = page.getByTestId("user-menu").locator("xpath=ancestor::div[contains(@class,'rounded-xl')][1]");
+      await expect(cluster.getByText("Priya Sharma").last()).toBeVisible();
+      const clipped = await cluster.evaluate((box) =>
+        [...box.querySelectorAll("*")]
+          .filter((e) => !e.classList.contains("sr-only") && e.children.length === 0)
+          .filter((e) => e.textContent?.trim() && e.scrollWidth > e.clientWidth + 1)
+          .map((e) => e.textContent!.trim()),
+      );
+      expect(clipped, `${path} at ${width}px`).toEqual([]);
+    }
+  }
+});
