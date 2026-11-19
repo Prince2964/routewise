@@ -4,6 +4,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 
 import { useEffect, useRef, useState } from "react";
 
+import { loadMapLibre } from "@/lib/maplibre";
+
 import type { LatLngValue } from "@/lib/latlng";
 
 // OpenFreeMap: free vector tiles, no key. The production tile source is decided in #20.
@@ -38,7 +40,7 @@ export function PinMap({
     let cancelled = false;
     (async () => {
       try {
-        const maplibre = await import("maplibre-gl");
+        const maplibre = await loadMapLibre();
         if (cancelled || !box.current) return;
         map = new maplibre.Map({
           container: box.current,

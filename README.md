@@ -68,6 +68,32 @@ pip install -e ".[dev]"
 pytest
 ```
 
+## Running a demo
+
+A ready-to-plan org: "Demo Logistics" with the Okhla depot, 10 vans, 10 drivers and the 200
+orders of the Delhi NCR benchmark (pins come from the dataset, so nothing is geocoded), all
+for today. Names and phone numbers are invented.
+
+```sh
+pnpm infra:up                 # Postgres, Redis, OSRM (run `pnpm osrm:prepare` once first)
+cd api
+alembic upgrade head
+python -m app.cli seed-demo --password-stdin    # type the admin password, then Enter
+python -m app                 # API, http://localhost:8000
+python -m app.worker          # optimizer jobs, in a second terminal
+cd .. && pnpm dev             # web, http://localhost:3000, in a third terminal
+```
+
+Sign in as `demo-admin@demo-logistics.test`, open **Route Planner** and press **Optimize**.
+
+- Run `seed-demo` again at any time (for example the next morning) to refresh it: the same
+  depot, vans and drivers, and a fresh set of orders for today. That day's draft plans are
+  deleted; published plans and their orders stay. `--date 2026-11-20` seeds another day, and
+  `--password-stdin` resets the password.
+- "₹ saved" uses the org's running cost per km (default ₹8). Change it with
+  `python -m app.cli set-cost-per-km --org demo-logistics --rupees 9.5`.
+- Without OSRM the plan still works, with straight-line distances and a warning.
+
 ## Ports
 
 | Service | Port |

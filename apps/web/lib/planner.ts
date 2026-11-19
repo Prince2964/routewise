@@ -1,0 +1,176 @@
+// Route Planner (#13) display maths: pure, so it's unit-tested without a map.
+import type {
+  Job,
+  PlanRoute,
+  PlanSummary,
+  PlanWarning,
+  UnservedReason,
+} from "@routewise/shared";
+
+import { formatRupees } from "@/lib/format";
+
+/** 642300 -> "642 km"; 4230 -> "4.2 km". */
+export function formatKm(meters: number): string {
+  const km = meters / 1000;
+  return km < 10 ? `${km.toFixed(1)} km` : `${Math.round(km).toLocaleString("en-IN")} km`;
+}
+
+/** 14700 -> "4h 05m"; 2700 -> "45m". */
+export function formatDuration(seconds: number): string {
+  const total = Math.round(seconds / 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+}
+
+/** Rough rupees for "≈ ₹2,400": nearest ₹100 from ₹1,000, else nearest ₹10. */
+export function approxRupees(paise: number): string {
+  const rupees = paise / 100;
+  const step = rupees >= 1000 ? 100 : 10;
+  return formatRupees(Math.round(rupees / step) * step * 100);
+}
+
+/**
+ * "34% fewer km · ≈ ₹2,400 saved", or null. The API leaves `savings` out when the baseline
+ * served fewer stops (not a fair comparison); a non-positive saving isn't shown either.
+ */
+export function savingsText(plan: Pick<PlanSummary, "savings">): string | null {
+  const s = plan.savings;
+  if (!s || s.distanceM <= 0 || s.percent <= 0) return null;
+  const pct = `${Math.round(s.percent)}% fewer km`;
+  return s.rupeesPaise > 0 ? `${pct} · ≈ ${approxRupees(s.rupeesPaise)} saved` : pct;
+}
+
+/** Load as a 0..100 bar width (over-capacity is shown full). */
+export function loadPercent(load: number, capacity: number): number {
+  if (capacity <= 0) return load > 0 ? 100 : 0;
+  return Math.min(100, Math.max(0, (100 * load) / capacity));
+}
+
+/** A route with its number (R1…, in the order the API returns them). */
+export type NumberedRoute = { n: number; route: PlanRoute };
+
+export const ROUTE_SORTS = {
+  number: "Route",
+  stops: "Stops",
+  km: "Distance",
+  time: "Time",
+  load: "Load",
+} as const;
+export type RouteSort = keyof typeof ROUTE_SORTS;
+
+export function numberRoutes(routes: PlanRoute[]): NumberedRoute[] {
+  return routes.map((route, i) => ({ n: i + 1, route }));
+}
+
+/** Route number ascending; everything else descending (biggest first), ties by number. */
+export function sortRoutes(routes: NumberedRoute[], by: RouteSort): NumberedRoute[] {
+  const key = (r: NumberedRoute): number => {
+    switch (by) {
+      case "stops":
+        return r.route.stops.length;
+      case "km":
+        return r.route.plannedDistanceM;
+      case "time":
+        return r.route.plannedDurationS;
+      case "load":
+        return loadPercent(r.route.load, r.route.capacity);
+      default:
+        return -r.n;
+    }
+  };
+  return [...routes].sort((a, b) => key(b) - key(a) || a.n - b.n);
+}
+
+/** High-level warnings first, otherwise as the API sent them. */
+export function sortWarnings(warnings: PlanWarning[]): PlanWarning[] {
+  const rank = (w: PlanWarning) => (w.level === "high" ? 0 : 1);
+  return warnings.map((w, i) => ({ w, i })).sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i).map((x) => x.w);
+}
+
+export const UNSERVED_REASONS: Record<UnservedReason, string> = {
+  no_location: "No location",
+  too_large: "Too large for any van",
+  outside_shifts: "Time window outside van shifts",
+  no_room: "No room on any route",
+};
+
+const STAGES: Record<string, string> = {
+  matrix: "Getting road distances",
+  solving: "Optimizing routes",
+  checking: "Checking routes",
+  paths: "Drawing routes",
+  saving: "Saving",
+};
+
+export function jobLabel(job: Pick<Job, "status" | "stage">): string {
+  if (job.status === "queued") return "Waiting for a worker";
+  if (job.status === "failed") return "Optimization failed";
+  if (job.status === "done") return "Done";
+  return (job.stage && STAGES[job.stage]) || "Starting";
+}
+
+export function isActive(job: Pick<Job, "status"> | null | undefined): boolean {
+  return !!job && (job.status === "queued" || job.status === "running");
+}
+
+// ---------------------------------------------------------------- timeline
+
+export type Axis = { start: number; end: number; hours: number[] };
+
+const HOUR = 3600;
+
+/** Whole hours covering every route and the selected route's windows (08:00–20:00 if empty). */
+export function timelineAxis(routes: PlanRoute[], extra: number[] = []): Axis {
+  const times = [...extra];
+  for (const r of routes) {
+    if (r.plannedStartS !== null) times.push(r.plannedStartS);
+    if (r.plannedEndS !== null) times.push(r.plannedEndS);
+  }
+  let start = times.length ? Math.floor(Math.min(...times) / HOUR) * HOUR : 8 * HOUR;
+  let end = times.length ? Math.ceil(Math.max(...times) / HOUR) * HOUR : 20 * HOUR;
+  if (end - start < 2 * HOUR) end = start + 2 * HOUR;
+  start = Math.max(0, start);
+  end = Math.min(24 * HOUR, end);
+  // Labels every hour, or every 2 hours on long days.
+  const step = end - start > 12 * HOUR ? 2 * HOUR : HOUR;
+  end = Math.min(24 * HOUR, start + Math.ceil((end - start) / step) * step); // end on a label
+  const hours: number[] = [];
+  for (let t = start; t <= end; t += step) hours.push(t);
+  return { start, end, hours };
+}
+
+/** Seconds since midnight -> % across the axis (clamped). */
+export function axisPercent(axis: Axis, seconds: number): number {
+  const p = (100 * (seconds - axis.start)) / (axis.end - axis.start);
+  return Math.min(100, Math.max(0, p));
+}
+
+/** Seconds since midnight in India for `now`. */
+export function secondsIST(now = new Date()): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return get("hour") * HOUR + get("minute") * 60 + get("second");
+}
+
+/** The selected route's time windows, merged where they overlap, for the timeline brackets. */
+export function windowBrackets(route: PlanRoute | null): [number, number][] {
+  if (!route) return [];
+  const spans = route.stops
+    .filter((s) => s.timeWindowStartS !== null && s.timeWindowEndS !== null)
+    .map((s) => [s.timeWindowStartS, s.timeWindowEndS] as [number, number])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: [number, number][] = [];
+  for (const [a, b] of spans) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}

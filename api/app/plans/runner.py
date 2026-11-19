@@ -20,9 +20,10 @@ from typing import Any, Self
 
 from geoalchemy2 import Geometry
 from redis.asyncio import Redis
+from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.checks import check_solution
 from routewise_optimizer.matrix_builder import LatLng as MLatLng
-from routewise_optimizer.matrix_builder import Matrix, build_matrix
+from routewise_optimizer.matrix_builder import Matrix, RoutePath, build_matrix, build_route_path
 from routewise_optimizer.vrptw import VrpProblem, VrpSolution, solve
 from sqlalchemy import and_, cast, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -266,6 +267,9 @@ async def _run(
     # 3. Solve, out of process when we have a pool (OR-Tools is CPU-bound).
     limit = build.time_limit_s(len(servable), default_limit, settings.optimize_max_time_s)
     routes: list[build.RouteOut] = []
+    paths: list[RoutePath] = []
+    baseline_m: int | None = None
+    baseline_served: int | None = None
     total_m = total_s = 0
     if servable:
         await hb.set("solving", 0.3)
@@ -289,11 +293,38 @@ async def _run(
         total_m = sum(r.distance_m for r in routes)
         total_s = sum(r.duration_s for r in routes)
 
+        # "Manual-style planning" on the same problem, for km saved (checked like any plan).
+        base = await _run_in(pool, nearest_neighbour, problem)
+        if check_solution(problem, base):
+            log.warning("baseline failed checks; km saved not reported", job_id=str(job_id))
+        else:
+            baseline_m = base.total_distance_m
+            baseline_served = len(servable) - len(base.dropped)
+
+        # Road paths to draw (depot -> stops -> depot), fetched per route in parallel.
+        await hb.set("paths", 0.93)
+        location = {o.id: o.location for o in servable}
+        paths = list(
+            await asyncio.gather(
+                *(
+                    asyncio.to_thread(
+                        build_route_path,
+                        [depot, *(location[s.order_id] for s in r.stops), depot],
+                        settings.osrm_url,
+                        fetch=osrm_fetch,
+                        timeout_s=30.0,
+                    )
+                    for r in routes
+                )
+            )
+        )
+
     warnings = build.warnings_for(
         matrix_source=matrix.source,
         servable=servable,
         snap_m=matrix.snap_distance_m,
         unserved=unserved,
+        straight_paths=sum(p.source != "osrm" for p in paths),
     )
 
     # 5. Save, in one transaction: replace the plan's draft routes.
@@ -322,11 +353,12 @@ async def _run(
             )
         } if routes else {}  # fmt: skip
         routed: list[uuid.UUID] = []
-        for r in routes:
+        for r, path in zip(routes, paths, strict=True):
             route = Route(
                 org_id=org_id, plan_id=plan_id, vehicle_id=r.vehicle_id,
                 driver_id=drivers.get(r.vehicle_id), planned_distance_m=r.distance_m,
                 planned_duration_s=r.duration_s, planned_start_s=r.start_s, planned_end_s=r.end_s,
+                path=_linestring(path.points), path_source=path.source,
             )  # fmt: skip
             s.add(route)
             await s.flush()
@@ -356,6 +388,7 @@ async def _run(
         plan.status, plan.error = "ready", None
         plan.total_distance_m, plan.total_duration_s = total_m, total_s
         plan.matrix_source, plan.warnings, plan.optimized_at = matrix.source, warnings, now()
+        plan.baseline_distance_m, plan.baseline_served = baseline_m, baseline_served
         job = await s.scalar(select(Job).where(Job.org_id == org_id, Job.id == job_id))
         assert job is not None
         job.status, job.stage, job.progress, job.finished_at = "done", "done", 1.0, now()
@@ -369,12 +402,23 @@ async def _run(
             "totalDistanceM": total_m,
             "totalDurationS": total_s,
             "matrixSource": matrix.source,
+            "baselineDistanceM": baseline_m,
             "timeLimitS": limit,
         }
     log.info("optimize done", job_id=str(job_id), routes=len(routes), unserved=len(unserved))
 
 
 async def _solve(problem: VrpProblem, pool: Executor | None) -> VrpSolution:
+    return await _run_in(pool, solve, problem)
+
+
+async def _run_in(pool: Executor | None, fn: Callable[..., Any], *args: Any) -> Any:
+    """CPU-bound work: in the worker's process pool, else a thread (tests)."""
     if pool is None:
-        return await asyncio.to_thread(solve, problem)
-    return await asyncio.get_running_loop().run_in_executor(pool, solve, problem)
+        return await asyncio.to_thread(fn, *args)
+    return await asyncio.get_running_loop().run_in_executor(pool, fn, *args)
+
+
+def _linestring(points: list[MLatLng]) -> str:
+    pts = points if len(points) >= 2 else [*points, *points]  # a line needs two points
+    return "SRID=4326;LINESTRING(" + ", ".join(f"{p.lng} {p.lat}" for p in pts) + ")"

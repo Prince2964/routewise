@@ -1,7 +1,7 @@
 """Nearest-neighbour baseline. Every solution also goes through check_solution()."""
 
 from routewise_optimizer import Stop, Vehicle, VrpProblem, check_solution
-from routewise_optimizer.bench.baseline import nearest_neighbour
+from routewise_optimizer.baseline import nearest_neighbour
 
 HOUR = 3600
 

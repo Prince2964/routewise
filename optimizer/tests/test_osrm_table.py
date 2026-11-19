@@ -48,9 +48,7 @@ def test_table_connaught_place_gurugram(osrm_url: str) -> None:
 
 def test_table_100_points_delhi_ncr(osrm_url: str) -> None:
     # 10x10 grid over Delhi NCR (Gurugram to East Delhi).
-    points = [
-        (76.98 + 0.035 * i, 28.42 + 0.035 * j) for i in range(10) for j in range(10)
-    ]
+    points = [(76.98 + 0.035 * i, 28.42 + 0.035 * j) for i in range(10) for j in range(10)]
 
     body = _get(f"{osrm_url}/table/v1/driving/{_coords(points)}?annotations=distance,duration")
 
