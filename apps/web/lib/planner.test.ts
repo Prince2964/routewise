@@ -9,6 +9,7 @@ import {
   jobLabel,
   loadPercent,
   numberRoutes,
+  savingsExplainer,
   savingsText,
   secondsIST,
   sortRoutes,
@@ -72,19 +73,46 @@ describe("formatting", () => {
 });
 
 describe("savingsText", () => {
-  const savings = { baselineDistanceM: 1_000_000, distanceM: 340_000, percent: 34.2, rupeesPaise: 272_000 };
+  const savings = {
+    baselineDistanceM: 1_000_000,
+    distanceM: 340_000,
+    percent: 34.2,
+    rupeesPaise: 272_000,
+    extraStops: 0,
+    vansSaved: 0,
+  };
 
   it("shows % and ₹", () => {
     expect(savingsText({ savings })).toBe("34% fewer km · ≈ ₹2,700 saved");
   });
 
-  it("is hidden when there's no fair baseline, or no saving", () => {
+  it("adds extra stops served and vans saved when the plan did better", () => {
+    expect(savingsText({ savings: { ...savings, extraStops: 2, vansSaved: 1 } })).toBe(
+      "34% fewer km · ≈ ₹2,700 saved · +2 stops served · 1 van fewer",
+    );
+    expect(savingsText({ savings: { ...savings, extraStops: 1, vansSaved: 2 } })).toBe(
+      "34% fewer km · ≈ ₹2,700 saved · +1 stop served · 2 vans fewer",
+    );
+  });
+
+  it("with more km (it served more stops), shows only the gains", () => {
+    const more = { ...savings, distanceM: -12_000, percent: -1.2, rupeesPaise: -9_600, extraStops: 3 };
+    expect(savingsText({ savings: more })).toBe("+3 stops served");
+    expect(savingsText({ savings: { ...more, vansSaved: -1 } })).toBe("+3 stops served");
+  });
+
+  it("is hidden when there's no fair baseline, or nothing gained", () => {
     expect(savingsText({ savings: null })).toBeNull();
     expect(savingsText({ savings: { ...savings, distanceM: -5, percent: -0.1 } })).toBeNull();
   });
 
-  it("leaves out ₹ when the cost per km is 0", () => {
-    expect(savingsText({ savings: { ...savings, rupeesPaise: 0 } })).toBe("34% fewer km");
+  it("keeps a decimal under 1%, and leaves out ₹ when the cost per km is 0", () => {
+    expect(savingsText({ savings: { ...savings, percent: 0.4, rupeesPaise: 0 } })).toBe("0.4% fewer km");
+  });
+
+  it("explains the comparison", () => {
+    expect(savingsExplainer(800)).toMatch(/nearest-neighbour.*at least as many stops.*₹8 per km\.$/);
+    expect(savingsExplainer(0)).not.toContain("₹");
   });
 });
 

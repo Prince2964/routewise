@@ -30,7 +30,13 @@ test("a ready plan: summary with savings, warnings, routes, unserved and the tim
   await page.goto(`/route-planner?date=${READY}`);
   await expect(page.getByRole("heading", { name: "Route Planner" })).toBeVisible();
   await expect(page.getByTestId("plan-status")).toHaveText("Ready");
-  await expect(page.getByTestId("plan-savings")).toHaveText(/^34% fewer km · ≈ ₹2,600 saved$/);
+  await expect(page.getByTestId("plan-savings")).toHaveText(
+    "34% fewer km · ≈ ₹2,600 saved · +2 stops served · 1 van fewer",
+  );
+  await page.getByRole("button", { name: "How savings are calculated" }).hover();
+  await expect(page.getByRole("tooltip")).toContainText("at least as many stops");
+  await expect(page.getByRole("tooltip")).toContainText("₹8 per km");
+  await page.mouse.move(0, 0);
 
   // High warnings first.
   const warnings = page.getByRole("list", { name: "Plan warnings" }).getByRole("listitem");
@@ -78,7 +84,7 @@ test("selecting a route shows its stops, numbered on the map, with window bracke
   await expect(page).not.toHaveURL(/route=/);
 });
 
-test("savings are hidden when the baseline served fewer stops", async ({ page }) => {
+test("savings are hidden when the plan served fewer stops than the baseline", async ({ page }) => {
   await page.goto(`/route-planner?date=${UNFAIR}`);
   await expect(page.getByTestId("plan-summary")).toContainText("3 vans");
   await expect(page.getByTestId("plan-savings")).toHaveCount(0);

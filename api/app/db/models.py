@@ -317,10 +317,11 @@ class Plan(IdMixin, TenantMixin, TimestampMixin, Base):
     warnings: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     optimized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The nearest-neighbour baseline on the same problem ("manual-style planning", #13):
-    # its total distance and how many stops it served (km saved is only fair when it served
-    # at least as many as the optimized plan).
+    # its total distance, how many stops it served and how many vans it used. Savings are only
+    # reported when the optimized plan served at least as many stops.
     baseline_distance_m: Mapped[int | None] = mapped_column(BigInteger)
     baseline_served: Mapped[int | None] = mapped_column(Integer)
+    baseline_vehicles: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (
         tenant_parent_unique("plans"),

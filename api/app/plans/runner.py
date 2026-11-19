@@ -270,6 +270,7 @@ async def _run(
     paths: list[RoutePath] = []
     baseline_m: int | None = None
     baseline_served: int | None = None
+    baseline_vehicles: int | None = None
     total_m = total_s = 0
     if servable:
         await hb.set("solving", 0.3)
@@ -300,6 +301,7 @@ async def _run(
         else:
             baseline_m = base.total_distance_m
             baseline_served = len(servable) - len(base.dropped)
+            baseline_vehicles = base.vehicles_used
 
         # Road paths to draw (depot -> stops -> depot), fetched per route in parallel.
         await hb.set("paths", 0.93)
@@ -389,6 +391,7 @@ async def _run(
         plan.total_distance_m, plan.total_duration_s = total_m, total_s
         plan.matrix_source, plan.warnings, plan.optimized_at = matrix.source, warnings, now()
         plan.baseline_distance_m, plan.baseline_served = baseline_m, baseline_served
+        plan.baseline_vehicles = baseline_vehicles
         job = await s.scalar(select(Job).where(Job.org_id == org_id, Job.id == job_id))
         assert job is not None
         job.status, job.stage, job.progress, job.finished_at = "done", "done", 1.0, now()

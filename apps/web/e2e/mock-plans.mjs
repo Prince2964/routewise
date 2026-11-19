@@ -1,9 +1,11 @@
 // Plans and optimize jobs for the mock API (#13). In memory, shared by every test in a run.
 //   2030-01-15  Okhla Hub: a ready plan, 12 routes (R11+ dashed, R3 an approximate line),
-//               warnings, 2 unserved orders, and km / ₹ saved.
+//               warnings, 2 unserved orders, and km / ₹ saved, 2 more stops and 1 van fewer
+//               than the baseline.
 //   2030-01-16  Okhla Hub: a draft with 18 orders; Optimize runs a job that moves through its
 //               stages one poll at a time, then the plan has 4 routes.
-//   2030-01-17  Okhla Hub: ready, 3 routes, the baseline served fewer stops (no savings shown).
+//   2030-01-17  Okhla Hub: ready, 3 routes, the plan served fewer stops than the baseline
+//               (no savings shown).
 //   2040+       any date gets its own Okhla draft (18 orders) on first look, so parallel tests
 //               can each optimize one.
 import { randomUUID } from "node:crypto";
@@ -84,7 +86,8 @@ function plan(date, fields) {
     id: randomUUID(), date, depot: { id: DEPOT.id, name: DEPOT.name }, depotLocation: DEPOT.location,
     name: null, status: "draft", error: null, orders: 0, routes: 0, served: 0, unserved: 0,
     totalDistanceM: null, totalDurationS: null, matrixSource: null, warnings: [], optimizedAt: null,
-    createdAt: new Date().toISOString(), baselineDistanceM: null, baselineServed: null, savings: null,
+    createdAt: new Date().toISOString(), baselineDistanceM: null, baselineServed: null,
+    baselineVehicles: null, savings: null,
     costPerKmPaise: 800, routesDetail: [], unservedOrders: [], latestJob: null, ...fields,
   };
 }
@@ -117,17 +120,19 @@ const ready = withRoutes(
   ],
 );
 ready.baselineDistanceM = Math.round(ready.totalDistanceM * 1.52);
-ready.baselineServed = ready.served;
+ready.baselineServed = ready.served - 2;
+ready.baselineVehicles = ready.routes + 1;
 {
   const saved = ready.baselineDistanceM - ready.totalDistanceM;
   ready.savings = { baselineDistanceM: ready.baselineDistanceM, distanceM: saved,
     percent: Math.round((1000 * saved) / ready.baselineDistanceM) / 10,
-    rupeesPaise: Math.round((saved / 1000) * 800) };
+    rupeesPaise: Math.round((saved / 1000) * 800), extraStops: 2, vansSaved: 1 };
 }
 
 const unfair = withRoutes(plan("2030-01-17", {}), makeRoutes(3, 4));
 unfair.baselineDistanceM = unfair.totalDistanceM + 20_000;
-unfair.baselineServed = unfair.served - 2;
+unfair.baselineServed = unfair.served + 2;
+unfair.baselineVehicles = 3;
 
 const PLANS = [ready, plan("2030-01-16", { orders: 18 }), unfair];
 const JOBS = new Map(); // id -> { job, planId }

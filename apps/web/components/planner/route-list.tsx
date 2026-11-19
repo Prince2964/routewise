@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/rw/empty-state";
 import { FloatingPanel } from "@/components/rw/floating-panel";
 import { RouteChip } from "@/components/rw/route-chip";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDay, plural } from "@/lib/format";
 import {
   formatDuration,
@@ -17,6 +18,7 @@ import {
   type NumberedRoute,
   ROUTE_SORTS,
   type RouteSort,
+  savingsExplainer,
   savingsText,
   sortRoutes,
   sortWarnings,
@@ -39,7 +41,23 @@ export function PlanSummaryLine({ plan }: { plan: PlanDetail }) {
           <span className="font-semibold text-brand" data-testid="plan-savings">
             {saved}
           </span>
-          <span className="block text-xs text-muted-foreground">than nearest-neighbour planning</span>
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            vs nearest-neighbour planning
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="-m-1.5 inline-flex size-7 items-center justify-center rounded-full hover:bg-muted"
+                  aria-label="How savings are calculated"
+                >
+                  <Info aria-hidden className="size-3.5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-72" data-testid="savings-tooltip">
+                {savingsExplainer(plan.costPerKmPaise)}
+              </TooltipContent>
+            </Tooltip>
+          </span>
         </>
       ) : null}
     </p>
