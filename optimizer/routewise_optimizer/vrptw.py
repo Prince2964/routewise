@@ -7,8 +7,11 @@ windows, shifts, arrivals) are **seconds since midnight**, the same as `timeWind
 packages/shared. Convert floats with `routewise_optimizer.units`; this module rejects them.
 
 Model:
-- Cost = total distance (+ each used vehicle's `fixed_cost`, 0 by default). Time is a
-  constraint here, not a cost.
+- Cost = total distance (+ each used vehicle's `fixed_cost`, 0 by default) + the long-leg
+  penalty (compactness, #49): a leg between two stops longer than
+  `options.long_leg_threshold_m` costs `long_leg_penalty_pct`% extra per meter over the
+  threshold. Legs to and from depots are exempt. The penalty is cost only: reported distances
+  are always real meters. Time is a constraint here, not a cost.
 - Capacity: sum of stop demands on a route <= vehicle capacity.
 - Time: travel(i -> j) = service time at i + duration(i, j). Vehicles may wait (arrive early,
   start service when the window opens). Stop windows and vehicle shifts are hard constraints.
@@ -73,6 +76,10 @@ class SolveOptions:
     time_limit_s: float = 10.0
     first_solution: str = "PATH_CHEAPEST_ARC"
     metaheuristic: str = "GUIDED_LOCAL_SEARCH"
+    # Compactness (#49): stop-to-stop legs over the threshold cost this much extra, in % of
+    # the meters over it (200 = the excess counts 3x). 0 turns it off.
+    long_leg_threshold_m: int = 0
+    long_leg_penalty_pct: int = 0
 
 
 @dataclass(frozen=True)
@@ -205,9 +212,29 @@ def _validate(p: VrpProblem) -> None:
         )
     if o.metaheuristic not in METAHEURISTICS:
         raise ValueError(f"unknown metaheuristic {o.metaheuristic!r}; one of {METAHEURISTICS}")
+    _int("options.long_leg_threshold_m", o.long_leg_threshold_m)
+    _int("options.long_leg_penalty_pct", o.long_leg_penalty_pct)
+    if o.long_leg_threshold_m < 0 or o.long_leg_penalty_pct < 0:
+        raise ValueError("options.long_leg_threshold_m and long_leg_penalty_pct must be >= 0")
 
 
 # --------------------------------------------------------------------------- solve
+
+
+def arc_costs(p: VrpProblem) -> list[list[int]]:
+    """The solver's arc costs: real meters, plus the long-leg penalty between two stops
+    (integer maths: excess * pct // 100). The same matrix when the penalty is off."""
+    t, pct = p.options.long_leg_threshold_m, p.options.long_leg_penalty_pct
+    if not pct:
+        return p.distance_m
+    stop_nodes = {s.node for s in p.stops}
+    return [
+        [
+            d + (d - t) * pct // 100 if d > t and i in stop_nodes and j in stop_nodes else d
+            for j, d in enumerate(row)
+        ]
+        for i, row in enumerate(p.distance_m)
+    ]
 
 
 def solve(problem: VrpProblem) -> VrpSolution:
@@ -228,11 +255,13 @@ def solve(problem: VrpProblem) -> VrpSolution:
         service[s.node] = s.service_s
         demand[s.node] = s.demand
 
-    # Cost: distance.
-    def distance_cb(i: int, j: int) -> int:
-        return p.distance_m[manager.IndexToNode(i)][manager.IndexToNode(j)]
+    # Cost: distance, plus the long-leg penalty between stops.
+    cost_m = arc_costs(p)
 
-    routing.SetArcCostEvaluatorOfAllVehicles(routing.RegisterTransitCallback(distance_cb))
+    def cost_cb(i: int, j: int) -> int:
+        return cost_m[manager.IndexToNode(i)][manager.IndexToNode(j)]
+
+    routing.SetArcCostEvaluatorOfAllVehicles(routing.RegisterTransitCallback(cost_cb))
     for k, v in enumerate(p.vehicles):
         if v.fixed_cost:
             routing.SetFixedCostOfVehicle(v.fixed_cost, k)

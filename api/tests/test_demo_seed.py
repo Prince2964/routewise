@@ -76,3 +76,16 @@ def test_set_cost_per_km(env, monkeypatch, capsys) -> None:
     ).fetchone()[0]
     assert cost == 950
     assert cli.main(["set-cost-per-km", "--org", "no-such-org", "--rupees", "8"]) == 1
+
+
+def test_set_cost_per_van_day(env, monkeypatch, capsys) -> None:
+    assert seed(monkeypatch, "--password-stdin") == 0
+    assert cli.main(["set-cost-per-van-day", "--org", demo.SLUG, "--rupees", "2100"]) == 0
+    assert "Rs 2,100.00" in capsys.readouterr().out
+    cost = env.db.execute(
+        "SELECT cost_per_vehicle_day_paise FROM orgs WHERE slug = %s", (demo.SLUG,)
+    ).fetchone()[0]
+    env.db.commit()
+    assert cost == 210_000
+    assert cli.main(["set-cost-per-van-day", "--org", demo.SLUG, "--rupees", "-1"]) == 1
+    assert cli.main(["set-cost-per-van-day", "--org", demo.SLUG, "--rupees", "1800"]) == 0

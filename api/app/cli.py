@@ -11,6 +11,7 @@
     python -m app.cli purge-geocode-cache          (expired shared-cache rows; owner role)
     python -m app.cli seed-demo [--date 2026-11-19] [--password-stdin]
     python -m app.cli set-cost-per-km --org acme --rupees 9.5
+    python -m app.cli set-cost-per-van-day --org acme --rupees 1800
     python -m app.cli geocode-bakeoff --prepare-truth
     python -m app.cli geocode-bakeoff --providers mappls,nominatim
 
@@ -240,6 +241,16 @@ async def _run(args: argparse.Namespace) -> str:
                     raise CliError(f"no org with slug {args.org!r}")
                 org.cost_per_km_paise = round(args.rupees * 100)
                 return f"{org.slug}: cost per km = Rs {org.cost_per_km_paise / 100:.2f}"
+            if args.command == "set-cost-per-van-day":
+                if args.rupees < 0 or args.rupees > 100_000:
+                    raise CliError("--rupees must be between 0 and 100000")
+                org = await session.scalar(select(Org).where(Org.slug == args.org))
+                if org is None:
+                    raise CliError(f"no org with slug {args.org!r}")
+                org.cost_per_vehicle_day_paise = round(args.rupees * 100)
+                return (
+                    f"{org.slug}: cost per van-day = Rs {org.cost_per_vehicle_day_paise / 100:,.2f}"
+                )
             if args.command == "purge-geocode-cache":
                 result = await session.execute(
                     text("DELETE FROM geocode_cache WHERE expires_at <= now()")
@@ -336,6 +347,12 @@ def _parser() -> argparse.ArgumentParser:
     cost = sub.add_parser("set-cost-per-km", help="the org's running cost per km (Rs saved)")
     cost.add_argument("--org", required=True, help="org slug")
     cost.add_argument("--rupees", required=True, type=float, help="e.g. 8 or 9.5")
+
+    van = sub.add_parser(
+        "set-cost-per-van-day", help="what a van costs per day it's used (solver + Rs saved)"
+    )
+    van.add_argument("--org", required=True, help="org slug")
+    van.add_argument("--rupees", required=True, type=float, help="e.g. 1800")
 
     bake = sub.add_parser("geocode-bakeoff", help="compare geocoders on known places (ADR 0002)")
     bake.add_argument("--providers", default="mappls,nominatim", help="comma-separated")

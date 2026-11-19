@@ -401,6 +401,7 @@ export type PlanSavings = {
   /** Baseline minus optimized (negative if the baseline was shorter). */
   distanceM: number;
   percent: number;
+  /** Km saved x cost per km, plus vans saved x cost per van-day. */
   rupeesPaise: Paise;
   /** Stops served beyond the baseline (>= 0). */
   extraStops: number;
@@ -433,6 +434,8 @@ export type PlanSummary = {
   baselineVehicles: number | null;
   savings: PlanSavings | null;
   costPerKmPaise: Paise;
+  /** What a van costs per day it's used: the solver's van cost, and "1 van fewer" in ₹. */
+  costPerVehicleDayPaise: Paise;
 };
 
 export type RouteStop = {

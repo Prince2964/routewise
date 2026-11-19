@@ -193,7 +193,9 @@ def test_create_optimize_and_read_routes(env, org) -> None:
     assert sv["baselineDistanceM"] == p["baselineDistanceM"]
     assert sv["distanceM"] == p["baselineDistanceM"] - p["totalDistanceM"]
     assert sv["percent"] == round(100 * sv["distanceM"] / sv["baselineDistanceM"], 1)
-    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 800)
+    # Km saved at Rs 8/km, plus vans saved at Rs 1,800 per van-day (the defaults).
+    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 800) + sv["vansSaved"] * 180_000
+    assert p["costPerVehicleDayPaise"] == 180_000
     assert sv["extraStops"] == 12 - p["baselineServed"]
     assert sv["vansSaved"] == p["baselineVehicles"] - p["routes"]
     assert (
@@ -244,13 +246,18 @@ def test_savings_count_extra_stops_and_vans_when_the_plan_served_more(env, org) 
     people, depot, _, api = org
     plan = create_plan(api, depot)
     optimize(api, plan["id"])
-    env.db.execute("UPDATE orgs SET cost_per_km_paise = 1200 WHERE id = %s", (people.org_id,))
+    env.db.execute(
+        "UPDATE orgs SET cost_per_km_paise = 1200, cost_per_vehicle_day_paise = 200000 "
+        "WHERE id = %s",
+        (people.org_id,),
+    )
     p = api.get(f"/v1/plans/{plan['id']}").json()
     set_baseline(env, plan["id"], served=p["served"] - 2, vehicles=p["routes"] + 1)
     p = api.get(f"/v1/plans/{plan['id']}").json()
     sv = p["savings"]
     assert sv["extraStops"] == 2 and sv["vansSaved"] == 1
-    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 1200)
+    # "1 van fewer" adds a van-day to the Rs saved.
+    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 1200) + 200_000
     assert p["costPerKmPaise"] == 1200
 
     # Plans optimized before baseline vans were stored: no van comparison.

@@ -87,20 +87,24 @@ def job_out(j: Job) -> JobOut:
     return JobOut.model_validate(j, from_attributes=True)
 
 
-def savings(plan: Plan, served: int, vans: int, cost_per_km_paise: int) -> PlanSavings | None:
+def savings(
+    plan: Plan, served: int, vans: int, cost_per_km_paise: int, cost_per_vehicle_day_paise: int
+) -> PlanSavings | None:
     """The plan vs the nearest-neighbour baseline. None when there's no baseline, or when the
     plan served fewer stops (fewer km would then just mean less work done)."""
     base, total = plan.baseline_distance_m, plan.total_distance_m
     if not base or total is None or plan.baseline_served is None or served < plan.baseline_served:
         return None
     saved = base - total
+    vans_saved = (plan.baseline_vehicles - vans) if plan.baseline_vehicles is not None else 0
     return PlanSavings(
         baseline_distance_m=base,
         distance_m=saved,
         percent=round(100 * saved / base, 1),
-        rupees_paise=round(saved / 1000 * cost_per_km_paise),
+        rupees_paise=round(saved / 1000 * cost_per_km_paise)
+        + vans_saved * cost_per_vehicle_day_paise,
         extra_stops=served - plan.baseline_served,
-        vans_saved=(plan.baseline_vehicles - vans) if plan.baseline_vehicles is not None else 0,
+        vans_saved=vans_saved,
     )
 
 
@@ -112,7 +116,13 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
     depot_point = (
         await s.execute(select(func.ST_Y(dg), func.ST_X(dg)).where(Depot.id == plan.depot_id))
     ).first()
-    cost = await s.scalar(select(Org.cost_per_km_paise).where(Org.id == plan.org_id)) or 0
+    cost, van_cost = (
+        await s.execute(
+            select(Org.cost_per_km_paise, Org.cost_per_vehicle_day_paise).where(
+                Org.id == plan.org_id
+            )
+        )
+    ).one()
     served = (
         await s.scalar(
             select(func.count())
@@ -144,8 +154,8 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
         warnings=[PlanWarning(**w) for w in plan.warnings], optimized_at=plan.optimized_at,
         created_at=plan.created_at, baseline_distance_m=plan.baseline_distance_m,
         baseline_served=plan.baseline_served, baseline_vehicles=plan.baseline_vehicles,
-        savings=savings(plan, served, routes or 0, cost),
-        cost_per_km_paise=cost,
+        savings=savings(plan, served, routes or 0, cost, van_cost),
+        cost_per_km_paise=cost, cost_per_vehicle_day_paise=van_cost,
     )  # fmt: skip
 
 

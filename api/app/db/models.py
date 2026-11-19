@@ -91,10 +91,17 @@ class Org(IdMixin, TimestampMixin, Base):
     timezone: Mapped[str] = mapped_column(Text, server_default="Asia/Kolkata")
     # Running cost per km (fuel, wear, driver time), for "₹ saved" in the planner. Default ₹8.
     cost_per_km_paise: Mapped[int] = mapped_column(BigInteger, server_default=text("800"))
+    # What a van costs per day it's used (driver, rent, overheads). Default ₹1,800. The solver
+    # weighs it against km (so it won't add a van to save a few km), and "1 van fewer" in the
+    # planner's ₹ saved uses it.
+    cost_per_vehicle_day_paise: Mapped[int] = mapped_column(
+        BigInteger, server_default=text("180000")
+    )
 
     __table_args__ = (
         CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),
         CheckConstraint("cost_per_km_paise >= 0", name="cost_per_km"),
+        CheckConstraint("cost_per_vehicle_day_paise >= 0", name="cost_per_vehicle_day"),
     )
 
 

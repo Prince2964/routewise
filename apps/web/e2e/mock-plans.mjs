@@ -88,7 +88,7 @@ function plan(date, fields) {
     totalDistanceM: null, totalDurationS: null, matrixSource: null, warnings: [], optimizedAt: null,
     createdAt: new Date().toISOString(), baselineDistanceM: null, baselineServed: null,
     baselineVehicles: null, savings: null,
-    costPerKmPaise: 800, routesDetail: [], unservedOrders: [], latestJob: null, ...fields,
+    costPerKmPaise: 800, costPerVehicleDayPaise: 180000, routesDetail: [], unservedOrders: [], latestJob: null, ...fields,
   };
 }
 
@@ -134,7 +134,7 @@ ready.baselineVehicles = ready.routes + 1;
   const saved = ready.baselineDistanceM - ready.totalDistanceM;
   ready.savings = { baselineDistanceM: ready.baselineDistanceM, distanceM: saved,
     percent: Math.round((1000 * saved) / ready.baselineDistanceM) / 10,
-    rupeesPaise: Math.round((saved / 1000) * 800), extraStops: 2, vansSaved: 1 };
+    rupeesPaise: Math.round((saved / 1000) * 800) + 180000, extraStops: 2, vansSaved: 1 };
 }
 
 const unfair = withRoutes(plan("2030-01-17", {}), makeRoutes(3, 4));

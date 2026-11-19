@@ -55,12 +55,16 @@ export function savingsText(plan: Pick<PlanSummary, "savings">): string | null {
 }
 
 /** What the savings compare against, for the tooltip next to them. */
-export function savingsExplainer(costPerKmPaise: number): string {
+export function savingsExplainer(costPerKmPaise: number, costPerVehicleDayPaise: number): string {
+  const rates = [
+    costPerKmPaise > 0 ? `${formatRupees(costPerKmPaise)} per km` : null,
+    costPerVehicleDayPaise > 0 ? `${formatRupees(costPerVehicleDayPaise)} per van-day` : null,
+  ].filter(Boolean);
   return (
     "Compared with nearest-neighbour planning (each van always drives to the closest " +
     "remaining stop) on the same orders and vans. Shown when this plan serves at least as " +
     "many stops; extra stops served and vans saved are counted too." +
-    (costPerKmPaise > 0 ? ` ₹ at ${formatRupees(costPerKmPaise)} per km.` : "")
+    (rates.length ? ` ₹ at ${rates.join(" and ")}.` : "")
   );
 }
 

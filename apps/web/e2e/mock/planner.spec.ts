@@ -31,11 +31,11 @@ test("a ready plan: summary with savings, warnings, routes, unserved and the tim
   await expect(page.getByRole("heading", { name: "Route Planner" })).toBeVisible();
   await expect(page.getByTestId("plan-status")).toHaveText("Ready");
   await expect(page.getByTestId("plan-savings")).toHaveText(
-    "34% fewer km · ≈ ₹2,600 saved · +2 stops served · 1 van fewer",
+    "34% fewer km · ≈ ₹4,400 saved · +2 stops served · 1 van fewer",
   );
   await page.getByRole("button", { name: "How savings are calculated" }).hover();
   await expect(page.getByRole("tooltip")).toContainText("at least as many stops");
-  await expect(page.getByRole("tooltip")).toContainText("₹8 per km");
+  await expect(page.getByRole("tooltip")).toContainText("₹8 per km and ₹1,800 per van-day");
   await page.mouse.move(0, 0);
 
   // High warnings first.

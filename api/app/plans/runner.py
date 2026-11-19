@@ -35,6 +35,7 @@ from app.db.models import (
     Driver,
     Job,
     Order,
+    Org,
     Plan,
     PlanUnserved,
     Route,
@@ -247,6 +248,14 @@ async def _run(
         ]
         orders = await plan_orders(s, plan)
         depot = await _point(s, Depot, plan.depot_id)
+        costs = (
+            await s.execute(
+                select(Org.cost_per_vehicle_day_paise, Org.cost_per_km_paise).where(
+                    Org.id == org_id
+                )
+            )
+        ).one()
+        van_cost = build.van_cost_m(*costs)
         plan_id, default_limit = plan.id, time_limit
     if not vehicles:
         raise PlanError("No active vehicles to plan with at this depot.")
@@ -275,7 +284,14 @@ async def _run(
     if servable:
         await hb.set("solving", 0.3)
         problem = build.build_problem(
-            servable, vehicles, matrix.distance_m, matrix.duration_s, time_limit=limit
+            servable,
+            vehicles,
+            matrix.distance_m,
+            matrix.duration_s,
+            time_limit=limit,
+            van_cost_m=van_cost,
+            long_leg_threshold_m=settings.optimize_long_leg_threshold_m,
+            long_leg_penalty_pct=settings.optimize_long_leg_penalty_pct,
         )
         t0 = time.monotonic()
         solution = await _solve(problem, pool)

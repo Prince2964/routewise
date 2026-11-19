@@ -3,6 +3,8 @@
 By default it uses the committed 200-stop dataset and its saved OSRM matrix, so it runs without
 OSRM. `--stops/--vehicles/--seed` generate a dataset on the fly (matrix from OSRM by default).
 `--write-data` regenerates the committed dataset and its matrix (needs OSRM).
+`--van-cost-km` / `--long-leg-threshold-m` / `--long-leg-penalty-pct` set the solver's van cost
+and compactness penalty (#49); both are off by default. Every row reports compactness too.
 """
 
 from __future__ import annotations
@@ -11,13 +13,16 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.bench import dataset as ds
 from routewise_optimizer.bench import matrix as mx
 from routewise_optimizer.checks import check_solution
+from routewise_optimizer.compactness import measure
 from routewise_optimizer.matrix_builder import Matrix
+from routewise_optimizer.units import to_meters
 from routewise_optimizer.vrptw import (
     FIRST_SOLUTION_STRATEGIES,
     METAHEURISTICS,
@@ -30,7 +35,10 @@ from routewise_optimizer.vrptw import (
 DEFAULT_TIME_LIMIT_S = 20.0
 
 
-def _summary(method: str, problem: VrpProblem, sol: VrpSolution) -> dict[str, Any]:
+def _summary(
+    method: str, problem: VrpProblem, sol: VrpSolution, dataset: dict[str, Any], m: Matrix
+) -> dict[str, Any]:
+    c = measure(sol, ds.points(dataset), m.distance_m)
     return {
         "method": method,
         "status": sol.status,
@@ -40,14 +48,27 @@ def _summary(method: str, problem: VrpProblem, sol: VrpSolution) -> dict[str, An
         "vehicles_used": sol.vehicles_used,
         "unserved": len(sol.dropped),
         "violations": check_solution(problem, sol),
+        "compactness": {
+            "avg_span_km": round(c.avg_span_m / 1000, 1),
+            "max_span_km": round(c.max_span_m / 1000, 1),
+            "longest_leg_km": round(c.longest_leg_m / 1000, 1),
+            "legs_over_5km": c.legs_over_5km,
+            "mixing_pct": c.mixing_pct,
+        },
     }
 
 
-def run(dataset: dict[str, Any], m: Matrix, options: SolveOptions) -> dict[str, Any]:
+def run(
+    dataset: dict[str, Any], m: Matrix, options: SolveOptions, van_cost_m: int = 0
+) -> dict[str, Any]:
     """Solve the dataset with both methods on the same matrix and compare them."""
     problem = ds.to_problem(dataset, m.distance_m, m.duration_s, options)
-    baseline = _summary("nearest neighbour", problem, nearest_neighbour(problem))
-    solver = _summary("OR-Tools CVRPTW", problem, solve(problem))
+    if van_cost_m:
+        problem = replace(
+            problem, vehicles=[replace(v, fixed_cost=van_cost_m) for v in problem.vehicles]
+        )
+    baseline = _summary("nearest neighbour", problem, nearest_neighbour(problem), dataset, m)
+    solver = _summary("OR-Tools CVRPTW", problem, solve(problem), dataset, m)
     nn_m = baseline["total_distance_m"]
     return {
         "dataset": dataset["name"],
@@ -58,6 +79,9 @@ def run(dataset: dict[str, Any], m: Matrix, options: SolveOptions) -> dict[str, 
             "time_limit_s": options.time_limit_s,
             "first_solution": options.first_solution,
             "metaheuristic": options.metaheuristic,
+            "van_cost_km": van_cost_m / 1000,
+            "long_leg_threshold_m": options.long_leg_threshold_m,
+            "long_leg_penalty_pct": options.long_leg_penalty_pct,
         },
         "baseline": baseline,
         "solver": solver,
@@ -75,14 +99,23 @@ def format_report(r: dict[str, Any]) -> str:
             f"{r['vehicles']} vehicles), {r['matrix']} matrix"
         ),
         f"Solver: {o['first_solution']} + {o['metaheuristic']}, time limit {o['time_limit_s']:g} s",
+        (
+            f"Van cost {o['van_cost_km']:g} km; long legs over {o['long_leg_threshold_m']} m "
+            f"+{o['long_leg_penalty_pct']}%"
+        ),
         "",
-        f"{'method':<20}{'time (s)':>10}{'total km':>11}{'vehicles':>10}{'unserved':>10}  check",
+        (
+            f"{'method':<20}{'time (s)':>10}{'total km':>11}{'vehicles':>10}{'unserved':>10}"
+            f"{'avg span':>10}{'long leg':>10}{'mixing':>8}  check"
+        ),
     ]
     for row in (r["baseline"], r["solver"]):
         check = "ok" if not row["violations"] and row["status"] == "ok" else "FAIL"
+        c = row["compactness"]
         lines.append(
             f"{row['method']:<20}{row['solve_time_s']:>10.2f}{row['total_km']:>11.1f}"
-            f"{row['vehicles_used']:>10}{row['unserved']:>10}  {check}"
+            f"{row['vehicles_used']:>10}{row['unserved']:>10}{c['avg_span_km']:>9.1f}k"
+            f"{c['longest_leg_km']:>9.1f}k{c['mixing_pct']:>7.1f}%  {check}"
         )
     lines.append("")
     if r["saving_pct"] is not None:
@@ -118,6 +151,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     a.add_argument("--osrm-url", default=mx.DEFAULT_OSRM_URL)
     a.add_argument("--json", action="store_true", help="print the results as JSON")
+    a.add_argument(
+        "--van-cost-km", type=float, default=0.0, help="each used van costs this many km (e.g. 225)"
+    )
+    a.add_argument("--long-leg-threshold-m", type=int, default=0)
+    a.add_argument("--long-leg-penalty-pct", type=int, default=0, help="e.g. 200 (0 = off)")
     a.add_argument(
         "--write-data",
         action="store_true",
@@ -166,8 +204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         time_limit_s=args.time_limit,
         first_solution=args.first_solution,
         metaheuristic=args.metaheuristic,
+        long_leg_threshold_m=args.long_leg_threshold_m,
+        long_leg_penalty_pct=args.long_leg_penalty_pct,
     )
-    result = run(dataset, m, options)
+    result = run(dataset, m, options, van_cost_m=to_meters(args.van_cost_km * 1000))
     print(json.dumps(result, indent=2) if args.json else format_report(result))
 
     ok = all(

@@ -111,8 +111,11 @@ describe("savingsText", () => {
   });
 
   it("explains the comparison", () => {
-    expect(savingsExplainer(800)).toMatch(/nearest-neighbour.*at least as many stops.*₹8 per km\.$/);
-    expect(savingsExplainer(0)).not.toContain("₹");
+    expect(savingsExplainer(800, 180_000)).toMatch(
+      /nearest-neighbour.*at least as many stops.*₹8 per km and ₹1,800 per van-day\.$/,
+    );
+    expect(savingsExplainer(800, 0)).toMatch(/₹8 per km\.$/);
+    expect(savingsExplainer(0, 0)).not.toContain("₹");
   });
 });
 

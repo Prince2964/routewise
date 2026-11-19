@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     optimize_heartbeat_s: float = Field(default=10, gt=0, le=60)
     # Upper bound on the solver's time limit (seconds), whatever a request asks for.
     optimize_max_time_s: float = Field(default=120, gt=0, le=600)
+    # Compactness (#49): legs between two stops longer than this cost extra in the solver
+    # (penalty_pct % of the meters over it; 0 turns it off). Reported km are always real.
+    optimize_long_leg_threshold_m: int = Field(default=3000, ge=0, le=100_000)
+    optimize_long_leg_penalty_pct: int = Field(default=200, ge=0, le=10_000)
     # Staged rows (personal data) are deleted this long after upload if never imported.
     import_retention_s: int = Field(default=24 * HOUR, ge=60)
 
