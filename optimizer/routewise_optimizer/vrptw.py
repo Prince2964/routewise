@@ -7,20 +7,28 @@ windows, shifts, arrivals) are **seconds since midnight**, the same as `timeWind
 packages/shared. Convert floats with `routewise_optimizer.units`; this module rejects them.
 
 Model:
-- Cost = total distance (+ each used vehicle's `fixed_cost`, 0 by default). Time is a
-  constraint here, not a cost.
+- Cost = total distance (+ each used vehicle's `fixed_cost`, 0 by default) + the long-leg
+  penalty (compactness, #49): a leg between two stops longer than
+  `options.long_leg_threshold_m` costs `long_leg_penalty_pct`% extra per meter over the
+  threshold. Legs to and from depots are exempt. The penalty is cost only: reported distances
+  are always real meters. Time is a constraint here, not a cost.
 - Capacity: sum of stop demands on a route <= vehicle capacity.
 - Time: travel(i -> j) = service time at i + duration(i, j). Vehicles may wait (arrive early,
   start service when the window opens). Stop windows and vehicle shifts are hard constraints.
 - Optional stops: every stop can be left unserved at `drop_penalty` (default: 10,000 km worth
   of distance, so stops are dropped only when they can't be fitted). `required=True` stops
   are never dropped; if one can't be served the result is `status="infeasible"`.
+- Search: `options.solution_limit` stops it deterministically (the same problem gives the
+  same routes on any machine); the time limit is a cap. `solve_multi` / `start_variants` +
+  `best_of` run several first-solution starts and keep the one with the lowest cost.
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from concurrent.futures import Executor
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
@@ -73,6 +81,14 @@ class SolveOptions:
     time_limit_s: float = 10.0
     first_solution: str = "PATH_CHEAPEST_ARC"
     metaheuristic: str = "GUIDED_LOCAL_SEARCH"
+    # Compactness (#49): stop-to-stop legs over the threshold cost this much extra, in % of
+    # the meters over it (200 = the excess counts 3x). 0 turns it off.
+    long_leg_threshold_m: int = 0
+    long_leg_penalty_pct: int = 0
+    # Stop after this many solutions (0: no limit). Unlike the time limit, it doesn't depend
+    # on the machine or its load, so the same problem always gives the same routes; the time
+    # limit is then only a safety cap (`VrpSolution.hit_time_limit` says when it was reached).
+    solution_limit: int = 0
 
 
 @dataclass(frozen=True)
@@ -127,6 +143,9 @@ class VrpSolution:
     objective: int | None
     solve_time_s: float
     message: str = ""
+    # The search stopped at the time limit (not the solution limit): another run may differ.
+    hit_time_limit: bool = False
+    first_solution: str = ""  # the start this solution came from
 
 
 # --------------------------------------------------------------------------- validation
@@ -205,9 +224,30 @@ def _validate(p: VrpProblem) -> None:
         )
     if o.metaheuristic not in METAHEURISTICS:
         raise ValueError(f"unknown metaheuristic {o.metaheuristic!r}; one of {METAHEURISTICS}")
+    _int("options.long_leg_threshold_m", o.long_leg_threshold_m)
+    _int("options.solution_limit", o.solution_limit)
+    _int("options.long_leg_penalty_pct", o.long_leg_penalty_pct)
+    if o.long_leg_threshold_m < 0 or o.long_leg_penalty_pct < 0:
+        raise ValueError("options.long_leg_threshold_m and long_leg_penalty_pct must be >= 0")
 
 
 # --------------------------------------------------------------------------- solve
+
+
+def arc_costs(p: VrpProblem) -> list[list[int]]:
+    """The solver's arc costs: real meters, plus the long-leg penalty between two stops
+    (integer maths: excess * pct // 100). The same matrix when the penalty is off."""
+    t, pct = p.options.long_leg_threshold_m, p.options.long_leg_penalty_pct
+    if not pct:
+        return p.distance_m
+    stop_nodes = {s.node for s in p.stops}
+    return [
+        [
+            d + (d - t) * pct // 100 if d > t and i in stop_nodes and j in stop_nodes else d
+            for j, d in enumerate(row)
+        ]
+        for i, row in enumerate(p.distance_m)
+    ]
 
 
 def solve(problem: VrpProblem) -> VrpSolution:
@@ -228,11 +268,13 @@ def solve(problem: VrpProblem) -> VrpSolution:
         service[s.node] = s.service_s
         demand[s.node] = s.demand
 
-    # Cost: distance.
-    def distance_cb(i: int, j: int) -> int:
-        return p.distance_m[manager.IndexToNode(i)][manager.IndexToNode(j)]
+    # Cost: distance, plus the long-leg penalty between stops.
+    cost_m = arc_costs(p)
 
-    routing.SetArcCostEvaluatorOfAllVehicles(routing.RegisterTransitCallback(distance_cb))
+    def cost_cb(i: int, j: int) -> int:
+        return cost_m[manager.IndexToNode(i)][manager.IndexToNode(j)]
+
+    routing.SetArcCostEvaluatorOfAllVehicles(routing.RegisterTransitCallback(cost_cb))
     for k, v in enumerate(p.vehicles):
         if v.fixed_cost:
             routing.SetFixedCostOfVehicle(v.fixed_cost, k)
@@ -289,10 +331,16 @@ def solve(problem: VrpProblem) -> VrpSolution:
     params = pywrapcp.DefaultRoutingSearchParameters()
     params.first_solution_strategy = _FIRST[p.options.first_solution].number
     params.local_search_metaheuristic = _META[p.options.metaheuristic].number
-    params.time_limit.FromMilliseconds(max(1, int(p.options.time_limit_s * 1000)))
+    time_limit_ms = max(1, int(p.options.time_limit_s * 1000))
+    params.time_limit.FromMilliseconds(time_limit_ms)
+    if p.options.solution_limit:
+        params.solution_limit = p.options.solution_limit
 
     assignment = routing.SolveWithParameters(params)
     elapsed = time.perf_counter() - started
+    # OR-Tools doesn't say which limit stopped it. Without a solution limit, the time limit
+    # always does; with one, being within 2% of the time limit means the cap was reached.
+    hit_time_limit = not p.options.solution_limit or elapsed * 1000 >= 0.98 * time_limit_ms
 
     if assignment is None:
         code = _STATUS.get(routing.status(), "?")
@@ -306,6 +354,8 @@ def solve(problem: VrpProblem) -> VrpSolution:
             vehicles_used=0,
             objective=None,
             solve_time_s=elapsed,
+            hit_time_limit=hit_time_limit,
+            first_solution=p.options.first_solution,
             message=(
                 f"no solution found ({code})"
                 + (f"; required stops {required[:10]} may not fit" if required else "")
@@ -356,4 +406,50 @@ def solve(problem: VrpProblem) -> VrpSolution:
         vehicles_used=sum(1 for r in routes if r.visits),
         objective=assignment.ObjectiveValue(),
         solve_time_s=elapsed,
+        hit_time_limit=hit_time_limit,
+        first_solution=p.options.first_solution,
     )
+
+
+# --------------------------------------------------------------------------- multi-start
+
+# The starts, in order: start k uses STARTS[k] (the problem's own first_solution is ignored
+# when there's more than one start). Each start is deterministic, so with a solution limit the
+# same problem always gives the same plan. Order matters for ties (the earlier start wins).
+STARTS = ("PATH_CHEAPEST_ARC", "SAVINGS", "PARALLEL_CHEAPEST_INSERTION")
+
+
+def start_variants(problem: VrpProblem, starts: int) -> list[VrpProblem]:
+    """One problem per start. One start: the problem unchanged."""
+    if not 1 <= starts <= len(STARTS):
+        raise ValueError(f"starts must be between 1 and {len(STARTS)}, got {starts}")
+    if starts == 1:
+        return [problem]
+    return [
+        replace(problem, options=replace(problem.options, first_solution=fs))
+        for fs in STARTS[:starts]
+    ]
+
+
+def best_of(solutions: Sequence[VrpSolution]) -> VrpSolution:
+    """The cheapest solution by the solver's own cost (objective: km + penalties + van
+    costs + dropped stops), ties to the earlier start. Solutions without one (no solution
+    found) only win when none has one; `solve_time_s` is the slowest start's."""
+    if not solutions:
+        raise ValueError("no solutions")
+    found = [(s.objective, k) for k, s in enumerate(solutions) if s.objective is not None]
+    best = solutions[min(found)[1] if found else 0]
+    return replace(
+        best,
+        solve_time_s=max(s.solve_time_s for s in solutions),
+        hit_time_limit=any(s.hit_time_limit for s in solutions),
+    )
+
+
+def solve_multi(problem: VrpProblem, starts: int, executor: Executor | None = None) -> VrpSolution:
+    """Solve from each start (in parallel on `executor`, else one after another) and keep
+    the cheapest. The API runs the starts in its own process pool instead, with the same
+    `start_variants` and `best_of`."""
+    variants = start_variants(problem, starts)
+    run = executor.map if executor is not None else map
+    return best_of(list(run(solve, variants)))

@@ -24,7 +24,7 @@ from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.checks import check_solution
 from routewise_optimizer.matrix_builder import LatLng as MLatLng
 from routewise_optimizer.matrix_builder import Matrix, RoutePath, build_matrix, build_route_path
-from routewise_optimizer.vrptw import VrpProblem, VrpSolution, solve
+from routewise_optimizer.vrptw import VrpProblem, VrpSolution, best_of, solve, start_variants
 from sqlalchemy import and_, cast, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -35,6 +35,7 @@ from app.db.models import (
     Driver,
     Job,
     Order,
+    Org,
     Plan,
     PlanUnserved,
     Route,
@@ -247,6 +248,14 @@ async def _run(
         ]
         orders = await plan_orders(s, plan)
         depot = await _point(s, Depot, plan.depot_id)
+        costs = (
+            await s.execute(
+                select(Org.cost_per_vehicle_day_paise, Org.cost_per_km_paise).where(
+                    Org.id == org_id
+                )
+            )
+        ).one()
+        van_cost = build.van_cost_m(*costs)
         plan_id, default_limit = plan.id, time_limit
     if not vehicles:
         raise PlanError("No active vehicles to plan with at this depot.")
@@ -271,16 +280,28 @@ async def _run(
     baseline_m: int | None = None
     baseline_served: int | None = None
     baseline_vehicles: int | None = None
+    solver_start: str | None = None
+    hit_time_limit = False
     total_m = total_s = 0
     if servable:
         await hb.set("solving", 0.3)
         problem = build.build_problem(
-            servable, vehicles, matrix.distance_m, matrix.duration_s, time_limit=limit
+            servable,
+            vehicles,
+            matrix.distance_m,
+            matrix.duration_s,
+            time_limit=limit,
+            van_cost_m=van_cost,
+            long_leg_threshold_m=settings.optimize_long_leg_threshold_m,
+            long_leg_penalty_pct=settings.optimize_long_leg_penalty_pct,
+            solution_limit=settings.optimize_solution_limit,
         )
         t0 = time.monotonic()
-        solution = await _solve(problem, pool)
+        solution = await _solve(problem, pool, settings.optimize_starts)
         log.info("solved", job_id=str(job_id), stops=len(servable), seconds=round(time.monotonic() - t0, 1),
-                 status=solution.status)  # fmt: skip
+                 status=solution.status, start=solution.first_solution,
+                 hit_time_limit=solution.hit_time_limit)  # fmt: skip
+        solver_start, hit_time_limit = solution.first_solution, solution.hit_time_limit
         if solution.status != "ok":
             raise PlanError("The solver found no solution in time. Try again with more time.")
         # 4. Check every route independently before saving anything.
@@ -407,12 +428,18 @@ async def _run(
             "matrixSource": matrix.source,
             "baselineDistanceM": baseline_m,
             "timeLimitS": limit,
+            # Which start won, and whether the time cap (not the solution limit) ended the
+            # search: then re-running may give a different plan.
+            "solverStart": solver_start,
+            "hitTimeLimit": hit_time_limit,
         }
     log.info("optimize done", job_id=str(job_id), routes=len(routes), unserved=len(unserved))
 
 
-async def _solve(problem: VrpProblem, pool: Executor | None) -> VrpSolution:
-    return await _run_in(pool, solve, problem)
+async def _solve(problem: VrpProblem, pool: Executor | None, starts: int) -> VrpSolution:
+    """Every start at once (the worker's pool has one process per start); the cheapest wins."""
+    variants = start_variants(problem, starts)
+    return best_of(await asyncio.gather(*(_run_in(pool, solve, v) for v in variants)))
 
 
 async def _run_in(pool: Executor | None, fn: Callable[..., Any], *args: Any) -> Any:

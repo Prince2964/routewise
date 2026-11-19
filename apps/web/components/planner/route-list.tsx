@@ -56,7 +56,7 @@ export function PlanSummaryLine({ plan }: { plan: PlanDetail }) {
                 </button>
               </TooltipTrigger>
               <TooltipContent className="max-w-72" data-testid="savings-tooltip">
-                {savingsExplainer(plan.costPerKmPaise)}
+                {savingsExplainer(plan.costPerKmPaise, plan.costPerVehicleDayPaise)}
               </TooltipContent>
             </Tooltip>
           </span>

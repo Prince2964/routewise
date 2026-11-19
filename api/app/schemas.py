@@ -512,7 +512,8 @@ class PlanSavings(ApiModel):
     baseline_distance_m: int
     distance_m: int  # baseline minus optimized (negative if the baseline was shorter)
     percent: float  # of the baseline distance
-    rupees_paise: int  # distance saved x the org's cost per km
+    # Km saved x the org's cost per km, plus vans saved x its cost per van-day.
+    rupees_paise: int
     extra_stops: int  # stops the plan served beyond the baseline (>= 0)
     vans_saved: int  # baseline vans minus the plan's (negative if the plan used more)
 
@@ -540,6 +541,7 @@ class PlanSummary(ApiModel):
     baseline_vehicles: int | None
     savings: PlanSavings | None
     cost_per_km_paise: int
+    cost_per_vehicle_day_paise: int
 
 
 class RouteStopOut(ApiModel):

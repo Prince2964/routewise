@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import psycopg
 import pytest
 import redis
+from routewise_optimizer.vrptw import STARTS
 
 from app.jobs import InlineQueue
 from app.plans import polyline, runner
@@ -133,6 +134,11 @@ def optimize(api: Api, plan_id: str, **body):
     return api.post(f"/v1/plans/{plan_id}/optimize", {"timeLimitS": 1, **body})
 
 
+def stop_sequences(api: Api, plan_id: str) -> dict[str, list[str]]:
+    routes = api.get(f"/v1/plans/{plan_id}").json()["routesDetail"]
+    return {rt["vehicle"]["id"]: [s["orderId"] for s in rt["stops"]] for rt in routes}
+
+
 # ------------------------------------------------------------------ the happy path
 
 
@@ -149,6 +155,8 @@ def test_create_optimize_and_read_routes(env, org) -> None:
     r = job["result"]
     assert (r["ordersAdded"], r["orders"], r["planned"], r["unserved"]) == (0, 12, 12, 0)
     assert r["matrixSource"] == "osrm" and r["timeLimitS"] == 10.0
+    # The cheapest of the starts; the solution limit, not the clock, ended the search.
+    assert r["solverStart"] in STARTS and r["hitTimeLimit"] is False
 
     p = api.get(f"/v1/plans/{plan['id']}").json()
     assert p["status"] == "ready" and p["matrixSource"] == "osrm"
@@ -193,7 +201,9 @@ def test_create_optimize_and_read_routes(env, org) -> None:
     assert sv["baselineDistanceM"] == p["baselineDistanceM"]
     assert sv["distanceM"] == p["baselineDistanceM"] - p["totalDistanceM"]
     assert sv["percent"] == round(100 * sv["distanceM"] / sv["baselineDistanceM"], 1)
-    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 800)
+    # Km saved at Rs 8/km, plus vans saved at Rs 1,800 per van-day (the defaults).
+    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 800) + sv["vansSaved"] * 180_000
+    assert p["costPerVehicleDayPaise"] == 180_000
     assert sv["extraStops"] == 12 - p["baselineServed"]
     assert sv["vansSaved"] == p["baselineVehicles"] - p["routes"]
     assert (
@@ -244,13 +254,18 @@ def test_savings_count_extra_stops_and_vans_when_the_plan_served_more(env, org) 
     people, depot, _, api = org
     plan = create_plan(api, depot)
     optimize(api, plan["id"])
-    env.db.execute("UPDATE orgs SET cost_per_km_paise = 1200 WHERE id = %s", (people.org_id,))
+    env.db.execute(
+        "UPDATE orgs SET cost_per_km_paise = 1200, cost_per_vehicle_day_paise = 200000 "
+        "WHERE id = %s",
+        (people.org_id,),
+    )
     p = api.get(f"/v1/plans/{plan['id']}").json()
     set_baseline(env, plan["id"], served=p["served"] - 2, vehicles=p["routes"] + 1)
     p = api.get(f"/v1/plans/{plan['id']}").json()
     sv = p["savings"]
     assert sv["extraStops"] == 2 and sv["vansSaved"] == 1
-    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 1200)
+    # "1 van fewer" adds a van-day to the Rs saved.
+    assert sv["rupeesPaise"] == round(sv["distanceM"] / 1000 * 1200) + 200_000
     assert p["costPerKmPaise"] == 1200
 
     # Plans optimized before baseline vans were stored: no van comparison.
@@ -537,3 +552,18 @@ def test_roles_and_tenancy(env, org) -> None:
 def test_people_fixture_shape(org) -> None:
     people, *_ = org
     assert isinstance(people, People)
+
+
+def test_two_runs_on_the_same_plan_give_identical_routes(env, org) -> None:
+    """Same input, same plan (#49): the starts are fixed and each stops at the solution limit,
+    so re-optimizing doesn't reshuffle the routes."""
+    _people, depot, _vans, api = org
+    plan = create_plan(api, depot, name="Twice")
+    runs = []
+    for _ in range(2):
+        res = api.post(f"/v1/plans/{plan['id']}/optimize", {})
+        job = api.get(f"/v1/jobs/{res.json()['id']}").json()
+        assert job["status"] == "done" and job["result"]["hitTimeLimit"] is False, job
+        runs.append(stop_sequences(api, plan["id"]))
+    assert runs[0] == runs[1]
+    assert sum(len(v) for v in runs[0].values()) == 12

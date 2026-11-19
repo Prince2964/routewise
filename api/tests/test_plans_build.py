@@ -66,6 +66,29 @@ def test_build_solve_interpret_and_drop() -> None:
     assert first.departure_s - first.arrival_s == 300
 
 
+def test_van_cost_in_meters() -> None:
+    assert build.van_cost_m(180_000, 800) == 225_000  # Rs 1,800 at Rs 8/km = 225 km
+    assert build.van_cost_m(250_000, 1200) == 208_333
+    assert build.van_cost_m(180_000, 0) == 0  # free km: nothing to weigh the van against
+    assert build.van_cost_m(0, 800) == 0
+
+
+def test_van_cost_and_compactness_reach_the_solver() -> None:
+    orders, vans = [order(), order()], [van(capacity=10)]
+    dist = [[0, 9, 9], [9, 0, 9], [9, 9, 0]]
+    dur = [[0, 60, 60], [60, 0, 60], [60, 60, 0]]
+    p = build.build_problem(
+        orders, vans, dist, dur, time_limit=1, van_cost_m=225_000,
+        long_leg_threshold_m=3000, long_leg_penalty_pct=200, solution_limit=500,
+    )  # fmt: skip
+    assert [v.fixed_cost for v in p.vehicles] == [225_000]
+    assert (p.options.long_leg_threshold_m, p.options.long_leg_penalty_pct) == (3000, 200)
+    assert p.options.solution_limit == 500
+    off = build.build_problem(orders, vans, dist, dur, time_limit=1)
+    assert off.vehicles[0].fixed_cost == 0 and off.options.long_leg_penalty_pct == 0
+    assert off.options.solution_limit == 0
+
+
 def test_warnings() -> None:
     approx = [order(pin="pincode_fallback"), order(pin="low_confidence"), order()]
     w = build.warnings_for(matrix_source="haversine", servable=approx,

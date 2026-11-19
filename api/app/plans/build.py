@@ -91,7 +91,12 @@ def build_problem(
     duration_s: list[list[int]],
     *,
     time_limit: float,
+    van_cost_m: int = 0,
+    long_leg_threshold_m: int = 0,
+    long_leg_penalty_pct: int = 0,
+    solution_limit: int = 0,
 ) -> VrpProblem:
+    """`van_cost_m`: each used van's fixed cost, in meters' worth (see `van_cost_m()`)."""
     stops = [
         Stop(
             node=i + 1,
@@ -103,7 +108,14 @@ def build_problem(
         for i, o in enumerate(servable)
     ]
     solver_vehicles = [
-        SolverVehicle(capacity=v.capacity, start_node=0, end_node=0, shift=v.shift, id=str(v.id))
+        SolverVehicle(
+            capacity=v.capacity,
+            start_node=0,
+            end_node=0,
+            shift=v.shift,
+            fixed_cost=van_cost_m,
+            id=str(v.id),
+        )
         for v in vehicles
     ]
     return VrpProblem(
@@ -111,8 +123,21 @@ def build_problem(
         duration_s=duration_s,
         stops=stops,
         vehicles=solver_vehicles,
-        options=SolveOptions(time_limit_s=time_limit),
+        options=SolveOptions(
+            time_limit_s=time_limit,
+            long_leg_threshold_m=long_leg_threshold_m,
+            long_leg_penalty_pct=long_leg_penalty_pct,
+            solution_limit=solution_limit,
+        ),
     )
+
+
+def van_cost_m(cost_per_vehicle_day_paise: int, cost_per_km_paise: int) -> int:
+    """A van-day in meters' worth of driving, the solver's cost unit: ₹1,800 at ₹8/km is
+    225 km = 225,000 m. 0 when km are free (the van cost can't be weighed against them)."""
+    if cost_per_km_paise <= 0:
+        return 0
+    return cost_per_vehicle_day_paise * 1000 // cost_per_km_paise
 
 
 def interpret(

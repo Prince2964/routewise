@@ -110,6 +110,10 @@ Guidance for Claude Code when working in this repo.
     heartbeated while they run, and one active job per plan is enforced by
     `uq_jobs_plan_id_active`. `fail_stale_jobs()` (SECURITY DEFINER) fails jobs with no
     heartbeat for 2 minutes; it runs on worker startup and before each optimize request.
+    - **Solver settings (#49):** the job solves `OPTIMIZE_STARTS` starts in the worker's
+      process pool (one process per start) and keeps the cheapest. Each van costs the org's
+      `cost_per_vehicle_day_paise` in km (`build.van_cost_m`). The defaults equal the bench's
+      `PRODUCTION` (a test checks them); change both and rerun the bench.
     - **Route lines and km saved (#13):** after solving, the job runs the nearest-neighbour
       baseline (`routewise_optimizer.baseline`) on the same problem and fetches each route's road
       path (`matrix_builder.build_route_path`, OSRM `/route`; straight lines if that fails, with
@@ -184,9 +188,17 @@ Guidance for Claude Code when working in this repo.
 - **Dropping stops:** any stop can be dropped at its `drop_penalty`. The default, 10,000 km
   worth, means "only if it can't fit". `required=True` stops are never dropped. If one can't be
   served, `status == "infeasible"`; the solver doesn't raise.
-- **The cost is distance only for now.** Total meters, plus `fixed_cost` per used vehicle if
-  that's set. Time is a constraint, not a cost. Time-based costs and route balancing will come
-  later through profiles; don't add them ad hoc to `vrptw.py`.
+- **The cost is distance-based.** Total meters, plus `fixed_cost` per used vehicle if that's
+  set, plus the long-leg penalty (#49, compactness: stop-to-stop legs over
+  `long_leg_threshold_m` cost `long_leg_penalty_pct`% extra on the excess, via `arc_costs`).
+  The penalty is cost only: reported km and `check_solution` use real meters. Time is a
+  constraint, not a cost. Time-based costs and route balancing will come later through
+  profiles; don't add them ad hoc to `vrptw.py`.
+- **Same input, same plan.** `SolveOptions.solution_limit` ends the search (the time limit is
+  only a cap; `VrpSolution.hit_time_limit` says when the cap was hit, and then a rerun may
+  differ). Multi-start: `start_variants` (fixed `STARTS`) + `best_of` (lowest objective, ties
+  to the earlier start), or `solve_multi` in one call. Never add randomness or clock-dependent
+  choices to the search.
 - **Validate solutions with `checks.check_solution(problem, solution)`.** It recomputes every
   route independently. Tests and the benchmark should run every solution through it.
 
