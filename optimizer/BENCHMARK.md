@@ -10,6 +10,7 @@ python -m routewise_optimizer.bench                 # committed dataset + saved 
 python -m routewise_optimizer.bench --json          # same, as JSON
 python -m routewise_optimizer.bench --stops 500 --vehicles 20   # stretch; matrix from live OSRM
 python -m routewise_optimizer.bench --write-data    # regenerate dataset + matrix (needs OSRM)
+python -m routewise_optimizer.bench --production    # the API's solver settings (#49, below)
 ```
 
 ## Results
@@ -27,6 +28,74 @@ use the same matrix, and both solutions pass `check_solution`.
 **The target is met:** the solver beats it after 2 s of search. It also serves the 2 stops the
 baseline couldn't fit, using one van fewer. The solver uses guided local search, which runs until
 its time limit, so its solve time is just the time limit.
+
+## Compact routes (#49)
+
+Dispatchers expect each van to cover one compact area. Today's solver minimizes km only, so it
+interleaves routes when that saves a few km (the demo's R3 zigzagged across Delhi). Since #49,
+the API solves with these settings, which `--production` reproduces (`PRODUCTION` in
+[`bench/__main__.py`](routewise_optimizer/bench/__main__.py); an API test checks they match
+`api/app/config.py`):
+
+- **Long-leg penalty:** a leg between two stops longer than 3.5 km costs +600% of the excess
+  (it counts 7x). Legs to and from the depot are exempt. It's cost only: km are always real.
+- **Van cost:** each used van costs a van-day in km: the org's cost per van-day over its cost
+  per km (Rs 1,800 / Rs 8 = 225 km by default). Without it, the penalty buys compactness with
+  extra vans.
+- **3 starts in parallel** (`PATH_CHEAPEST_ARC`, `SAVINGS`, `PARALLEL_CHEAPEST_INSERTION`); the
+  cheapest by the solver's cost wins.
+- **Solution limit 500 per start.** The search stops after 500 solutions rather than at a time,
+  so the same plan always gives the same routes. The time limit (30 s for 200 stops in the API)
+  is a cap; when it's hit, the job result says so (`hitTimeLimit`).
+
+**Target** (#49): average route span (spread) at least 20% lower than today, at most +3% km, no
+more vans and no more unserved stops. **Met on all three datasets:**
+
+| Dataset | Method | Time | Total km | vs today | Vans | Unserved | Avg span | vs today | Max span | Longest leg | Legs > 5 km | Mixing |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| seed 5 (committed) | Nearest neighbour | 0.0 s | 954.2 | | 10 | 2 | 19.1 km | | 40.8 km | 35.3 km | 27 | 39.4% |
+| | Today (distance only, 20 s) | 20.0 s | 629.7 | | 9 | 0 | 13.3 km | | 20.9 km | 19.1 km | 18 | 17.0% |
+| | **#49 (`--production`)** | 12.3 s | **643.9** | **+2.3%** | 9 | 0 | **8.8 km** | **−34%** | 15.0 km | **12.5 km** | 8 | 9.5% |
+| seed 11 | Nearest neighbour | 0.0 s | 843.1 | | 10 | 7 | 19.3 km | | 33.5 km | 32.1 km | 25 | 37.3% |
+| | Today | 20.0 s | 662.6 | | 9 | 0 | 14.9 km | | 20.4 km | 23.1 km | 23 | 24.5% |
+| | **#49** | 15.1 s | **666.8** | **+0.6%** | 9 | 0 | **10.7 km** | **−28%** | 21.0 km | **14.2 km** | 13 | 21.0% |
+| seed 23 | Nearest neighbour | 0.0 s | 899.3 | | 10 | 8 | 17.9 km | | 40.4 km | 29.1 km | 26 | 37.5% |
+| | Today | 20.0 s | 652.0 | | 9 | 0 | 16.3 km | | 32.8 km | 24.3 km | 25 | 20.5% |
+| | **#49** | 11.1 s | **624.4** | **−4.2%** | 9 | 0 | **9.0 km** | **−45%** | 17.0 km | **10.0 km** | 12 | 15.0% |
+
+Seeds 11 and 23 are generated with `--seed` and use live OSRM matrices. **Span** is the largest
+straight-line distance between two stops on the same route. **Mixing** is the share of stops
+whose nearest stop is on another route, a proxy for overlap. Times are wall-clock with the 3
+starts running in parallel. The #49 rows are reproducible: no start hit the time limit, and a
+rerun gives the same routes. Today's rows stop at a time, so they vary by about ±1% km.
+
+**Choosing the setting:** these combinations were measured on the three datasets above, each
+with the van cost and 3 starts, and the full table is in #51:
+
+- **Threshold 3 km, +200%:** used 8 vans on seed 5, for +6.7% km with no lower spread.
+- **+400%:** cut spread by 34–43% but cost +5.3% km on seed 5.
+- **3.5 km, +600%:** passes on every dataset with the most room on km (at most +2.3%), and its
+  longest leg is at most 14.2 km.
+
+**The van cost alone makes routes less compact:** fewer vans, each covering more ground (spread
++17% on seed 5). Stronger penalties and a stop-to-centroid penalty are left for after pilot
+feedback (#51).
+
+**At 500 stops / 20 vans the solution limit is too short** (seed 5, live OSRM; #30):
+
+| Method | Time | Total km | vs today | Vans | Unserved | Avg span | Longest leg | Legs > 5 km | Mixing |
+|---|---|---|---|---|---|---|---|---|---|
+| Nearest neighbour | 0.1 s | 1,409.4 | | 20 | 15 | 11.3 km | 28.7 km | 28 | 44.5% |
+| Today (distance only, 60 s) | 60.0 s | 1,113.3 | | 17 | 0 | 12.4 km | 20.9 km | 34 | 29.2% |
+| #49 (`--production`, 60 s cap) | 9.8 s | 1,191.6 | +7.0% | 17 | 0 | 7.4 km | 35.3 km | 10 | 22.6% |
+
+500 solutions take under 10 s at this size, so the search stops long before the 60 s the API
+allows. Spread is 40% lower, but km are 7% higher and one leg is 35 km. It still saves 15.5%
+against nearest neighbour. Scaling the solution limit with problem size belongs with #30.
+
+In CI, `test_acceptance_compact_routes` (marker `bench`) runs `--production`'s settings on the
+committed set (about 15 s) and checks the target, that the time limit wasn't hit, and that no
+leg between stops is over 13 km.
 
 ### Stretch: 500 stops / 20 vehicles (not met)
 
@@ -53,7 +122,7 @@ more than one search worker, or tune the time limit per problem size.
 | OS | Windows 11 Home |
 | Python / OR-Tools | 3.12.10 / 9.15.6755 |
 | OSRM | v6.0.0, car profile, MLD; Geofabrik extracts dated 2026-11-16, `delhi-ncr` cut ([infra/osrm](../infra/osrm/README.md)) |
-| Solver settings | `PATH_CHEAPEST_ARC` + `GUIDED_LOCAL_SEARCH`; the cost is distance only |
+| Solver settings | `GUIDED_LOCAL_SEARCH`. Default bench: `PATH_CHEAPEST_ARC`, distance only. `--production`: see "Compact routes" |
 
 ## Dataset
 
@@ -94,5 +163,6 @@ same constraints as the solver, so the comparison is fair and both results can b
 `tests/test_bench.py::test_acceptance_200_stops_10_vehicles` (marker `bench`) runs on every PR
 with a 15 s limit. It checks that the solve takes under 30 s, saves at least 15% of km, leaves
 no more stops unserved than the baseline, and that both solutions pass `check_solution`. On this
-laptop the solver passes 15% within 2 s, which leaves a wide margin for slower CI runners. To
-skip the test locally: `pytest -m "not bench"`.
+laptop the solver passes 15% within 2 s, which leaves a wide margin for slower CI runners.
+`test_acceptance_compact_routes` checks the #49 target (see "Compact routes"). To skip both
+locally: `pytest -m "not bench"`.

@@ -31,9 +31,9 @@ async def startup(ctx: dict[str, Any]) -> None:
     configure_logging(_settings.log_level, _settings.log_format)
     ctx["settings"] = _settings
     ctx["resources"] = create_resources(_settings)
-    # OR-Tools is CPU-bound: solve in a separate process so this worker's other jobs and
-    # heartbeats keep running.
-    ctx["solver_pool"] = ProcessPoolExecutor(max_workers=1)
+    # OR-Tools is CPU-bound: solve in separate processes (one per start, run in parallel) so
+    # this worker's other jobs and heartbeats keep running.
+    ctx["solver_pool"] = ProcessPoolExecutor(max_workers=_settings.optimize_starts)
     # "A worker is alive", for the API's stale-job check; refreshed until shutdown.
     redis = ctx["resources"].redis
     await write_worker_heartbeat(redis, _settings.redis_key_prefix, HEARTBEAT_TTL_S)

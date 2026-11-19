@@ -9,7 +9,7 @@ from routewise_optimizer import SolveOptions, check_solution, solve
 from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.bench import dataset as ds
 from routewise_optimizer.bench import matrix as mx
-from routewise_optimizer.bench.__main__ import main, run
+from routewise_optimizer.bench.__main__ import PRODUCTION, main, run
 
 # Delhi NCR bounding box used for the OSRM cut (infra/osrm): west, south, east, north.
 NCR = (76.75, 28.15, 77.65, 28.95)
@@ -201,6 +201,17 @@ def test_cli_passes_solver_options(capsys) -> None:
     assert r["options"]["first_solution"] == "PARALLEL_CHEAPEST_INSERTION"
 
 
+def test_cli_production_uses_the_api_defaults(capsys) -> None:
+    args = ["--stops", "10", "--vehicles", "2", "--matrix", "haversine", "--time-limit", "5"]
+    assert main([*args, "--production", "--json"]) == 0
+    r = json.loads(capsys.readouterr().out)
+    assert {k: r["options"][k] for k in PRODUCTION} == PRODUCTION
+    assert r["solver"]["start"] and r["solver"]["hit_time_limit"] is False
+    assert set(r["solver"]["compactness"]) == {
+        "avg_span_km", "max_span_km", "longest_leg_km", "legs_over_5km", "mixing_pct",
+    }  # fmt: skip
+
+
 # ------------------------------------------------------------------ Phase 0 acceptance
 
 ACCEPTANCE_TIME_LIMIT_S = 15.0  # below the 30 s target, leaving room for slow CI runners
@@ -228,3 +239,41 @@ def test_solver_beats_baseline_even_with_a_short_limit(dataset, saved_matrix) ->
     sol, nn = solve(p), nearest_neighbour(p)
     assert check_solution(p, sol) == []
     assert sol.total_distance_m < nn.total_distance_m
+
+
+# ------------------------------------------------------------------ #49 compactness acceptance
+
+# Today's solver before #49 (distance only, one start, 20 s) on the committed set, from
+# BENCHMARK.md: the reference for the compactness target.
+TODAY_KM = 629.7
+TODAY_AVG_SPAN_KM = 13.3
+TODAY_VANS = 9
+TODAY_UNSERVED = 0
+
+
+@pytest.mark.bench
+def test_acceptance_compact_routes(dataset, saved_matrix) -> None:
+    """#49: with the API's defaults (van cost + long-leg penalty, 3 starts, solution limit),
+    the average route span is at least 20% lower than today at no more than +3% km, with no
+    more vans and no more stops unserved, and no leg between stops is a cross-city jump."""
+    options = SolveOptions(
+        time_limit_s=120,  # a cap only: the solution limit ends the search (~10 s here)
+        solution_limit=PRODUCTION["solution_limit"],
+        long_leg_threshold_m=PRODUCTION["long_leg_threshold_m"],
+        long_leg_penalty_pct=PRODUCTION["long_leg_penalty_pct"],
+    )
+    r = run(
+        dataset,
+        saved_matrix,
+        options,
+        van_cost_m=int(PRODUCTION["van_cost_km"] * 1000),
+        starts=PRODUCTION["starts"],
+    )
+    solver, c = r["solver"], r["solver"]["compactness"]
+    assert solver["status"] == "ok" and solver["violations"] == []
+    assert not solver["hit_time_limit"], "the time cap ended the search: not reproducible"
+    assert solver["total_km"] <= TODAY_KM * 1.03, solver["total_km"]
+    assert c["avg_span_km"] <= TODAY_AVG_SPAN_KM * 0.8, c
+    assert solver["vehicles_used"] <= TODAY_VANS
+    assert solver["unserved"] <= TODAY_UNSERVED
+    assert c["longest_leg_km"] <= 13, c  # was 19.1 km (and R3's cross-city zigzag in the demo)

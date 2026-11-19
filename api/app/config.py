@@ -116,8 +116,14 @@ class Settings(BaseSettings):
     optimize_max_time_s: float = Field(default=120, gt=0, le=600)
     # Compactness (#49): legs between two stops longer than this cost extra in the solver
     # (penalty_pct % of the meters over it; 0 turns it off). Reported km are always real.
-    optimize_long_leg_threshold_m: int = Field(default=3000, ge=0, le=100_000)
-    optimize_long_leg_penalty_pct: int = Field(default=200, ge=0, le=10_000)
+    optimize_long_leg_threshold_m: int = Field(default=3500, ge=0, le=100_000)
+    optimize_long_leg_penalty_pct: int = Field(default=600, ge=0, le=10_000)
+    # Starts solved in parallel (first-solution strategies; the cheapest plan wins), and the
+    # worker's solver processes. 1 = a single start.
+    optimize_starts: int = Field(default=3, ge=1, le=3)
+    # Each start stops after this many solutions, so the same plan always gives the same routes
+    # (the time limit is only a cap; 0 = time limit only).
+    optimize_solution_limit: int = Field(default=500, ge=0, le=1_000_000)
     # Staged rows (personal data) are deleted this long after upload if never imported.
     import_retention_s: int = Field(default=24 * HOUR, ge=60)
 

@@ -94,6 +94,7 @@ def build_problem(
     van_cost_m: int = 0,
     long_leg_threshold_m: int = 0,
     long_leg_penalty_pct: int = 0,
+    solution_limit: int = 0,
 ) -> VrpProblem:
     """`van_cost_m`: each used van's fixed cost, in meters' worth (see `van_cost_m()`)."""
     stops = [
@@ -126,6 +127,7 @@ def build_problem(
             time_limit_s=time_limit,
             long_leg_threshold_m=long_leg_threshold_m,
             long_leg_penalty_pct=long_leg_penalty_pct,
+            solution_limit=solution_limit,
         ),
     )
 

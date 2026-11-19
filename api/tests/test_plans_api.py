@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import psycopg
 import pytest
 import redis
+from routewise_optimizer.vrptw import STARTS
 
 from app.jobs import InlineQueue
 from app.plans import polyline, runner
@@ -133,6 +134,11 @@ def optimize(api: Api, plan_id: str, **body):
     return api.post(f"/v1/plans/{plan_id}/optimize", {"timeLimitS": 1, **body})
 
 
+def stop_sequences(api: Api, plan_id: str) -> dict[str, list[str]]:
+    routes = api.get(f"/v1/plans/{plan_id}").json()["routesDetail"]
+    return {rt["vehicle"]["id"]: [s["orderId"] for s in rt["stops"]] for rt in routes}
+
+
 # ------------------------------------------------------------------ the happy path
 
 
@@ -149,6 +155,8 @@ def test_create_optimize_and_read_routes(env, org) -> None:
     r = job["result"]
     assert (r["ordersAdded"], r["orders"], r["planned"], r["unserved"]) == (0, 12, 12, 0)
     assert r["matrixSource"] == "osrm" and r["timeLimitS"] == 10.0
+    # The cheapest of the starts; the solution limit, not the clock, ended the search.
+    assert r["solverStart"] in STARTS and r["hitTimeLimit"] is False
 
     p = api.get(f"/v1/plans/{plan['id']}").json()
     assert p["status"] == "ready" and p["matrixSource"] == "osrm"
@@ -544,3 +552,18 @@ def test_roles_and_tenancy(env, org) -> None:
 def test_people_fixture_shape(org) -> None:
     people, *_ = org
     assert isinstance(people, People)
+
+
+def test_two_runs_on_the_same_plan_give_identical_routes(env, org) -> None:
+    """Same input, same plan (#49): the starts are fixed and each stops at the solution limit,
+    so re-optimizing doesn't reshuffle the routes."""
+    _people, depot, _vans, api = org
+    plan = create_plan(api, depot, name="Twice")
+    runs = []
+    for _ in range(2):
+        res = api.post(f"/v1/plans/{plan['id']}/optimize", {})
+        job = api.get(f"/v1/jobs/{res.json()['id']}").json()
+        assert job["status"] == "done" and job["result"]["hitTimeLimit"] is False, job
+        runs.append(stop_sequences(api, plan["id"]))
+    assert runs[0] == runs[1]
+    assert sum(len(v) for v in runs[0].values()) == 12

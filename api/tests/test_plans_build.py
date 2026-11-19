@@ -79,12 +79,14 @@ def test_van_cost_and_compactness_reach_the_solver() -> None:
     dur = [[0, 60, 60], [60, 0, 60], [60, 60, 0]]
     p = build.build_problem(
         orders, vans, dist, dur, time_limit=1, van_cost_m=225_000,
-        long_leg_threshold_m=3000, long_leg_penalty_pct=200,
+        long_leg_threshold_m=3000, long_leg_penalty_pct=200, solution_limit=500,
     )  # fmt: skip
     assert [v.fixed_cost for v in p.vehicles] == [225_000]
     assert (p.options.long_leg_threshold_m, p.options.long_leg_penalty_pct) == (3000, 200)
+    assert p.options.solution_limit == 500
     off = build.build_problem(orders, vans, dist, dur, time_limit=1)
     assert off.vehicles[0].fixed_cost == 0 and off.options.long_leg_penalty_pct == 0
+    assert off.options.solution_limit == 0
 
 
 def test_warnings() -> None:

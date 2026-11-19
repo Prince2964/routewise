@@ -9,7 +9,10 @@ from routewise_optimizer.vrptw import (
     Visit,
     VrpProblem,
     VrpSolution,
+    best_of,
     solve,
+    solve_multi,
+    start_variants,
 )
 
 __all__ = [
@@ -22,9 +25,12 @@ __all__ = [
     "Visit",
     "VrpProblem",
     "VrpSolution",
+    "best_of",
     "build_matrix",
     "check_solution",
     "solve",
+    "solve_multi",
+    "start_variants",
     "to_meters",
     "to_seconds",
 ]

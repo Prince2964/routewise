@@ -131,3 +131,27 @@ def test_prod_rejects_a_default_owner_password() -> None:
             migration_database_url="postgresql+psycopg://routewise_owner:routewise_owner@db/rw",
             api_cors_origins="https://app.example",
         )
+
+
+def test_solver_defaults_match_the_benchmark(monkeypatch) -> None:
+    """The bench's `--production` (and BENCHMARK.md, #49) measures these settings."""
+    from routewise_optimizer.bench.__main__ import PRODUCTION
+
+    from app.db.models import Org
+    from app.plans.build import van_cost_m
+
+    for var in ("OPTIMIZE_STARTS", "OPTIMIZE_SOLUTION_LIMIT", "OPTIMIZE_LONG_LEG_THRESHOLD_M",
+                "OPTIMIZE_LONG_LEG_PENALTY_PCT"):  # fmt: skip
+        monkeypatch.delenv(var, raising=False)
+    s = load_settings(_env_file=None)
+    assert {
+        "starts": s.optimize_starts,
+        "solution_limit": s.optimize_solution_limit,
+        "long_leg_threshold_m": s.optimize_long_leg_threshold_m,
+        "long_leg_penalty_pct": s.optimize_long_leg_penalty_pct,
+    } == {k: v for k, v in PRODUCTION.items() if k != "van_cost_km"}
+    # A new org's van-day and km costs (column defaults) give the bench's van cost.
+    cols = Org.__table__.c
+    per_day = int(cols.cost_per_vehicle_day_paise.server_default.arg.text)
+    per_km = int(cols.cost_per_km_paise.server_default.arg.text)
+    assert van_cost_m(per_day, per_km) == PRODUCTION["van_cost_km"] * 1000
