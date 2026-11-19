@@ -23,6 +23,7 @@ from app.deps import Resources, set_org
 from app.geocode.factory import make_geocoder
 from app.log import get_logger
 from app.orders.importer import run_import
+from app.plans.runner import run_optimize
 
 log = get_logger(__name__)
 
@@ -68,9 +69,26 @@ async def purge_import(ctx: dict[str, Any], *, org_id: str, job_id: str) -> None
             await s.delete(job)
 
 
+async def optimize_plan(
+    ctx: dict[str, Any], *, org_id: str, job_id: str, time_limit_s: float | None = None
+) -> None:
+    resources: Resources = ctx["resources"]
+    await run_optimize(
+        resources.sessions,
+        ctx["settings"],
+        uuid.UUID(org_id),
+        uuid.UUID(job_id),
+        now=ctx.get("now", utc_now),
+        pool=ctx.get("solver_pool"),
+        osrm_fetch=ctx.get("osrm_fetch"),
+        time_limit=time_limit_s,
+    )
+
+
 JOBS: dict[str, Callable[..., Awaitable[None]]] = {
     "import_orders": import_orders,
     "purge_import": purge_import,
+    "optimize_plan": optimize_plan,
 }
 
 
@@ -78,7 +96,7 @@ JOBS: dict[str, Callable[..., Awaitable[None]]] = {
 
 
 class JobQueue(Protocol):
-    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: str) -> None: ...
+    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: Any) -> None: ...
 
     async def aclose(self) -> None: ...
 
@@ -88,7 +106,7 @@ class ArqQueue:
         self._settings = settings
         self._pool: Any = None
 
-    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: str) -> None:
+    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: Any) -> None:
         from arq import create_pool
         from arq.connections import RedisSettings
 
@@ -115,7 +133,7 @@ class InlineQueue:
         self.ctx.setdefault("resources", resources)
         self.ctx.setdefault("settings", settings)
 
-    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: str) -> None:
+    async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: Any) -> None:
         if defer_s:
             self.deferred.append((name, kwargs))
             return

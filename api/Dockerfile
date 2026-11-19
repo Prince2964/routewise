@@ -1,14 +1,19 @@
-# RouteWise API. Build from api/:  docker build -t routewise-api .
+# RouteWise API and worker. Build from the repo root (the image includes ../optimizer):
+#   docker build -f api/Dockerfile -t routewise-api .
 FROM python:3.12-slim AS build
-ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_DEFAULT_TIMEOUT=120
 RUN python -m venv /venv
 ENV PATH=/venv/bin:$PATH
 WORKDIR /src
-# Dependencies first, so code changes don't reinstall them.
-COPY pyproject.toml ./
-RUN mkdir app && touch app/__init__.py && pip install . && pip uninstall -y routewise-api
-COPY app ./app
-RUN rm -rf build *.egg-info && pip install --no-deps .
+# The solver library (OR-Tools) first: it changes least often.
+COPY optimizer/pyproject.toml optimizer/pyproject.toml
+COPY optimizer/routewise_optimizer optimizer/routewise_optimizer
+RUN pip install ./optimizer
+# The API's dependencies next, so code changes don't reinstall them.
+COPY api/pyproject.toml api/pyproject.toml
+RUN mkdir api/app && touch api/app/__init__.py && pip install ./api && pip uninstall -y routewise-api
+COPY api/app api/app
+RUN rm -rf api/build api/*.egg-info && pip install --no-deps ./api
 
 FROM python:3.12-slim
 ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
@@ -16,10 +21,10 @@ RUN useradd --system --uid 10001 --no-create-home routewise
 COPY --from=build /venv /venv
 WORKDIR /srv
 # Migrations ship with the image: `docker run ... alembic upgrade head` (used on deploy, #20).
-COPY alembic.ini ./
-COPY migrations ./migrations
+COPY api/alembic.ini ./
+COPY api/migrations ./migrations
 # Pincode centroids (GeoNames, CC BY 4.0): `python -m app.cli load-pincodes`.
-COPY data ./data
+COPY api/data ./data
 USER routewise
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \

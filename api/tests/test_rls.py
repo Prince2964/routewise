@@ -34,6 +34,7 @@ KEY = {
     "gps_pings": "device_id",
     "import_rows": "job_id",
     "geocode_usage": "provider",
+    "plan_unserved": "plan_id",
 }  # primary identifying column (default: id)
 ORG = {"orgs": "id"}  # the org column (default: org_id)
 PING_DAYS = ("2026-01-05", "2026-01-06", "2026-01-07")  # three days = three chunks
@@ -87,6 +88,8 @@ def build_tenant(seed: Seed) -> Tenant:
         "import_rows": seed.import_row(org, job),
         "import_mappings": seed.import_mapping(org),
         "geocode_usage": seed.geocode_usage(org),
+        "jobs": seed.job(org, plan),
+        "plan_unserved": seed.plan_unserved(org, plan, order),
     }
     assert set(keys) == set(TABLES), "add a row for every tenant table"
     return Tenant(org, keys, email)

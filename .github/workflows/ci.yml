@@ -85,10 +85,15 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: api/pyproject.toml
+          cache-dependency-path: |
+            api/pyproject.toml
+            optimizer/pyproject.toml
 
       - name: Install
-        run: python -m pip install -e ".[dev]"
+        run: |
+          # The solver library first: the API depends on it (not on PyPI).
+          python -m pip install -e ../optimizer
+          python -m pip install -e ".[dev]"
 
       - name: Lint
         run: ruff check .
@@ -100,7 +105,7 @@ jobs:
         run: pytest
 
       - name: Build Docker image
-        run: docker build -t routewise-api:ci .
+        run: docker build -f Dockerfile -t routewise-api:ci ..  # context: repo root (needs ../optimizer)
 
       - name: Smoke-test the image
         run: |
@@ -253,7 +258,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Build API image
-        run: docker build -t routewise-api:ci api
+        run: docker build -f api/Dockerfile -t routewise-api:ci .
 
       - name: Set up the database and seed an org admin (from the image, as a deploy would)
         run: |

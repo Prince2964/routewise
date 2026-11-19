@@ -1,0 +1,12 @@
+# The build context is the repo root: send only what the image needs.
+*
+!api/pyproject.toml
+!api/app
+!api/alembic.ini
+!api/migrations
+!api/data
+!optimizer/pyproject.toml
+!optimizer/routewise_optimizer
+**/__pycache__
+**/*.egg-info
+**/.pytest_cache

@@ -1,0 +1,353 @@
+"""The optimize job (#12): load the plan, build the matrix, solve, check, save.
+
+    load (org-scoped transaction) -> matrix (OSRM, straight-line fallback) -> solve (in a
+    separate process when the worker has a pool) -> check_solution -> save (one transaction)
+
+No database connection is held while the matrix is built or the solver runs. A heartbeat task
+updates the job (heartbeat_at, stage, progress) every few seconds; a job without a heartbeat
+for `optimize_stale_s` is failed by `fail_stale_jobs` ("worker stopped").
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from collections.abc import Callable
+from concurrent.futures import Executor
+from datetime import datetime
+from typing import Any, Self
+
+from geoalchemy2 import Geometry
+from routewise_optimizer.checks import check_solution
+from routewise_optimizer.matrix_builder import LatLng as MLatLng
+from routewise_optimizer.matrix_builder import Matrix, build_matrix
+from routewise_optimizer.vrptw import VrpProblem, VrpSolution, solve
+from sqlalchemy import and_, cast, delete, func, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.config import Settings
+from app.db.models import (
+    Address,
+    Depot,
+    Driver,
+    Job,
+    Order,
+    Plan,
+    PlanUnserved,
+    Route,
+    RouteStop,
+    Vehicle,
+)
+from app.deps import set_org
+from app.log import get_logger
+from app.plans import build
+
+log = get_logger(__name__)
+Sessions = async_sessionmaker[AsyncSession]
+DAY_S = 86_400
+
+
+class PlanError(RuntimeError):
+    """A problem the dispatcher can act on (no vehicles, no orders...)."""
+
+
+async def fail_stale_jobs(session: AsyncSession, stale_s: int) -> int:
+    """Fail queued/running jobs (any org) with no heartbeat for `stale_s` seconds."""
+    return int(await session.scalar(text("SELECT fail_stale_jobs(:s)"), {"s": stale_s}) or 0)
+
+
+async def sync_orders(s: AsyncSession, plan: Plan) -> int:
+    """Attach the date's unplanned orders to the plan (orders added after it was created)."""
+    result = await s.execute(
+        update(Order)
+        .where(
+            Order.org_id == plan.org_id,
+            Order.delivery_date == plan.plan_date,
+            Order.plan_id.is_(None),
+            Order.status == "pending",
+        )
+        .values(plan_id=plan.id)
+    )
+    return result.rowcount or 0
+
+
+async def plan_vehicles(s: AsyncSession, plan: Plan) -> list[Vehicle]:
+    stmt = select(Vehicle).where(Vehicle.org_id == plan.org_id, Vehicle.is_active)
+    if plan.vehicle_ids:
+        stmt = stmt.where(Vehicle.id.in_([uuid.UUID(v) for v in plan.vehicle_ids]))
+    else:
+        stmt = stmt.where(Vehicle.depot_id == plan.depot_id)
+    return list(await s.scalars(stmt.order_by(Vehicle.registration_number, Vehicle.id)))
+
+
+async def _point(s: AsyncSession, model: Any, id_: uuid.UUID) -> tuple[float, float] | None:
+    g = cast(model.location, Geometry)
+    row = (await s.execute(select(func.ST_Y(g), func.ST_X(g)).where(model.id == id_))).first()
+    return (row[0], row[1]) if row and row[0] is not None else None
+
+
+async def plan_orders(s: AsyncSession, plan: Plan) -> list[build.OrderIn]:
+    g = cast(Address.location, Geometry)
+    rows = await s.execute(
+        select(Order, Address.geocode_status, func.ST_Y(g), func.ST_X(g))
+        .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
+        .where(
+            Order.org_id == plan.org_id,
+            Order.plan_id == plan.id,
+            Order.status.in_(("pending", "planned")),
+        )
+        .order_by(Order.external_ref)
+    )
+    out = []
+    for o, pin, lat, lng in rows:
+        window = (
+            (o.time_window_start_s, o.time_window_end_s)
+            if o.time_window_start_s is not None and o.time_window_end_s is not None
+            else None
+        )
+        out.append(
+            build.OrderIn(
+                id=o.id,
+                demand=o.demand,
+                service_s=build.service_s(o.service_time_s, plan.default_service_s),
+                window=window,
+                location=(lat, lng) if lat is not None and pin != "failed" else None,
+                pin_status=pin,
+            )
+        )
+    return out
+
+
+class _Heartbeat:
+    """Updates the job every `every_s` seconds while the slow steps run."""
+
+    def __init__(self, sessions: Sessions, org_id: uuid.UUID, job_id: uuid.UUID,
+                 now: Callable[[], datetime], every_s: float) -> None:  # fmt: skip
+        self.sessions, self.org_id, self.job_id = sessions, org_id, job_id
+        self.now, self.every_s = now, every_s
+        self.stage, self.progress = "loading", 0.0
+        self._task: asyncio.Task | None = None
+
+    async def beat(self) -> None:
+        async with self.sessions() as s, s.begin():
+            await set_org(s, self.org_id)
+            await s.execute(
+                update(Job)
+                .where(Job.org_id == self.org_id, Job.id == self.job_id)
+                .values(heartbeat_at=self.now(), stage=self.stage, progress=self.progress)
+            )
+
+    async def set(self, stage: str, progress: float) -> None:
+        self.stage, self.progress = stage, progress
+        await self.beat()
+
+    async def _loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.every_s)
+            try:
+                await self.beat()
+            except Exception as exc:  # noqa: BLE001 - a missed beat must not kill the job
+                log.warning("heartbeat failed", error=type(exc).__name__)
+
+    def __enter__(self) -> Self:
+        self._task = asyncio.get_running_loop().create_task(self._loop())
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._task:
+            self._task.cancel()
+
+
+async def run_optimize(
+    sessions: Sessions,
+    settings: Settings,
+    org_id: uuid.UUID,
+    job_id: uuid.UUID,
+    *,
+    now: Callable[[], datetime],
+    pool: Executor | None = None,
+    osrm_fetch: Callable[..., Any] | None = None,
+    time_limit: float | None = None,
+) -> None:
+    hb = _Heartbeat(sessions, org_id, job_id, now, settings.optimize_heartbeat_s)
+    try:
+        with hb:
+            await _run(sessions, settings, org_id, job_id, hb, now, pool, osrm_fetch, time_limit)
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, PlanError) else (
+            "The optimization failed unexpectedly. Previous routes were kept; try again."
+        )  # fmt: skip
+        log.exception("optimize failed", job_id=str(job_id), error=type(exc).__name__)
+        async with sessions() as s, s.begin():
+            await set_org(s, org_id)
+            job = await s.scalar(select(Job).where(Job.org_id == org_id, Job.id == job_id))
+            if job is None:
+                return
+            job.status, job.error, job.finished_at = "failed", message, now()
+            plan = await s.scalar(select(Plan).where(Plan.org_id == org_id, Plan.id == job.plan_id))
+            if plan is not None:
+                has_routes = await s.scalar(
+                    select(func.count()).select_from(Route).where(Route.plan_id == plan.id)
+                )
+                plan.status = "ready" if has_routes else "failed"
+                plan.error = message
+
+
+async def _run(
+    sessions: Sessions, settings: Settings, org_id: uuid.UUID, job_id: uuid.UUID,
+    hb: _Heartbeat, now: Callable[[], datetime], pool: Executor | None,
+    osrm_fetch: Callable[..., Any] | None, time_limit: float | None,
+) -> None:  # fmt: skip
+    # 1. Load (and pick up orders added since the plan was created).
+    async with sessions() as s, s.begin():
+        await set_org(s, org_id)
+        job = await s.scalar(select(Job).where(Job.org_id == org_id, Job.id == job_id))
+        if job is None or job.status != "queued":
+            return  # failed as stale, or already handled
+        job.status, job.started_at, job.heartbeat_at = "running", now(), now()
+        job.stage, job.progress = "loading", 0.05
+        plan = await s.scalar(select(Plan).where(Plan.org_id == org_id, Plan.id == job.plan_id))
+        if plan is None:
+            raise PlanError("The plan no longer exists.")
+        if plan.status == "published":
+            raise PlanError("This plan is published and can't be optimized again.")
+        added = await sync_orders(s, plan)
+        vehicles = [
+            build.VehicleIn(v.id, v.capacity, (v.shift_start_s, v.shift_end_s))
+            for v in await plan_vehicles(s, plan)
+        ]
+        orders = await plan_orders(s, plan)
+        depot = await _point(s, Depot, plan.depot_id)
+        plan_id, default_limit = plan.id, time_limit
+    if not vehicles:
+        raise PlanError("No active vehicles to plan with at this depot.")
+    if not orders:
+        raise PlanError("There are no orders to plan for this date.")
+    if depot is None:
+        raise PlanError("The depot has no location.")
+
+    servable, unserved = build.classify(orders, vehicles)
+
+    # 2. Matrix (OSRM, else straight-line).
+    await hb.set("matrix", 0.1)
+    points = [MLatLng(*depot)] + [MLatLng(*o.location) for o in servable]  # type: ignore[misc]
+    matrix: Matrix = await asyncio.to_thread(
+        build_matrix, points, settings.osrm_url, fetch=osrm_fetch, timeout_s=30.0
+    )
+
+    # 3. Solve, out of process when we have a pool (OR-Tools is CPU-bound).
+    limit = build.time_limit_s(len(servable), default_limit, settings.optimize_max_time_s)
+    routes: list[build.RouteOut] = []
+    total_m = total_s = 0
+    if servable:
+        await hb.set("solving", 0.3)
+        problem = build.build_problem(
+            servable, vehicles, matrix.distance_m, matrix.duration_s, time_limit=limit
+        )
+        t0 = time.monotonic()
+        solution = await _solve(problem, pool)
+        log.info("solved", job_id=str(job_id), stops=len(servable), seconds=round(time.monotonic() - t0, 1),
+                 status=solution.status)  # fmt: skip
+        if solution.status != "ok":
+            raise PlanError("The solver found no solution in time. Try again with more time.")
+        # 4. Check every route independently before saving anything.
+        await hb.set("checking", 0.9)
+        problems = check_solution(problem, solution)
+        if problems:
+            log.error("solution failed checks", job_id=str(job_id), problems=problems[:5])
+            raise RuntimeError("solution failed checks")
+        routes, dropped = build.interpret(solution, servable, vehicles)
+        unserved.update(dropped)
+        total_m = sum(r.distance_m for r in routes)
+        total_s = sum(r.duration_s for r in routes)
+
+    warnings = build.warnings_for(
+        matrix_source=matrix.source,
+        servable=servable,
+        snap_m=matrix.snap_distance_m,
+        unserved=unserved,
+    )
+
+    # 5. Save, in one transaction: replace the plan's draft routes.
+    await hb.set("saving", 0.95)
+    async with sessions() as s, s.begin():
+        await set_org(s, org_id)
+        plan = await s.scalar(
+            select(Plan).where(Plan.org_id == org_id, Plan.id == plan_id).with_for_update()
+        )
+        if plan is None or plan.status == "published":
+            raise PlanError("The plan changed while it was being optimized.")
+        await s.execute(delete(Route).where(Route.org_id == org_id, Route.plan_id == plan_id))
+        await s.execute(
+            delete(PlanUnserved).where(
+                PlanUnserved.org_id == org_id, PlanUnserved.plan_id == plan_id
+            )
+        )
+        drivers = {
+            d.default_vehicle_id: d.id
+            for d in await s.scalars(
+                select(Driver).where(
+                    Driver.org_id == org_id,
+                    Driver.is_active,
+                    Driver.default_vehicle_id.in_([r.vehicle_id for r in routes]),
+                )
+            )
+        } if routes else {}  # fmt: skip
+        routed: list[uuid.UUID] = []
+        for r in routes:
+            route = Route(
+                org_id=org_id, plan_id=plan_id, vehicle_id=r.vehicle_id,
+                driver_id=drivers.get(r.vehicle_id), planned_distance_m=r.distance_m,
+                planned_duration_s=r.duration_s, planned_start_s=r.start_s, planned_end_s=r.end_s,
+            )  # fmt: skip
+            s.add(route)
+            await s.flush()
+            for st in r.stops:
+                s.add(
+                    RouteStop(
+                        org_id=org_id, route_id=route.id, order_id=st.order_id,
+                        sequence=st.sequence, planned_arrival_s=st.arrival_s,
+                        planned_departure_s=st.departure_s,
+                    )
+                )  # fmt: skip
+                routed.append(st.order_id)
+        for order_id, reason in unserved.items():
+            s.add(PlanUnserved(org_id=org_id, plan_id=plan_id, order_id=order_id, reason=reason))
+        in_plan = [o.id for o in orders]
+        await s.execute(
+            update(Order)
+            .where(Order.org_id == org_id, Order.id.in_(in_plan))
+            .values(status="pending")
+        )
+        if routed:
+            await s.execute(
+                update(Order)
+                .where(Order.org_id == org_id, Order.id.in_(routed))
+                .values(status="planned")
+            )
+        plan.status, plan.error = "ready", None
+        plan.total_distance_m, plan.total_duration_s = total_m, total_s
+        plan.matrix_source, plan.warnings, plan.optimized_at = matrix.source, warnings, now()
+        job = await s.scalar(select(Job).where(Job.org_id == org_id, Job.id == job_id))
+        assert job is not None
+        job.status, job.stage, job.progress, job.finished_at = "done", "done", 1.0, now()
+        job.heartbeat_at = now()
+        job.result = {
+            "ordersAdded": added,
+            "orders": len(orders),
+            "routes": len(routes),
+            "planned": len(routed),
+            "unserved": len(unserved),
+            "totalDistanceM": total_m,
+            "totalDurationS": total_s,
+            "matrixSource": matrix.source,
+            "timeLimitS": limit,
+        }
+    log.info("optimize done", job_id=str(job_id), routes=len(routes), unserved=len(unserved))
+
+
+async def _solve(problem: VrpProblem, pool: Executor | None) -> VrpSolution:
+    if pool is None:
+        return await asyncio.to_thread(solve, problem)
+    return await asyncio.get_running_loop().run_in_executor(pool, solve, problem)

@@ -153,3 +153,18 @@ class Seed:
             (org, "2026-11-19", provider),
         )
         return provider
+
+    def job(self, org: uuid.UUID, plan: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO jobs (org_id, kind, plan_id, status) "
+            "VALUES (%s, 'optimize_plan', %s, 'done') RETURNING id",
+            org, plan,
+        )  # fmt: skip
+
+    def plan_unserved(self, org: uuid.UUID, plan: uuid.UUID, order: uuid.UUID) -> uuid.UUID:
+        self.conn.execute(
+            "INSERT INTO plan_unserved (org_id, plan_id, order_id, reason) "
+            "VALUES (%s, %s, %s, 'no_room')",
+            (org, plan, order),
+        )
+        return plan

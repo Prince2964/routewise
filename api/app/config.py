@@ -107,6 +107,13 @@ class Settings(BaseSettings):
     # for tests like the bake-off, or point this at a self-hosted Nominatim.
     nominatim_url: str = "https://nominatim.openstreetmap.org/search"
     nominatim_user_agent: str = "RouteWise-geocode/0.1"
+
+    # --- optimization (#12) ---
+    # A queued/running job with no heartbeat for this long is failed ("worker stopped").
+    optimize_stale_s: int = Field(default=120, ge=30, le=3600)
+    optimize_heartbeat_s: float = Field(default=10, gt=0, le=60)
+    # Upper bound on the solver's time limit (seconds), whatever a request asks for.
+    optimize_max_time_s: float = Field(default=120, gt=0, le=600)
     # Staged rows (personal data) are deleted this long after upload if never imported.
     import_retention_s: int = Field(default=24 * HOUR, ge=60)
 
