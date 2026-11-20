@@ -92,7 +92,8 @@ function plan(date, fields) {
     costPerKmPaise: 800, costPerVehicleDayPaise: 180000, routesDetail: [], unservedOrders: [], latestJob: null,
     version: 1, optimizedDistanceM: null, manualEditsDistanceM: null, lateGraceMinutes: 5,
     violations: { lateStops: 0, graceStops: 0, overCapacityRoutes: 0, overShiftRoutes: 0 },
-    lastChange: null, undo: { possible: false, message: "Nothing to undo" }, ...fields,
+    lastChange: null, undo: { possible: false, message: "Nothing to undo" }, publishedAt: null,
+    publishedBy: null, ...fields,
   };
 }
 
