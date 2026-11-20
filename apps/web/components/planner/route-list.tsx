@@ -1,13 +1,36 @@
 "use client";
 
-import type { PlanDetail } from "@routewise/shared";
+import { useDraggable, useDroppable } from "@dnd-kit/core";
+import type { DriverRef, PlanDetail, UnservedOrder } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
-import { ArrowDownWideNarrow, CircleAlert, Info, Route, TriangleAlert } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  CircleAlert,
+  GripVertical,
+  Info,
+  Lock,
+  MoreVertical,
+  Route,
+  TriangleAlert,
+  UserRound,
+} from "lucide-react";
 import Link from "next/link";
 
 import { EmptyState } from "@/components/rw/empty-state";
 import { FloatingPanel } from "@/components/rw/floating-panel";
 import { RouteChip } from "@/components/rw/route-chip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDay, plural } from "@/lib/format";
@@ -25,10 +48,17 @@ import {
   sortWarnings,
   UNSERVED_REASONS,
 } from "@/lib/planner";
+import { manualEditsText, type Move, routeProblems } from "@/lib/planner-edits";
 import { cn } from "@/lib/utils";
+
+/** Drop ids: a route row is "route:<routeId>", the unserved box "unserved". */
+export const routeDropId = (routeId: string) => `route:${routeId}`;
+export const UNSERVED_DROP = "unserved";
+export const unservedDragId = (orderId: string) => `unserved:${orderId}`;
 
 export function PlanSummaryLine({ plan }: { plan: PlanDetail }) {
   const saved = savingsText(plan);
+  const edits = manualEditsText(plan);
   return (
     <p className="text-sm leading-5" data-testid="plan-summary">
       <span className="font-semibold tabular-nums">
@@ -62,6 +92,11 @@ export function PlanSummaryLine({ plan }: { plan: PlanDetail }) {
           </span>
         </>
       ) : null}
+      {edits ? (
+        <span className="block text-xs font-medium text-status-delayed tabular-nums" data-testid="manual-edits">
+          {edits}
+        </span>
+      ) : null}
     </p>
   );
 }
@@ -93,60 +128,252 @@ function Warnings({ plan }: { plan: PlanDetail }) {
   );
 }
 
+function DriverMenu({
+  n,
+  route,
+  drivers,
+  routes,
+  published,
+  onDriver,
+}: {
+  n: number;
+  route: NumberedRoute["route"];
+  drivers: DriverRef[];
+  routes: NumberedRoute[];
+  published: boolean;
+  onDriver: (routeId: string, driverId: string | null) => void;
+}) {
+  const onRoute = new Map(
+    routes.filter((r) => r.route.id !== route.id && r.route.driver).map((r) => [r.route.driver!.id, r.n]),
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
+          aria-label={`Driver for R${n}`}
+          data-testid={`driver-menu-${n}`}
+        >
+          <UserRound aria-hidden className="size-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-80 w-56 overflow-y-auto">
+        <DropdownMenuLabel>Driver for R{n}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={route.driver?.id ?? "none"}
+          onValueChange={(v) => onDriver(route.id, v === "none" ? null : v)}
+        >
+          {published ? null : <DropdownMenuRadioItem value="none">No driver</DropdownMenuRadioItem>}
+          {drivers.map((d) => (
+            <DropdownMenuRadioItem key={d.id} value={d.id} disabled={onRoute.has(d.id)}>
+              <span className="min-w-0 flex-1 truncate">{d.name}</span>
+              {onRoute.has(d.id) ? (
+                <span className="text-xs text-muted-foreground">on R{onRoute.get(d.id)}</span>
+              ) : null}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        {!drivers.length ? (
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">No active drivers. Add them under Drivers.</p>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function RouteRow({
   n,
   route,
   selected,
   onSelect,
-}: NumberedRoute & { selected: boolean; onSelect: (id: string) => void }) {
+  editable,
+  driverMenu,
+}: NumberedRoute & {
+  selected: boolean;
+  onSelect: (id: string) => void;
+  editable: boolean;
+  driverMenu: React.ReactNode;
+}) {
   const { color } = routeStyle(n);
   const pct = loadPercent(route.load, route.capacity);
+  const { setNodeRef, isOver } = useDroppable({
+    id: routeDropId(route.id),
+    data: { routeId: route.id },
+    disabled: !editable,
+  });
+  const problems = routeProblems(route);
+  const noDriver = !route.driver && route.stops.length > 0;
   return (
-    <li>
+    <li
+      ref={setNodeRef}
+      className={cn(
+        "flex items-center gap-1 rounded-lg pr-1 hover:bg-muted/60",
+        selected && "bg-brand-subtle ring-2 ring-brand-accent hover:bg-brand-subtle",
+        isOver && "bg-brand-subtle ring-2 ring-brand",
+      )}
+      data-testid={`route-item-${n}`}
+    >
       <button
         type="button"
         aria-pressed={selected}
         onClick={() => onSelect(route.id)}
-        className={cn(
-          "w-full rounded-lg px-3 py-2 text-left outline-offset-2 hover:bg-muted/60",
-          selected && "bg-brand-subtle ring-2 ring-brand-accent hover:bg-brand-subtle",
-        )}
+        className="min-w-0 flex-1 rounded-lg px-3 py-2 text-left outline-offset-2"
         data-testid={`route-row-${n}`}
       >
         <span className="flex items-center gap-2">
           <RouteChip n={n} />
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+          <span className={cn("min-w-0 flex-1 truncate text-sm font-semibold", noDriver && "text-status-failed")}>
             {route.driver?.name ?? "No driver"}
           </span>
-          {route.pathSource === "straight" ? (
-            <span className="text-[11px] text-muted-foreground">approx.</span>
+          {route.locked ? (
+            <Lock aria-label="Edited by hand" role="img" className="size-3.5 shrink-0 text-muted-foreground" />
           ) : null}
+          {problems.length ? (
+            <TriangleAlert
+              aria-label={problems.join(", ")}
+              role="img"
+              className="size-3.5 shrink-0 text-status-failed"
+              data-testid="route-warning"
+            />
+          ) : null}
+          {route.pathSource === "straight" ? <span className="text-[11px] text-muted-foreground">approx.</span> : null}
           <span className="text-sm font-medium tabular-nums">{formatDuration(route.plannedDurationS)}</span>
         </span>
         <span className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-          <span className="min-w-0 flex-1 truncate">
-            {route.vehicle.registrationNumber ?? "Van"} · {plural(route.stops.length, "stop")} ·{" "}
-            {formatKm(route.plannedDistanceM)}
+          {/* Only the registration truncates: stops and km always show in full ("116 km"). */}
+          <span className="flex min-w-0 flex-1 items-center">
+            <span className="min-w-0 truncate">{route.vehicle.registrationNumber ?? "Van"}</span>
+            <span className="shrink-0 whitespace-nowrap" data-testid="route-stops-km">
+              &nbsp;· {plural(route.stops.length, "stop")} · {formatKm(route.plannedDistanceM)}
+            </span>
           </span>
-          <span>
+          <span className={cn("shrink-0", route.overCapacity > 0 && "font-semibold text-status-failed")}>
             <span className="sr-only">Load </span>
             {route.load} / {route.capacity}
           </span>
         </span>
         <span aria-hidden className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted">
-          <span className="block h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: color }} />
+          <span
+            className={cn("block h-full rounded-full", route.overCapacity > 0 && "bg-status-failed")}
+            style={{ width: `${pct}%`, backgroundColor: route.overCapacity > 0 ? undefined : color }}
+          />
         </span>
       </button>
+      {driverMenu}
     </li>
   );
 }
 
-function Unserved({ plan }: { plan: PlanDetail }) {
-  if (!plan.unservedOrders.length) return null;
+function UnservedItem({
+  order,
+  routes,
+  editable,
+  onMove,
+}: {
+  order: UnservedOrder;
+  routes: NumberedRoute[];
+  editable: boolean;
+  onMove: (m: Move) => void;
+}) {
+  const canPlace = editable && !!order.location;
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
+    id: unservedDragId(order.orderId),
+    data: { orderId: order.orderId, routeId: null },
+    disabled: !canPlace,
+  });
+  const name = order.customerName ?? order.externalRef;
+  return (
+    <li
+      ref={setNodeRef}
+      className={cn("flex items-center gap-1.5 rounded-md bg-background/70 px-2 py-1.5", isDragging && "opacity-40")}
+      data-testid="unserved-order"
+    >
+      {canPlace ? (
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          className="flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:bg-muted"
+          aria-label={`Drag ${name}`}
+        >
+          <GripVertical aria-hidden className="size-4" />
+        </button>
+      ) : null}
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">{name}</span>
+        <span className="block truncate text-muted-foreground">
+          {order.externalRef} · {order.area || "No area"}
+        </span>
+      </span>
+      <span className="shrink-0 text-right text-status-delayed">{UNSERVED_REASONS[order.reason]}</span>
+      {canPlace && routes.length ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+              aria-label={`Actions for ${name}`}
+            >
+              <MoreVertical aria-hidden className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>Add to route</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
+                {routes.map((r) => (
+                  <DropdownMenuItem
+                    key={r.route.id}
+                    onSelect={() => onMove({ orderId: order.orderId, toRouteId: r.route.id, toIndex: r.route.stops.length })}
+                  >
+                    <RouteChip n={r.n} />
+                    {r.route.driver?.name ?? r.route.vehicle.registrationNumber ?? "Van"}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </li>
+  );
+}
+
+function Unserved({
+  plan,
+  routes,
+  editable,
+  onMove,
+}: {
+  plan: PlanDetail;
+  routes: NumberedRoute[];
+  editable: boolean;
+  onMove: (m: Move) => void;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: UNSERVED_DROP, disabled: !editable });
+  if (!plan.unservedOrders.length && !editable) return null;
   const reasons = [...new Set(plan.unservedOrders.map((u) => UNSERVED_REASONS[u.reason]))];
+  if (!plan.unservedOrders.length) {
+    // Somewhere to drop a stop to take it off its route.
+    return (
+      <div
+        ref={setNodeRef}
+        className={cn(
+          "shrink-0 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground",
+          isOver && "border-brand bg-brand-subtle text-brand",
+        )}
+        data-testid="unserved-drop"
+      >
+        All orders are on a route. Drop a stop here to take it off.
+      </div>
+    );
+  }
   return (
     <details
-      className="group shrink-0 rounded-lg bg-status-delayed-bg text-status-delayed"
+      ref={setNodeRef}
+      className={cn("group shrink-0 rounded-lg bg-status-delayed-bg text-status-delayed", isOver && "ring-2 ring-brand")}
       data-testid="unserved"
     >
       <summary className="flex cursor-pointer list-none items-start gap-2 px-3 py-2.5 text-xs leading-4">
@@ -165,15 +392,7 @@ function Unserved({ plan }: { plan: PlanDetail }) {
         aria-label="Unserved orders"
       >
         {plan.unservedOrders.map((u) => (
-          <li key={u.orderId} className="flex gap-2 rounded-md bg-background/70 px-2 py-1.5">
-            <span className="min-w-0 flex-1">
-              <span className="font-medium">{u.customerName ?? u.externalRef}</span>
-              <span className="block truncate text-muted-foreground">
-                {u.externalRef} · {u.area || "No area"}
-              </span>
-            </span>
-            <span className="shrink-0 text-right text-status-delayed">{UNSERVED_REASONS[u.reason]}</span>
-          </li>
+          <UnservedItem key={u.orderId} order={u} routes={routes} editable={editable} onMove={onMove} />
         ))}
       </ul>
     </details>
@@ -190,6 +409,10 @@ export function RouteList({
   onSelect,
   ordersForDate,
   busy,
+  editable = false,
+  drivers = [],
+  onMove = () => {},
+  onDriver = () => {},
 }: {
   className?: string;
   plan: PlanDetail | null;
@@ -200,7 +423,13 @@ export function RouteList({
   onSelect: (id: string) => void;
   ordersForDate: number;
   busy: boolean;
+  editable?: boolean;
+  drivers?: DriverRef[];
+  onMove?: (m: Move) => void;
+  onDriver?: (routeId: string, driverId: string | null) => void;
 }) {
+  const published = plan?.status === "published";
+  const driversEditable = !!plan && (plan.status === "ready" || published);
   const sorted = sortRoutes(routes, sort);
   let empty: React.ReactNode = null;
   if (!plan || !routes.length) {
@@ -263,12 +492,32 @@ export function RouteList({
           </div>
           <ul className="-mx-1 min-h-0 flex-1 space-y-1 overflow-y-auto px-1 py-1" data-testid="route-list">
             {sorted.map((r) => (
-              <RouteRow key={r.route.id} {...r} selected={r.route.id === selectedId} onSelect={onSelect} />
+              <RouteRow
+                key={r.route.id}
+                {...r}
+                selected={r.route.id === selectedId}
+                onSelect={onSelect}
+                editable={editable}
+                driverMenu={
+                  driversEditable ? (
+                    <DriverMenu
+                      n={r.n}
+                      route={r.route}
+                      drivers={drivers}
+                      routes={routes}
+                      published={published}
+                      onDriver={onDriver}
+                    />
+                  ) : null
+                }
+              />
             ))}
           </ul>
         </>
       )}
-      {plan ? <Unserved plan={plan} /> : null}
+      {plan && routes.length ? (
+        <Unserved plan={plan} routes={routes} editable={editable} onMove={onMove} />
+      ) : null}
     </FloatingPanel>
   );
 }

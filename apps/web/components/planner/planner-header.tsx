@@ -1,14 +1,22 @@
 "use client";
 
 import type { PlanDetail, PlanStatus } from "@routewise/shared";
-import { CircleAlert, CircleCheck, LoaderCircle, Sparkles } from "lucide-react";
+import { CircleAlert, CircleCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-import { FloatingPanel } from "@/components/rw/floating-panel";
-import { Button } from "@/components/ui/button";
+import {
+  ConflictBanner,
+  OptimizeButton,
+  PublishButton,
+  UndoButton,
+  UnpublishButton,
+} from "@/components/planner/plan-controls";
 import type { useOptimize } from "@/components/planner/use-optimize";
+import type { PlanEditor } from "@/components/planner/use-plan-editor";
+import { FloatingPanel } from "@/components/rw/floating-panel";
 import { formatDay, plural } from "@/lib/format";
 import { jobLabel } from "@/lib/planner";
+import { changeText } from "@/lib/planner-edits";
 import { useHrefWith } from "@/lib/use-href";
 import { cn } from "@/lib/utils";
 
@@ -42,19 +50,21 @@ export function PlannerHeader({
   plan,
   ordersForDate,
   optimize,
+  editor,
 }: {
   date: string;
   depotName: string;
   plan: PlanDetail | null;
   ordersForDate: number;
   optimize: ReturnType<typeof useOptimize>;
+  editor: PlanEditor;
 }) {
   const router = useRouter();
   const hrefWith = useHrefWith();
   const { job, starting, error, finished } = optimize;
   const running = !!job;
-  const optimized = !!plan?.optimizedAt;
   const published = plan?.status === "published";
+  const change = changeText(plan?.lastChange ?? null);
   const nothingToPlan = !plan && ordersForDate === 0;
   const result = finished?.result as { routes?: number; planned?: number; ordersAdded?: number } | null;
 
@@ -72,6 +82,11 @@ export function PlannerHeader({
           <p className="text-sm text-muted-foreground">
             {depotName} · Plan for {formatDay(date)}
           </p>
+          {change ? (
+            <p className="text-xs text-muted-foreground" data-testid="last-change">
+              {change}
+            </p>
+          ) : null}
         </div>
         <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           Date
@@ -86,22 +101,22 @@ export function PlannerHeader({
             className="h-9 rounded-lg border border-input bg-background px-2 text-sm text-foreground tabular-nums"
           />
         </label>
-        {published ? null : (
-          <Button
-            onClick={() => void optimize.start()}
-            disabled={running || starting || nothingToPlan}
-            variant={optimized ? "outline" : "default"}
-            className="h-9"
-          >
-            {running || starting ? (
-              <LoaderCircle aria-hidden className="animate-spin" />
-            ) : (
-              <Sparkles aria-hidden />
-            )}
-            {optimized ? "Re-optimize" : "Optimize"}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <UndoButton editor={editor} />
+          {published ? null : (
+            <OptimizeButton
+              plan={plan}
+              busy={running || starting}
+              disabled={running || starting || nothingToPlan || editor.busy || !!editor.conflict}
+              onStart={(options) => void optimize.start(options)}
+            />
+          )}
+          {running ? null : <PublishButton editor={editor} />}
+          <UnpublishButton editor={editor} />
+        </div>
       </FloatingPanel>
+
+      <ConflictBanner editor={editor} />
 
       {job ? (
         <FloatingPanel className="pointer-events-auto w-64 px-4 py-3" aria-live="polite">

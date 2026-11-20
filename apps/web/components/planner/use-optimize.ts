@@ -1,6 +1,6 @@
 "use client";
 
-import type { Job, PlanDetail } from "@routewise/shared";
+import type { Job, OptimizeInput, PlanDetail } from "@routewise/shared";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -11,7 +11,10 @@ import { useHrefWith } from "@/lib/use-href";
 
 export type PlannerActions = {
   createPlan: (date: string, depotId: string) => Promise<ActionResult<PlanDetail>>;
-  optimizePlan: (planId: string) => Promise<ActionResult<Job>>;
+  optimizePlan: (
+    planId: string,
+    options?: Pick<OptimizeInput, "keepEdits" | "version">,
+  ) => Promise<ActionResult<Job>>;
   getJob: (jobId: string) => Promise<ActionResult<Job>>;
   refreshPlanner: () => Promise<void>;
 };
@@ -63,7 +66,8 @@ export function useOptimize({
     return () => clearTimeout(t);
   }, [job, actions, router]);
 
-  async function start() {
+  /** `keepEdits`: after manual edits, keep them; `version`: what the dispatcher saw. */
+  async function start(options: Pick<OptimizeInput, "keepEdits" | "version"> = {}) {
     setStarting(true);
     setError(null);
     setFinished(null);
@@ -78,7 +82,7 @@ export function useOptimize({
         planId = created.data.id;
       }
       const id = planId;
-      const r = await runAction(() => actions.optimizePlan(id));
+      const r = await runAction(() => actions.optimizePlan(id, plan ? options : {}));
       if (!r.ok) {
         setError(r.message);
         return;

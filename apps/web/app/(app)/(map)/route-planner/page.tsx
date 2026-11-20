@@ -1,4 +1,4 @@
-import type { OrderList, PlanDetail, PlanSummary } from "@routewise/shared";
+import type { Driver, OrderList, PlanDetail, PlanSummary } from "@routewise/shared";
 import { Route } from "lucide-react";
 import type { Metadata } from "next";
 
@@ -8,7 +8,17 @@ import { ApiFailure } from "@/lib/api";
 import { todayIST } from "@/lib/format";
 import { apiGet, loadDepots } from "@/lib/session";
 
-import { createPlan, getJob, optimizePlan, refreshPlanner } from "./actions";
+import {
+  createPlan,
+  editPlan,
+  getJob,
+  optimizePlan,
+  publishPlan,
+  refreshPlanner,
+  setRouteDriver,
+  undoEdit,
+  unpublishPlan,
+} from "./actions";
 
 export const metadata: Metadata = { title: "Route Planner" };
 
@@ -34,9 +44,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
     );
   }
 
-  const [plans, orders] = await Promise.all([
+  const [plans, orders, drivers] = await Promise.all([
     apiGet<PlanSummary[]>(`/v1/plans?date=${date}`),
     apiGet<OrderList>(`/v1/orders?${new URLSearchParams({ date, pageSize: "1" })}`),
+    // For the route driver picker (#14): active drivers, by name.
+    apiGet<Driver[]>("/v1/drivers?active=true").catch(() => [] as Driver[]),
   ]);
   const forDepot = plans.filter((p) => p.depot.id === depot.id);
   // The plan in the URL, else the newest for this depot and date.
@@ -60,7 +72,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
       depot={{ id: depot.id, name: depot.name, location: depot.location }}
       plan={detail}
       ordersForDate={orders.total}
-      actions={{ createPlan, optimizePlan, getJob, refreshPlanner }}
+      drivers={drivers
+        .map((d) => ({ id: d.id, name: d.name }))
+        .sort((a, b) => a.name.localeCompare(b.name))}
+      actions={{
+        createPlan,
+        optimizePlan,
+        getJob,
+        refreshPlanner,
+        editPlan,
+        undoEdit,
+        publishPlan,
+        unpublishPlan,
+        setRouteDriver,
+      }}
     />
   );
 }

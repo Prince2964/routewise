@@ -52,6 +52,7 @@ export async function callApi<T>(
     code: err?.error.code ?? `http_${res.status}`,
     message: err?.error.message ?? "Something went wrong. Try again.",
     fieldErrors: fieldErrorsOf(err),
+    ...(err?.error.details?.length ? { details: err.error.details } : {}),
   };
 }
 
