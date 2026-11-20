@@ -35,6 +35,8 @@ function stop(i: number, window: [number, number] | null = null): RouteStop {
     timeWindowStartS: window?.[0] ?? null,
     timeWindowEndS: window?.[1] ?? null,
     demand: 1,
+    lateS: 0,
+    lateness: null,
   };
 }
 
@@ -52,6 +54,10 @@ function route(id: string, over: Partial<PlanRoute> = {}): PlanRoute {
     plannedEndS: 11 * H,
     load: 50,
     stops: [stop(1), stop(2)],
+    shiftEndS: 19 * H,
+    overCapacity: 0,
+    overShiftS: 0,
+    locked: false,
     ...over,
   };
 }

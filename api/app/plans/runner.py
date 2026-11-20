@@ -44,7 +44,7 @@ from app.db.models import (
 )
 from app.deps import set_org
 from app.log import get_logger
-from app.plans import build
+from app.plans import build, edits
 
 log = get_logger(__name__)
 Sessions = async_sessionmaker[AsyncSession]
@@ -413,8 +413,12 @@ async def _run(
         plan.matrix_source, plan.warnings, plan.optimized_at = matrix.source, warnings, now()
         plan.baseline_distance_m, plan.baseline_served = baseline_m, baseline_served
         plan.baseline_vehicles = baseline_vehicles
+        plan.optimized_distance_m = total_m
         job = await s.scalar(select(Job).where(Job.org_id == org_id, Job.id == job_id))
         assert job is not None
+        # A new version: tabs that still show the old routes get "plan changed" on their next
+        # edit, and earlier edits can't be undone any more.
+        await edits.record(s, plan, job.created_by, "optimize", {"jobId": str(job_id)})
         job.status, job.stage, job.progress, job.finished_at = "done", "done", 1.0, now()
         job.heartbeat_at = now()
         job.result = {

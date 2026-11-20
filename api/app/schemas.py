@@ -327,7 +327,9 @@ GeocodeStatus = Literal["pending", "ok", "low_confidence", "pincode_fallback", "
 GeocodeReason = Literal[
     "pincode_mismatch", "far_from_pincode", "low_confidence", "pincode_fallback", "not_found"
 ]
-OrderStatus = Literal["pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled"]
+OrderStatus = Literal[
+    "pending", "planned", "assigned", "out_for_delivery", "delivered", "failed", "cancelled"
+]  # fmt: skip
 
 
 class ImportFieldOut(ApiModel):
@@ -471,7 +473,7 @@ class OrderList(ApiModel):
 
 PlanStatus = Literal["draft", "optimizing", "ready", "published", "failed"]
 JobStatus = Literal["queued", "running", "done", "failed"]
-UnservedReason = Literal["no_location", "too_large", "outside_shifts", "no_room"]
+UnservedReason = Literal["no_location", "too_large", "outside_shifts", "no_room", "removed"]
 
 
 class PlanCreate(ApiModel):
@@ -542,6 +544,44 @@ class PlanSummary(ApiModel):
     savings: PlanSavings | None
     cost_per_km_paise: int
     cost_per_vehicle_day_paise: int
+    # Optimistic locking (#14): send it back with every change; a stale one gets 409.
+    version: int
+    optimized_distance_m: int | None  # total km when the last optimize finished
+    # What manual edits cost: total minus optimized km (None until optimized).
+    manual_edits_distance_m: int | None
+    late_grace_minutes: int
+
+
+# How late a stop is (#14): within the org's grace minutes a soft note, beyond it a warning.
+Lateness = Literal["grace", "late"]
+PlanEventKind = Literal["edit", "undo", "optimize", "publish", "unpublish", "driver_change"]
+
+
+class UserRef(ApiModel):
+    id: uuid.UUID
+    name: str
+
+
+class PlanChange(ApiModel):
+    """The latest change to a plan, for "Edited by Amit Sharma · 14:32"."""
+
+    kind: PlanEventKind
+    by: UserRef | None  # None: the system
+    at: datetime
+
+
+class PlanUndo(ApiModel):
+    """Whether the current user can undo now, and if not, why (for the button's tooltip)."""
+
+    possible: bool
+    message: str | None
+
+
+class PlanViolations(ApiModel):
+    late_stops: int  # beyond the grace minutes
+    grace_stops: int  # late, but within the grace minutes
+    over_capacity_routes: int
+    over_shift_routes: int
 
 
 class RouteStopOut(ApiModel):
@@ -557,6 +597,8 @@ class RouteStopOut(ApiModel):
     time_window_start_s: int | None
     time_window_end_s: int | None
     demand: int
+    late_s: int  # seconds after the window closed (0 = on time)
+    lateness: Lateness | None
 
 
 class PlanRouteOut(ApiModel):
@@ -574,6 +616,10 @@ class PlanRouteOut(ApiModel):
     planned_end_s: int | None
     load: int
     stops: list[RouteStopOut]
+    shift_end_s: int
+    over_capacity: int  # load beyond capacity (0 = fits)
+    over_shift_s: int  # back this long after the shift ends (0 = in time)
+    locked: bool  # edited by hand; "keep my changes" re-optimizes around it
 
 
 class UnservedOut(ApiModel):
@@ -589,6 +635,34 @@ class PlanDetail(PlanSummary):
     routes_detail: list[PlanRouteOut]
     unserved_orders: list[UnservedOut]
     latest_job: JobOut | None
+    violations: PlanViolations
+    last_change: PlanChange | None
+    undo: PlanUndo
+
+
+class PlanEditIn(ApiModel):
+    """Move one order (#14): reorder within its route, move it to another route, put an
+    unserved order on a route, or take it off its route (`to_route_id` null)."""
+
+    version: int = Field(ge=1)
+    order_id: uuid.UUID
+    to_route_id: uuid.UUID | None
+    # 0-based position in the target route (clamped to its length); ignored when unserving.
+    to_index: int = Field(default=0, ge=0)
+
+
+class PlanVersionIn(ApiModel):
+    version: int = Field(ge=1)
+
+
+class PlanEventOut(ApiModel):
+    id: uuid.UUID
+    kind: PlanEventKind
+    version: int
+    by: UserRef | None
+    at: datetime
+    undone: bool
+    detail: dict
 
 
 class OptimizeIn(ApiModel):

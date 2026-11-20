@@ -24,24 +24,28 @@ pytestmark = pytest.mark.integration
 H = 3600
 
 
+def _km(a, b) -> float:
+    dx = (b[0] - a[0]) * 111.32 * math.cos(math.radians(a[1]))
+    dy = (b[1] - a[1]) * 110.57
+    return math.hypot(dx, dy)
+
+
 def fake_osrm(url: str, timeout: float) -> dict:
     """/table: road distance = 1.3 x straight line, at 25 km/h, 40 m snaps. /route: a path
-    through the waypoints with a bend between each pair."""
+    through the waypoints with a bend between each pair, and legs that match /table."""
     coords = urlsplit(url).path.split("/driving/")[1].split(";")
     pts = [tuple(map(float, c.split(","))) for c in coords]  # (lng, lat)
     if "/route/" in url:
-        line = []
+        line, legs = [], []
         for (x1, y1), (x2, y2) in itertools.pairwise(pts):
             line += [[x1, y1], [(x1 + x2) / 2, (y1 + y2) / 2 + 0.0005]]
+            d = _km((x1, y1), (x2, y2)) * 1300
+            legs.append({"distance": d, "duration": d / (25_000 / 3600)})
         line.append(list(pts[-1]))
-        return {"code": "Ok", "routes": [{"geometry": {"type": "LineString", "coordinates": line}}]}
+        geometry = {"type": "LineString", "coordinates": line}
+        return {"code": "Ok", "routes": [{"geometry": geometry, "legs": legs}]}
 
-    def km(a, b):
-        dx = (b[0] - a[0]) * 111.32 * math.cos(math.radians(a[1]))
-        dy = (b[1] - a[1]) * 110.57
-        return math.hypot(dx, dy)
-
-    dist = [[km(a, b) * 1300 for b in pts] for a in pts]
+    dist = [[_km(a, b) * 1300 for b in pts] for a in pts]
     return {
         "code": "Ok",
         "distances": dist,
@@ -69,15 +73,24 @@ class RecordingQueue(InlineQueue):
         self.ran.append((name, kwargs))
 
 
-@pytest.fixture
-def env(make_env) -> Env:
+def plans_env(make_env) -> Env:
     e = make_env(geocoder="fake")
     e.jobs.ctx["osrm_fetch"] = fake_osrm
+    e.client.app.state.osrm_fetch = fake_osrm  # edits recalculate routes in the request (#14)
     return e
 
 
 @pytest.fixture
+def env(make_env) -> Env:
+    return plans_env(make_env)
+
+
+@pytest.fixture
 def org(env):
+    return plans_org(env)
+
+
+def plans_org(env: Env):
     """An org with a depot, three vans (one with a default driver) and 12 imported orders."""
     people = seed(env.db)
     depot = env.db.execute(

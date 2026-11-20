@@ -14,7 +14,7 @@ ALL_TABLES = {
     "orgs", "users", "depots", "vehicles", "drivers", "addresses", "orders", "plans",
     "routes", "route_stops", "pod", "gps_pings", "refresh_tokens", "import_jobs",
     "import_rows", "import_mappings", "pincodes", "geocode_cache", "geocode_usage",
-    "jobs", "plan_unserved",
+    "jobs", "plan_unserved", "plan_events",
 }  # fmt: skip
 # Global reference data: no org_id, no RLS, read-only for the app role.
 GLOBAL_TABLES = {"orgs", "pincodes", "geocode_cache"}
@@ -158,5 +158,6 @@ def test_updated_at_triggers_on_every_table_but_gps_pings(db) -> None:
     # Tables without updated_at: pings (append-only), staged import rows, reference data.
     no_updated_at = {
         "gps_pings", "import_rows", "pincodes", "geocode_cache", "geocode_usage", "plan_unserved",
+        "plan_events",
     }  # fmt: skip
     assert {t for (t,) in triggers} == ALL_TABLES - no_updated_at

@@ -50,6 +50,7 @@ export function PinBadge({ status }: { status: GeocodeStatus }) {
 const ORDER: Record<OrderStatus, { label: string; className: string }> = {
   pending: { label: "Unplanned", className: "bg-status-completed-bg text-status-completed" },
   planned: { label: "Planned", className: "bg-status-completed-bg text-status-completed" },
+  assigned: { label: "Assigned", className: "bg-brand-subtle text-brand" },
   out_for_delivery: { label: "Out for delivery", className: "bg-brand-subtle text-brand" },
   delivered: { label: "Delivered", className: "bg-status-on-time-bg text-status-on-time" },
   failed: { label: "Failed", className: "bg-status-failed-bg text-status-failed" },
