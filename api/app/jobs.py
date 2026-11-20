@@ -70,7 +70,12 @@ async def purge_import(ctx: dict[str, Any], *, org_id: str, job_id: str) -> None
 
 
 async def optimize_plan(
-    ctx: dict[str, Any], *, org_id: str, job_id: str, time_limit_s: float | None = None
+    ctx: dict[str, Any],
+    *,
+    org_id: str,
+    job_id: str,
+    time_limit_s: float | None = None,
+    keep_edits: bool = False,
 ) -> None:
     resources: Resources = ctx["resources"]
     await run_optimize(
@@ -82,6 +87,7 @@ async def optimize_plan(
         pool=ctx.get("solver_pool"),
         osrm_fetch=ctx.get("osrm_fetch"),
         time_limit=time_limit_s,
+        keep_edits=keep_edits,
     )
 
 

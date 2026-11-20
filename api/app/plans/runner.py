@@ -198,11 +198,13 @@ async def run_optimize(
     pool: Executor | None = None,
     osrm_fetch: Callable[..., Any] | None = None,
     time_limit: float | None = None,
+    keep_edits: bool = False,
 ) -> None:
     hb = _Heartbeat(sessions, org_id, job_id, now, settings.optimize_heartbeat_s)
     try:
         with hb:
-            await _run(sessions, settings, org_id, job_id, hb, now, pool, osrm_fetch, time_limit)
+            await _run(sessions, settings, org_id, job_id, hb, now, pool, osrm_fetch, time_limit,
+                       keep_edits)  # fmt: skip
     except Exception as exc:
         message = str(exc) if isinstance(exc, PlanError) else (
             "The optimization failed unexpectedly. Previous routes were kept; try again."
@@ -226,7 +228,7 @@ async def run_optimize(
 async def _run(
     sessions: Sessions, settings: Settings, org_id: uuid.UUID, job_id: uuid.UUID,
     hb: _Heartbeat, now: Callable[[], datetime], pool: Executor | None,
-    osrm_fetch: Callable[..., Any] | None, time_limit: float | None,
+    osrm_fetch: Callable[..., Any] | None, time_limit: float | None, keep_edits: bool = False,
 ) -> None:  # fmt: skip
     # 1. Load (and pick up orders added since the plan was created).
     async with sessions() as s, s.begin():
@@ -257,6 +259,38 @@ async def _run(
         ).one()
         van_cost = build.van_cost_m(*costs)
         plan_id, default_limit = plan.id, time_limit
+        # "Keep my changes" (#14): edited routes stay as they are, with their vans and orders,
+        # and orders a dispatcher took off a route stay unserved. The rest is optimized.
+        kept_vans: set[uuid.UUID] = set()
+        kept_orders: set[uuid.UUID] = set()
+        removed: set[uuid.UUID] = set()
+        kept_m = kept_s = 0
+        if keep_edits:
+            for r in await s.scalars(
+                select(Route).where(Route.org_id == org_id, Route.plan_id == plan.id, Route.locked)
+            ):
+                kept_vans.add(r.vehicle_id)
+                kept_m += r.planned_distance_m
+                kept_s += r.planned_duration_s
+            kept_orders = set(
+                await s.scalars(
+                    select(RouteStop.order_id)
+                    .join(
+                        Route,
+                        and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id),
+                    )
+                    .where(RouteStop.org_id == org_id, Route.plan_id == plan.id, Route.locked)
+                )
+            )
+            removed = set(
+                await s.scalars(
+                    select(PlanUnserved.order_id).where(
+                        PlanUnserved.org_id == org_id,
+                        PlanUnserved.plan_id == plan.id,
+                        PlanUnserved.reason == "removed",
+                    )
+                )
+            )
     if not vehicles:
         raise PlanError("No active vehicles to plan with at this depot.")
     if not orders:
@@ -265,6 +299,13 @@ async def _run(
         raise PlanError("The depot has no location.")
 
     servable, unserved = build.classify(orders, vehicles)
+    fixed = kept_orders | removed  # not for the solver to place
+    unserved = {k: v for k, v in unserved.items() if k not in fixed}
+    # The solver gets the rest; the baseline (km saved) always plans everything, so savings
+    # stay comparable whether edits were kept or not.
+    solve_idx = [i for i, o in enumerate(servable) if o.id not in fixed]
+    solve_orders = [servable[i] for i in solve_idx]
+    solve_vans = [v for v in vehicles if v.id not in kept_vans]
 
     # 2. Matrix (OSRM, else straight-line).
     await hb.set("matrix", 0.1)
@@ -283,13 +324,16 @@ async def _run(
     solver_start: str | None = None
     hit_time_limit = False
     total_m = total_s = 0
-    if servable:
+    if solve_orders and not solve_vans:
+        unserved.update({o.id: "no_room" for o in solve_orders})
+    if solve_orders and solve_vans:
         await hb.set("solving", 0.3)
+        sub = [0, *(i + 1 for i in solve_idx)]
         problem = build.build_problem(
-            servable,
-            vehicles,
-            matrix.distance_m,
-            matrix.duration_s,
+            solve_orders,
+            solve_vans,
+            [[matrix.distance_m[a][b] for b in sub] for a in sub],
+            [[matrix.duration_s[a][b] for b in sub] for a in sub],
             time_limit=limit,
             van_cost_m=van_cost,
             long_leg_threshold_m=settings.optimize_long_leg_threshold_m,
@@ -310,20 +354,31 @@ async def _run(
         if problems:
             log.error("solution failed checks", job_id=str(job_id), problems=problems[:5])
             raise RuntimeError("solution failed checks")
-        routes, dropped = build.interpret(solution, servable, vehicles)
+        routes, dropped = build.interpret(solution, solve_orders, solve_vans)
         unserved.update(dropped)
         total_m = sum(r.distance_m for r in routes)
         total_s = sum(r.duration_s for r in routes)
 
-        # "Manual-style planning" on the same problem, for km saved (checked like any plan).
-        base = await _run_in(pool, nearest_neighbour, problem)
-        if check_solution(problem, base):
+    if servable and fixed:
+        full = build.build_problem(
+            servable, vehicles, matrix.distance_m, matrix.duration_s, time_limit=limit,
+            van_cost_m=van_cost,
+        )  # fmt: skip
+    elif solve_orders and solve_vans:
+        full = problem
+    else:
+        full = None
+    if full is not None:
+        # "Manual-style planning" on the whole problem, for km saved (checked like any plan).
+        base = await _run_in(pool, nearest_neighbour, full)
+        if check_solution(full, base):
             log.warning("baseline failed checks; km saved not reported", job_id=str(job_id))
         else:
             baseline_m = base.total_distance_m
             baseline_served = len(servable) - len(base.dropped)
             baseline_vehicles = base.vehicles_used
 
+    if routes:
         # Road paths to draw (depot -> stops -> depot), fetched per route in parallel.
         await hb.set("paths", 0.93)
         location = {o.id: o.location for o in servable}
@@ -359,12 +414,17 @@ async def _run(
         )
         if plan is None or plan.status == "published":
             raise PlanError("The plan changed while it was being optimized.")
-        await s.execute(delete(Route).where(Route.org_id == org_id, Route.plan_id == plan_id))
+        mine = (Route.org_id == org_id) & (Route.plan_id == plan_id)
+        await s.execute(delete(Route).where(mine, ~Route.locked if keep_edits else True))
         await s.execute(
             delete(PlanUnserved).where(
-                PlanUnserved.org_id == org_id, PlanUnserved.plan_id == plan_id
+                PlanUnserved.org_id == org_id,
+                PlanUnserved.plan_id == plan_id,
+                PlanUnserved.reason != "removed" if keep_edits else True,
             )
         )
+        # Drivers already on kept routes aren't given a second one.
+        busy = set(await s.scalars(select(Route.driver_id).where(mine))) if keep_edits else set()
         drivers = {
             d.default_vehicle_id: d.id
             for d in await s.scalars(
@@ -374,8 +434,9 @@ async def _run(
                     Driver.default_vehicle_id.in_([r.vehicle_id for r in routes]),
                 )
             )
+            if d.id not in busy
         } if routes else {}  # fmt: skip
-        routed: list[uuid.UUID] = []
+        routed: list[uuid.UUID] = list(kept_orders)
         for r, path in zip(routes, paths, strict=True):
             route = Route(
                 org_id=org_id, plan_id=plan_id, vehicle_id=r.vehicle_id,
@@ -409,6 +470,7 @@ async def _run(
                 .values(status="planned")
             )
         plan.status, plan.error = "ready", None
+        total_m, total_s = total_m + kept_m, total_s + kept_s  # kept routes count too
         plan.total_distance_m, plan.total_duration_s = total_m, total_s
         plan.matrix_source, plan.warnings, plan.optimized_at = matrix.source, warnings, now()
         plan.baseline_distance_m, plan.baseline_served = baseline_m, baseline_served
@@ -418,13 +480,15 @@ async def _run(
         assert job is not None
         # A new version: tabs that still show the old routes get "plan changed" on their next
         # edit, and earlier edits can't be undone any more.
-        await edits.record(s, plan, job.created_by, "optimize", {"jobId": str(job_id)})
+        await edits.record(s, plan, job.created_by, "optimize",
+                           {"jobId": str(job_id), "keepEdits": keep_edits})  # fmt: skip
         job.status, job.stage, job.progress, job.finished_at = "done", "done", 1.0, now()
         job.heartbeat_at = now()
         job.result = {
             "ordersAdded": added,
             "orders": len(orders),
-            "routes": len(routes),
+            "routes": len(routes) + len(kept_vans),
+            "keptRoutes": len(kept_vans),
             "planned": len(routed),
             "unserved": len(unserved),
             "totalDistanceM": total_m,

@@ -53,7 +53,7 @@ def plan_changed(message: str) -> AppError:
     return AppError(message, code="plan_changed", status_code=409)
 
 
-async def _org_tz(s: AsyncSession, org_id: uuid.UUID) -> ZoneInfo:
+async def org_tz(s: AsyncSession, org_id: uuid.UUID) -> ZoneInfo:
     tz = await s.scalar(select(Org.timezone).where(Org.id == org_id))
     try:
         return ZoneInfo(tz or "Asia/Kolkata")
@@ -83,7 +83,7 @@ async def lock_plan(s: AsyncSession, org_id: uuid.UUID, plan_id: uuid.UUID, vers
         )
         who = await user_name(s, org_id, last.user_id) if last else None
         if last is not None:
-            at = last.created_at.astimezone(await _org_tz(s, org_id)).strftime("%H:%M")
+            at = last.created_at.astimezone(await org_tz(s, org_id)).strftime("%H:%M")
             by = who or "The optimizer"
             raise plan_changed(f"{by} changed this plan at {at}. Reload to see the latest version.")
         raise plan_changed("This plan has changed. Reload to see the latest version.")

@@ -452,6 +452,8 @@ export type PlanSummary = {
   manualEditsDistanceM: number | null;
   /** Lateness up to this is a soft note ("+3 min"); beyond it, a warning. */
   lateGraceMinutes: number;
+  publishedAt: string | null;
+  publishedBy: UserRef | null;
 };
 
 /** How late a stop is: within the org's grace minutes, or beyond them. */
@@ -490,6 +492,25 @@ export type PlanEditInput = {
   /** 0-based position on the target route (clamped to its length). */
   toIndex: number;
 };
+
+/** POST /v1/plans/{id}/optimize */
+export type OptimizeInput = {
+  timeLimitS?: number;
+  /** After manual edits: keep edited (locked) routes and orders taken off routes. */
+  keepEdits?: boolean;
+  /** The version the dispatcher saw; a stale one gets 409 plan_changed. */
+  version?: number;
+};
+
+/**
+ * POST /v1/plans/{id}/publish. 409 cannot_publish (details: past_date, no_driver,
+ * driver_twice, inactive_driver) or has_violations (late, over_capacity, over_shift: resend
+ * with acceptViolations).
+ */
+export type PublishInput = { version: number; acceptViolations?: boolean };
+
+/** PUT /v1/plans/{id}/routes/{routeId}/driver. Published routes: until the route starts. */
+export type RouteDriverInput = { version: number; driverId: string | null };
 
 export type PlanEvent = {
   id: string;

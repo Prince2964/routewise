@@ -7,6 +7,9 @@
     POST   /v1/plans/{id}/optimize      202 + job; 409 if a run is active or it's published
     POST   /v1/plans/{id}/edits         move one order (#14): reorder, other route, unserve
     POST   /v1/plans/{id}/undo          undo your own latest edit
+    POST   /v1/plans/{id}/publish       read-only, orders assigned, routes to drivers' apps
+    POST   /v1/plans/{id}/unpublish     back to ready, only before any route starts
+    PUT    /v1/plans/{id}/routes/{rid}/driver   pick a route's driver
     GET    /v1/plans/{id}/events        who changed the plan, how and when
     GET    /v1/jobs/{id}                status, stage, progress, result or error
 
@@ -52,7 +55,7 @@ from app.deps import get_resources, set_org
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.orders.address import area_of
-from app.plans import edits, polyline
+from app.plans import edits, polyline, publish
 from app.plans.runner import fail_stale_jobs, plan_vehicles, sync_orders, workers_alive
 from app.schemas import (
     DepotRef,
@@ -72,6 +75,8 @@ from app.schemas import (
     PlanVersionIn,
     PlanViolations,
     PlanWarning,
+    PublishIn,
+    RouteDriverIn,
     RouteStopOut,
     UnservedOut,
     UserRef,
@@ -158,6 +163,7 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
             PlanUnserved.org_id == plan.org_id, PlanUnserved.plan_id == plan.id
         )
     )
+    publisher = await edits.user_name(s, plan.org_id, plan.published_by)
     return PlanSummary(
         id=plan.id, date=plan.plan_date,
         depot=DepotRef(id=plan.depot_id, name=depot.name if depot else "?"),
@@ -177,7 +183,9 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
             if plan.total_distance_m is not None and plan.optimized_distance_m is not None
             else None
         ),
-        late_grace_minutes=grace,
+        late_grace_minutes=grace, published_at=plan.published_at,
+        published_by=UserRef(id=plan.published_by, name=publisher)
+        if plan.published_by and publisher else None,
     )  # fmt: skip
 
 
@@ -396,6 +404,8 @@ async def optimize(
             await fail_stale_jobs(s, settings.optimize_stale_s, fail_queued=not alive)
             await set_org(s, claims.org_id)
             plan = await _plan(s, claims.org_id, plan_id)
+            if body and body.version is not None and body.version != plan.version:
+                await edits.lock_plan(s, claims.org_id, plan_id, body.version)  # raises
             if plan.status == "published":
                 raise conflict("This plan is published and can't be optimized again")
             if not await plan_vehicles(s, plan):
@@ -438,6 +448,7 @@ async def optimize(
                 org_id=str(claims.org_id),
                 job_id=str(job_id),
                 time_limit_s=body.time_limit_s if body else None,
+                keep_edits=bool(body and body.keep_edits),
             )
         except Exception:
             async with s.begin():
@@ -516,3 +527,43 @@ async def plan_events(
         )
         for e, name in rows
     ]  # fmt: skip
+
+
+# --------------------------------------------------------------------------- publish (#14)
+
+
+@router.post("/plans/{plan_id}/publish", response_model=PlanDetail, summary="Publish to drivers")
+async def publish_plan(
+    request: Request, plan_id: uuid.UUID, body: PublishIn, claims: Console,
+    session: TenantSession,
+) -> PlanDetail:  # fmt: skip
+    """409 `cannot_publish` (details: past date, a route without a driver, a driver on two
+    routes or inactive) or `has_violations` (details: late, over capacity, past the shift;
+    send `acceptViolations: true` to publish anyway)."""
+    plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await publish.publish(session, plan, claims.user_id, request.app.state.clock(),
+                          accept_violations=body.accept_violations)  # fmt: skip
+    return await _detail(session, plan, claims.user_id)
+
+
+@router.post("/plans/{plan_id}/unpublish", response_model=PlanDetail, summary="Unpublish")
+async def unpublish_plan(
+    plan_id: uuid.UUID, body: PlanVersionIn, claims: Console, session: TenantSession
+) -> PlanDetail:
+    """Only before any route starts (409 `route_started` otherwise)."""
+    plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await publish.unpublish(session, plan, claims.user_id)
+    return await _detail(session, plan, claims.user_id)
+
+
+@router.put("/plans/{plan_id}/routes/{route_id}/driver", response_model=PlanDetail,
+            summary="Pick a route's driver")  # fmt: skip
+async def set_route_driver(
+    plan_id: uuid.UUID, route_id: uuid.UUID, body: RouteDriverIn, claims: Console,
+    session: TenantSession,
+) -> PlanDetail:  # fmt: skip
+    """Before publishing: any active driver who isn't on another route, or none. After: until
+    the route starts, and the route moves to the new driver's app."""
+    plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await publish.set_driver(session, plan, route_id, body.driver_id, claims.user_id)
+    return await _detail(session, plan, claims.user_id)

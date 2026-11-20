@@ -121,6 +121,13 @@ Guidance for Claude Code when working in this repo.
       OSRM `/route` legs with `routewise_optimizer.schedule` (the solver's timing rules);
       violations are reported, never refused. Undo reverses your own latest edit since the last
       optimize, from `plan_events`.
+    - **Publish (#14):** `app/plans/publish.py`. Blocked for past dates (org timezone), routes
+      with stops but no driver, a driver on two routes, and inactive drivers; violations need
+      `acceptViolations`. Publishing drops empty routes, makes routed orders `assigned` and
+      releases unserved ones (pending, no plan). A route is in a driver's app (#15) when its
+      plan is `published`, dated today, and `routes.driver_id` is that driver; its driver can
+      change until it starts. Unpublish only while no route has started. Re-optimize with
+      `keepEdits` leaves locked routes and "removed" orders alone.
     - **Route lines and km saved (#13):** after solving, the job runs the nearest-neighbour
       baseline (`routewise_optimizer.baseline`) on the same problem and fetches each route's road
       path (`matrix_builder.build_route_path`, OSRM `/route`; straight lines if that fails, with

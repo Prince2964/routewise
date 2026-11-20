@@ -506,6 +506,11 @@ class JobOut(ApiModel):
     finished_at: datetime | None
 
 
+class UserRef(ApiModel):
+    id: uuid.UUID
+    name: str
+
+
 class PlanSavings(ApiModel):
     """Optimized vs the nearest-neighbour baseline ("manual-style planning"). Only reported
     when the optimized plan served at least as many stops as the baseline (fewer km for less
@@ -550,16 +555,13 @@ class PlanSummary(ApiModel):
     # What manual edits cost: total minus optimized km (None until optimized).
     manual_edits_distance_m: int | None
     late_grace_minutes: int
+    published_at: datetime | None
+    published_by: UserRef | None
 
 
 # How late a stop is (#14): within the org's grace minutes a soft note, beyond it a warning.
 Lateness = Literal["grace", "late"]
 PlanEventKind = Literal["edit", "undo", "optimize", "publish", "unpublish", "driver_change"]
-
-
-class UserRef(ApiModel):
-    id: uuid.UUID
-    name: str
 
 
 class PlanChange(ApiModel):
@@ -668,3 +670,19 @@ class PlanEventOut(ApiModel):
 class OptimizeIn(ApiModel):
     # Override the solver's time limit (seconds; capped by the server).
     time_limit_s: float | None = Field(default=None, gt=0, le=600)
+    # After manual edits (#14): keep the edited (locked) routes as they are, and orders taken
+    # off routes unserved, and optimize the rest; false starts over.
+    keep_edits: bool = False
+    # The plan version the dispatcher saw; a stale one gets 409 plan_changed.
+    version: int | None = Field(default=None, ge=1)
+
+
+class PublishIn(ApiModel):
+    version: int = Field(ge=1)
+    # Publish even though some stops are late or routes over capacity or past their shift.
+    accept_violations: bool = False
+
+
+class RouteDriverIn(ApiModel):
+    version: int = Field(ge=1)
+    driver_id: uuid.UUID | None
