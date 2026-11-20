@@ -120,6 +120,7 @@ export const UNSERVED_REASONS: Record<UnservedReason, string> = {
   too_large: "Too large for any van",
   outside_shifts: "Time window outside van shifts",
   no_room: "No room on any route",
+  removed: "Taken off its route",
 };
 
 const STAGES: Record<string, string> = {

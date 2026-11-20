@@ -55,17 +55,24 @@ GEOCODE_REASONS = (
 PINCODE_SOURCES = ("geonames", "indiapost", "test")
 IMPORT_STATUSES = ("staged", "validated", "queued", "importing", "geocoding", "done", "failed")
 IMPORT_ROW_STATUSES = ("valid", "warning", "error", "skipped")
-ORDER_STATUSES = ("pending", "planned", "out_for_delivery", "delivered", "failed", "cancelled")
+# pending: in no route; planned: on a draft plan's route; assigned: on a published route (#14).
+ORDER_STATUSES = (
+    "pending", "planned", "assigned", "out_for_delivery", "delivered", "failed", "cancelled",
+)  # fmt: skip
 PLAN_STATUSES = ("draft", "optimizing", "ready", "published", "failed")
 JOB_KINDS = ("optimize_plan",)
 JOB_STATUSES = ("queued", "running", "done", "failed")
 ACTIVE_JOB_STATUSES = ("queued", "running")
 # Why an order in a plan got no route (#12).
-UNSERVED_REASONS = ("no_location", "too_large", "outside_shifts", "no_room")
+# "removed": a dispatcher took it off its route (#14); re-optimizing with "keep my changes"
+# leaves it unserved.
+UNSERVED_REASONS = ("no_location", "too_large", "outside_shifts", "no_room", "removed")
 MATRIX_SOURCES = ("osrm", "haversine")
 ROUTE_STATUSES = ("planned", "in_progress", "completed")  # = RouteStatus in packages/shared
 ROUTE_STOP_STATUSES = ("pending", "arrived", "delivered", "failed", "skipped")
 POD_OUTCOMES = ("delivered", "failed")
+# What happened to a plan, and who did it (#14). Edits and undos also drive undo.
+PLAN_EVENT_KINDS = ("edit", "undo", "optimize", "publish", "unpublish", "driver_change")
 
 E164 = r"^\+[1-9][0-9]{7,14}$"
 PINCODE = r"^[1-9][0-9]{5}$"
@@ -97,11 +104,15 @@ class Org(IdMixin, TimestampMixin, Base):
     cost_per_vehicle_day_paise: Mapped[int] = mapped_column(
         BigInteger, server_default=text("180000")
     )
+    # Arriving up to this many minutes after a time window closes is a soft note in the planner
+    # ("+3 min"); later than that is a full warning (#14).
+    late_grace_minutes: Mapped[int] = mapped_column(Integer, server_default=text("5"))
 
     __table_args__ = (
         CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),
         CheckConstraint("cost_per_km_paise >= 0", name="cost_per_km"),
         CheckConstraint("cost_per_vehicle_day_paise >= 0", name="cost_per_vehicle_day"),
+        CheckConstraint("late_grace_minutes BETWEEN 0 AND 120", name="late_grace"),
     )
 
 
@@ -314,6 +325,12 @@ class Plan(IdMixin, TenantMixin, TimestampMixin, Base):
     total_distance_m: Mapped[int | None] = mapped_column(BigInteger)
     total_duration_s: Mapped[int | None] = mapped_column(BigInteger)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
+    # Optimistic locking (#14): +1 on every change (edit, undo, optimize, publish...). Writes
+    # send the version they saw; a stale one gets 409 plan_changed.
+    version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    # Total km when the last optimize finished, so the planner can show what manual edits cost.
+    optimized_distance_m: Mapped[int | None] = mapped_column(BigInteger)
     # Vehicles to plan with; NULL = every active vehicle at the depot.
     vehicle_ids: Mapped[list | None] = mapped_column(JSONB)
     # Service time for orders that don't set one (seconds).
@@ -336,6 +353,8 @@ class Plan(IdMixin, TenantMixin, TimestampMixin, Base):
         one_of("status", PLAN_STATUSES),
         one_of("matrix_source", MATRIX_SOURCES, name="matrix_source"),
         CheckConstraint("default_service_s BETWEEN 0 AND 7200", name="default_service"),
+        CheckConstraint("version >= 1", name="version"),
+        same_org_fk("published_by", "users", ondelete="SET NULL (published_by)"),
         Index("ix_plans_org_id_plan_date", "org_id", "plan_date"),
     )
 
@@ -357,6 +376,8 @@ class Route(IdMixin, TenantMixin, TimestampMixin, Base):
     # check. "osrm" = along roads, "straight" = straight lines (OSRM was unavailable).
     path: Mapped[object | None] = mapped_column(line(), nullable=True)
     path_source: Mapped[str | None] = mapped_column(Text)
+    # A dispatcher edited it (#14): re-optimizing with "keep my changes" leaves it as it is.
+    locked: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
     __table_args__ = (
         tenant_parent_unique("routes"),
@@ -516,6 +537,36 @@ class PlanUnserved(TenantMixin, Base):
         one_of("reason", UNSERVED_REASONS),
         Index("ix_plan_unserved_org_id_plan_id", "org_id", "plan_id"),
         Index("ix_plan_unserved_order_id", "order_id"),
+    )
+
+
+class PlanEvent(IdMixin, TenantMixin, Base):
+    """Who changed a plan, how and when (#14): the audit trail, and the undo history.
+
+    `detail` holds IDs and positions only, never personal data. An edit's detail:
+    {"orderId", "from": {"routeId" | null, "index", "reason"?}, "to": {"routeId" | null, "index"}}
+    (`reason`: the unserved reason it had, to restore it on undo).
+    """
+
+    __tablename__ = "plan_events"
+
+    plan_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)  # NULL: the system
+    kind: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer)  # the plan's version after this change
+    detail: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # edits only
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), sort_order=100
+    )
+
+    __table_args__ = (
+        same_org_fk("plan_id", "plans", ondelete="CASCADE"),
+        same_org_fk("user_id", "users", ondelete="SET NULL (user_id)"),
+        one_of("kind", PLAN_EVENT_KINDS),
+        Index("ix_plan_events_org_id_plan_id_version", "org_id", "plan_id", "version"),
+        Index("ix_plan_events_plan_id", "plan_id"),
+        Index("ix_plan_events_user_id", "user_id"),
     )
 
 

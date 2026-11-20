@@ -161,6 +161,13 @@ class Seed:
             org, plan,
         )  # fmt: skip
 
+    def plan_event(self, org: uuid.UUID, plan: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO plan_events (org_id, plan_id, kind, version) "
+            "VALUES (%s, %s, 'optimize', 2) RETURNING id",
+            org, plan,
+        )  # fmt: skip
+
     def plan_unserved(self, org: uuid.UUID, plan: uuid.UUID, order: uuid.UUID) -> uuid.UUID:
         self.conn.execute(
             "INSERT INTO plan_unserved (org_id, plan_id, order_id, reason) "

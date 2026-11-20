@@ -114,6 +114,13 @@ Guidance for Claude Code when working in this repo.
       process pool (one process per start) and keeps the cheapest. Each van costs the org's
       `cost_per_vehicle_day_paise` in km (`build.van_cost_m`). The defaults equal the bench's
       `PRODUCTION` (a test checks them); change both and rerun the bench.
+    - **Manual edits (#14):** `app/plans/edits.py`. One operation (`POST /v1/plans/{id}/edits`)
+      moves an order to a (route, index) or off its route. Every change locks the plan row,
+      checks the `version` the client sent (stale: 409 `plan_changed`), bumps it and records a
+      `plan_events` row (IDs only, never personal data). Changed routes are recalculated from
+      OSRM `/route` legs with `routewise_optimizer.schedule` (the solver's timing rules);
+      violations are reported, never refused. Undo reverses your own latest edit since the last
+      optimize, from `plan_events`.
     - **Route lines and km saved (#13):** after solving, the job runs the nearest-neighbour
       baseline (`routewise_optimizer.baseline`) on the same problem and fetches each route's road
       path (`matrix_builder.build_route_path`, OSRM `/route`; straight lines if that fails, with

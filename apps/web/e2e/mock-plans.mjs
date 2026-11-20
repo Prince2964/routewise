@@ -62,7 +62,7 @@ function makeRoutes(count, stopsEach, { straight = [] } = {}) {
         plannedArrivalS: arrival, plannedDepartureS: arrival + 300,
         timeWindowStartS: windowed ? Math.floor(arrival / H) * H : null,
         timeWindowEndS: windowed ? Math.floor(arrival / H) * H + 2 * H : null,
-        demand: 1 + (i % 3),
+        demand: 1 + (i % 3), lateS: 0, lateness: null,
       });
     }
     const pts = [[d.lat, d.lng], ...stops.map((s) => [s.location.lat, s.location.lng]), [d.lat, d.lng]];
@@ -76,6 +76,7 @@ function makeRoutes(count, stopsEach, { straight = [] } = {}) {
       plannedDistanceM: 30_000 + r * 4_100, plannedDurationS: end - start,
       plannedStartS: start, plannedEndS: end,
       load: stops.reduce((n, s) => n + s.demand, 0), stops,
+      shiftEndS: 19 * H, overCapacity: 0, overShiftS: 0, locked: false,
     });
   }
   return routes;
@@ -88,7 +89,10 @@ function plan(date, fields) {
     totalDistanceM: null, totalDurationS: null, matrixSource: null, warnings: [], optimizedAt: null,
     createdAt: new Date().toISOString(), baselineDistanceM: null, baselineServed: null,
     baselineVehicles: null, savings: null,
-    costPerKmPaise: 800, costPerVehicleDayPaise: 180000, routesDetail: [], unservedOrders: [], latestJob: null, ...fields,
+    costPerKmPaise: 800, costPerVehicleDayPaise: 180000, routesDetail: [], unservedOrders: [], latestJob: null,
+    version: 1, optimizedDistanceM: null, manualEditsDistanceM: null, lateGraceMinutes: 5,
+    violations: { lateStops: 0, graceStops: 0, overCapacityRoutes: 0, overShiftRoutes: 0 },
+    lastChange: null, undo: { possible: false, message: "Nothing to undo" }, ...fields,
   };
 }
 
@@ -101,6 +105,7 @@ function withRoutes(p, routes, unservedOrders = []) {
     totalDurationS: routes.reduce((n, r) => n + r.plannedDurationS, 0),
     matrixSource: "osrm", optimizedAt: new Date().toISOString(),
   });
+  Object.assign(p, { optimizedDistanceM: p.totalDistanceM, manualEditsDistanceM: 0, version: 2 });
   return p;
 }
 

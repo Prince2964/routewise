@@ -10,6 +10,7 @@ conversion goes through `routewise_optimizer.units`.
 from __future__ import annotations
 
 import http.client
+import itertools
 import json
 import logging
 import math
@@ -54,6 +55,11 @@ class OsrmError(RuntimeError):
 # --------------------------------------------------------------------------- haversine
 
 
+# The straight-line fallback's assumptions: roads are 1.3x the straight line, at 25 km/h.
+DETOUR_FACTOR = 1.3
+AVG_SPEED_KMH = 25.0
+
+
 def haversine_m(a: LatLng, b: LatLng) -> float:
     """Great-circle distance in meters."""
     lat1, lng1, lat2, lng2 = map(math.radians, (a.lat, a.lng, b.lat, b.lng))
@@ -71,7 +77,10 @@ def _estimate(a: LatLng, b: LatLng, detour_factor: float, avg_speed_kmh: float) 
 
 
 def haversine_matrix(
-    points: Sequence[LatLng], *, detour_factor: float = 1.3, avg_speed_kmh: float = 25.0
+    points: Sequence[LatLng],
+    *,
+    detour_factor: float = DETOUR_FACTOR,
+    avg_speed_kmh: float = AVG_SPEED_KMH,
 ) -> Matrix:
     n = len(points)
     dist = [[0] * n for _ in range(n)]
@@ -236,8 +245,8 @@ def build_matrix(
     block_size: int = 100,
     max_workers: int = 4,
     timeout_s: float = 30.0,
-    detour_factor: float = 1.3,
-    avg_speed_kmh: float = 25.0,
+    detour_factor: float = DETOUR_FACTOR,
+    avg_speed_kmh: float = AVG_SPEED_KMH,
 ) -> Matrix:
     """Build integer distance (m) and duration (s) matrices for `points`.
 
@@ -295,11 +304,15 @@ def build_matrix(
 
 @dataclass(frozen=True)
 class RoutePath:
-    """The line a route follows, for drawing it on a map."""
+    """The line a route follows, for drawing it on a map, and each leg's (distance_m,
+    duration_s) between consecutive waypoints (len(waypoints) - 1 legs), for recalculating a
+    route's times after an edit (#14)."""
 
     points: list[LatLng]
-    # "osrm": along roads; "straight": straight lines between the stops (OSRM unavailable).
+    # "osrm": along roads; "straight": straight lines between the stops (OSRM unavailable),
+    # with legs estimated like `haversine_matrix`.
     source: Literal["osrm", "straight"]
+    legs: list[tuple[int, int]]
 
 
 def _route_url(osrm_url: str, points: Sequence[LatLng]) -> str:
@@ -336,6 +349,7 @@ def build_route_path(
     if osrm_url and len(pts) > 1:
         try:
             path: list[LatLng] = []
+            legs: list[tuple[int, int]] = []
             for chunk in _chunks(pts, max_waypoints):
                 body = (fetch or urllib_fetch)(_route_url(osrm_url, chunk), timeout_s)
                 if (
@@ -346,11 +360,18 @@ def build_route_path(
                     raise OsrmError(
                         f"OSRM route code {body.get('code') if isinstance(body, Mapping) else None!r}"
                     )
-                coords = body["routes"][0]["geometry"]["coordinates"]
+                route = body["routes"][0]
+                coords = route["geometry"]["coordinates"]
                 piece = [LatLng(float(lat), float(lng)) for lng, lat in coords]
                 path.extend(piece[1:] if path and piece and piece[0] == path[-1] else piece)
+                if len(route["legs"]) != len(chunk) - 1:
+                    raise OsrmError(f"{len(route['legs'])} legs for {len(chunk)} waypoints")
+                legs += [
+                    (to_meters(float(leg["distance"])), to_seconds(float(leg["duration"])))
+                    for leg in route["legs"]
+                ]
             if len(path) >= 2:
-                return RoutePath(path, "osrm")
+                return RoutePath(path, "osrm", legs)
         except (
             OsrmError,
             urllib.error.URLError,
@@ -367,4 +388,8 @@ def build_route_path(
                 type(exc).__name__,
                 exc,
             )
-    return RoutePath(pts, "straight")
+    return RoutePath(
+        pts,
+        "straight",
+        [_estimate(a, b, DETOUR_FACTOR, AVG_SPEED_KMH) for a, b in itertools.pairwise(pts)],
+    )

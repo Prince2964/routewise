@@ -233,9 +233,11 @@ export type GeocodeStatus =
   | "failed"
   | "manual";
 
+/** pending: on no route; planned: on a draft plan's route; assigned: on a published route. */
 export type OrderStatus =
   | "pending"
   | "planned"
+  | "assigned"
   | "out_for_delivery"
   | "delivered"
   | "failed"
@@ -374,7 +376,13 @@ export type OrderImport = {
 
 export type PlanStatus = "draft" | "optimizing" | "ready" | "published" | "failed";
 export type JobStatus = "queued" | "running" | "done" | "failed";
-export type UnservedReason = "no_location" | "too_large" | "outside_shifts" | "no_room";
+/** "removed": a dispatcher took it off its route (#14). */
+export type UnservedReason =
+  | "no_location"
+  | "too_large"
+  | "outside_shifts"
+  | "no_room"
+  | "removed";
 
 export type PlanWarning = { code: string; level: "high" | "info"; message: string };
 
@@ -436,6 +444,61 @@ export type PlanSummary = {
   costPerKmPaise: Paise;
   /** What a van costs per day it's used: the solver's van cost, and "1 van fewer" in ₹. */
   costPerVehicleDayPaise: Paise;
+  /** Optimistic locking (#14): send it with every change; a stale one gets 409 plan_changed. */
+  version: number;
+  /** Total km when the last optimize finished. */
+  optimizedDistanceM: number | null;
+  /** What manual edits cost: total minus optimized (null until optimized). */
+  manualEditsDistanceM: number | null;
+  /** Lateness up to this is a soft note ("+3 min"); beyond it, a warning. */
+  lateGraceMinutes: number;
+};
+
+/** How late a stop is: within the org's grace minutes, or beyond them. */
+export type Lateness = "grace" | "late";
+
+export type PlanEventKind =
+  | "edit"
+  | "undo"
+  | "optimize"
+  | "publish"
+  | "unpublish"
+  | "driver_change";
+
+export type UserRef = { id: string; name: string };
+
+/** The latest change to a plan ("Edited by Amit Sharma · 14:32"); by is null for the system. */
+export type PlanChange = { kind: PlanEventKind; by: UserRef | null; at: string };
+
+/** Whether the current user can undo now; if not, why (the button's tooltip). */
+export type PlanUndo = { possible: boolean; message: string | null };
+
+export type PlanViolations = {
+  /** Late beyond the grace minutes. */
+  lateStops: number;
+  /** Late, but within the grace minutes. */
+  graceStops: number;
+  overCapacityRoutes: number;
+  overShiftRoutes: number;
+};
+
+/** POST /v1/plans/{id}/edits: move one order. toRouteId null takes it off its route. */
+export type PlanEditInput = {
+  version: number;
+  orderId: string;
+  toRouteId: string | null;
+  /** 0-based position on the target route (clamped to its length). */
+  toIndex: number;
+};
+
+export type PlanEvent = {
+  id: string;
+  kind: PlanEventKind;
+  version: number;
+  by: UserRef | null;
+  at: string;
+  undone: boolean;
+  detail: Record<string, unknown>;
 };
 
 export type RouteStop = {
@@ -452,6 +515,9 @@ export type RouteStop = {
   timeWindowStartS: number | null;
   timeWindowEndS: number | null;
   demand: number;
+  /** Seconds after the window closed (0 = on time). */
+  lateS: number;
+  lateness: Lateness | null;
 };
 
 export type PlanRoute = {
@@ -469,6 +535,14 @@ export type PlanRoute = {
   plannedEndS: number | null;
   load: number;
   stops: RouteStop[];
+  /** Seconds since midnight. */
+  shiftEndS: number;
+  /** Load beyond capacity (0 = fits). */
+  overCapacity: number;
+  /** Back this long after the shift ends (0 = in time). */
+  overShiftS: number;
+  /** Edited by hand: "keep my changes" re-optimizes around it. */
+  locked: boolean;
 };
 
 export type UnservedOrder = {
@@ -484,6 +558,9 @@ export type PlanDetail = PlanSummary & {
   routesDetail: PlanRoute[];
   unservedOrders: UnservedOrder[];
   latestJob: Job | null;
+  violations: PlanViolations;
+  lastChange: PlanChange | null;
+  undo: PlanUndo;
 };
 
 export * from "./design";

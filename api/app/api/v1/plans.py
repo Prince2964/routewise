@@ -5,7 +5,13 @@
     GET    /v1/plans/{id}               routes with stops, unserved orders, warnings, last job
     DELETE /v1/plans/{id}               delete a draft (its orders become unplanned again)
     POST   /v1/plans/{id}/optimize      202 + job; 409 if a run is active or it's published
+    POST   /v1/plans/{id}/edits         move one order (#14): reorder, other route, unserve
+    POST   /v1/plans/{id}/undo          undo your own latest edit
+    GET    /v1/plans/{id}/events        who changed the plan, how and when
     GET    /v1/jobs/{id}                status, stage, progress, result or error
+
+Edits and undo send the plan `version` they saw; a stale one gets 409 `plan_changed` (see
+app/plans/edits.py).
 
 Optimizing re-syncs the plan with the date's unplanned orders first (orders imported after the
 plan was created), unless it's published. One active job per plan is enforced by the database
@@ -17,7 +23,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from geoalchemy2 import Geometry
@@ -35,16 +41,18 @@ from app.db.models import (
     Order,
     Org,
     Plan,
+    PlanEvent,
     PlanUnserved,
     Route,
     RouteStop,
+    User,
     Vehicle,
 )
 from app.deps import get_resources, set_org
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.orders.address import area_of
-from app.plans import polyline
+from app.plans import edits, polyline
 from app.plans.runner import fail_stale_jobs, plan_vehicles, sync_orders, workers_alive
 from app.schemas import (
     DepotRef,
@@ -52,14 +60,21 @@ from app.schemas import (
     JobOut,
     LatLng,
     OptimizeIn,
+    PlanChange,
     PlanCreate,
     PlanDetail,
+    PlanEditIn,
+    PlanEventOut,
     PlanRouteOut,
     PlanSavings,
     PlanSummary,
+    PlanUndo,
+    PlanVersionIn,
+    PlanViolations,
     PlanWarning,
     RouteStopOut,
     UnservedOut,
+    UserRef,
     VehicleSummary,
 )
 
@@ -116,11 +131,11 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
     depot_point = (
         await s.execute(select(func.ST_Y(dg), func.ST_X(dg)).where(Depot.id == plan.depot_id))
     ).first()
-    cost, van_cost = (
+    cost, van_cost, grace = (
         await s.execute(
-            select(Org.cost_per_km_paise, Org.cost_per_vehicle_day_paise).where(
-                Org.id == plan.org_id
-            )
+            select(
+                Org.cost_per_km_paise, Org.cost_per_vehicle_day_paise, Org.late_grace_minutes
+            ).where(Org.id == plan.org_id)
         )
     ).one()
     served = (
@@ -156,6 +171,13 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
         baseline_served=plan.baseline_served, baseline_vehicles=plan.baseline_vehicles,
         savings=savings(plan, served, routes or 0, cost, van_cost),
         cost_per_km_paise=cost, cost_per_vehicle_day_paise=van_cost,
+        version=plan.version, optimized_distance_m=plan.optimized_distance_m,
+        manual_edits_distance_m=(
+            plan.total_distance_m - plan.optimized_distance_m
+            if plan.total_distance_m is not None and plan.optimized_distance_m is not None
+            else None
+        ),
+        late_grace_minutes=grace,
     )  # fmt: skip
 
 
@@ -191,7 +213,7 @@ async def create_plan(body: PlanCreate, claims: Console, session: TenantSession)
     await session.flush()
     await sync_orders(session, plan)
     await session.refresh(plan)
-    return await _detail(session, plan)
+    return await _detail(session, plan, claims.user_id)
 
 
 @router.get("/plans", response_model=list[PlanSummary])
@@ -209,12 +231,19 @@ async def list_plans(
 
 @router.get("/plans/{plan_id}", response_model=PlanDetail)
 async def get_plan(plan_id: uuid.UUID, claims: Console, session: TenantSession) -> PlanDetail:
-    return await _detail(session, await _plan(session, claims.org_id, plan_id))
+    return await _detail(session, await _plan(session, claims.org_id, plan_id), claims.user_id)
 
 
-async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
+def _lateness(late_s: int, grace_minutes: int) -> str | None:
+    if late_s <= 0:
+        return None
+    return "grace" if late_s <= grace_minutes * 60 else "late"
+
+
+async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail:
     summary = await _summary(s, plan)
     org = plan.org_id
+    grace = summary.late_grace_minutes
     g = cast(Address.location, Geometry)
     stop_rows = await s.execute(
         select(RouteStop, Order, Address.raw_text, func.ST_Y(g), func.ST_X(g))
@@ -227,6 +256,11 @@ async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
     stops: dict[uuid.UUID, list[RouteStopOut]] = {}
     loads: dict[uuid.UUID, int] = {}
     for st, o, text_, lat, lng in stop_rows:
+        late = (
+            max(0, st.planned_arrival_s - o.time_window_end_s)
+            if st.planned_arrival_s is not None and o.time_window_end_s is not None
+            else 0
+        )
         stops.setdefault(st.route_id, []).append(
             RouteStopOut(
                 id=st.id, sequence=st.sequence, order_id=o.id, external_ref=o.external_ref,
@@ -234,7 +268,7 @@ async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
                 location=LatLng(lat=lat, lng=lng) if lat is not None else None,
                 planned_arrival_s=st.planned_arrival_s, planned_departure_s=st.planned_departure_s,
                 time_window_start_s=o.time_window_start_s, time_window_end_s=o.time_window_end_s,
-                demand=o.demand,
+                demand=o.demand, late_s=late, lateness=_lateness(late, grace),
             )
         )  # fmt: skip
         loads[st.route_id] = loads.get(st.route_id, 0) + o.demand
@@ -257,7 +291,9 @@ async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
                 path=_encoded(path), path_source=r.path_source,
                 planned_distance_m=r.planned_distance_m, planned_duration_s=r.planned_duration_s,
                 planned_start_s=r.planned_start_s, planned_end_s=r.planned_end_s,
-                load=loads.get(r.id, 0), stops=stops.get(r.id, []),
+                load=loads.get(r.id, 0), stops=stops.get(r.id, []), shift_end_s=v.shift_end_s,
+                over_capacity=max(0, loads.get(r.id, 0) - v.capacity),
+                over_shift_s=max(0, (r.planned_end_s or 0) - v.shift_end_s), locked=r.locked,
             )
         )  # fmt: skip
     unserved = [
@@ -285,11 +321,36 @@ async def _detail(s: AsyncSession, plan: Plan) -> PlanDetail:
         .order_by(Job.created_at.desc())
         .limit(1)
     )
+    all_stops = [st for rt in routes for st in rt.stops]
+    violations = PlanViolations(
+        late_stops=sum(st.lateness == "late" for st in all_stops),
+        grace_stops=sum(st.lateness == "grace" for st in all_stops),
+        over_capacity_routes=sum(rt.over_capacity > 0 for rt in routes),
+        over_shift_routes=sum(rt.over_shift_s > 0 for rt in routes),
+    )
+    last = (
+        await s.execute(
+            select(PlanEvent, User.name)
+            .outerjoin(User, and_(User.org_id == PlanEvent.org_id, User.id == PlanEvent.user_id))
+            .where(PlanEvent.org_id == org, PlanEvent.plan_id == plan.id)
+            .order_by(PlanEvent.version.desc())
+            .limit(1)
+        )
+    ).first()
+    state = await edits.undo_state(s, plan, user_id)
+    change = None
+    if last:
+        event, name = last
+        who = UserRef(id=event.user_id, name=name) if event.user_id and name else None
+        change = PlanChange(kind=event.kind, by=who, at=event.created_at)
     return PlanDetail(
         **summary.model_dump(),
         routes_detail=routes,
         unserved_orders=unserved,
         latest_job=job_out(latest) if latest else None,
+        violations=violations,
+        last_change=change,
+        undo=PlanUndo(possible=state.possible, message=state.message),
     )
 
 
@@ -400,3 +461,58 @@ async def get_job(job_id: uuid.UUID, claims: Console, session: TenantSession) ->
     if job is None:
         raise not_found("job")
     return job_out(job)
+
+
+# --------------------------------------------------------------------------- edits (#14)
+
+
+def _osrm(request: Request) -> tuple[str | None, Any]:
+    """OSRM URL and fetch function (tests swap in a fake via app.state.osrm_fetch)."""
+    return request.app.state.settings.osrm_url, getattr(request.app.state, "osrm_fetch", None)
+
+
+@router.post("/plans/{plan_id}/edits", response_model=PlanDetail, summary="Move one order")
+async def edit_plan(
+    request: Request, plan_id: uuid.UUID, body: PlanEditIn, claims: Console,
+    session: TenantSession,
+) -> PlanDetail:  # fmt: skip
+    """Reorder a stop, move it to another route, put an unserved order on a route, or take a
+    stop off its route (`toRouteId: null`). Changed routes get new times, km and road lines.
+    Breaking a time window, the capacity or the shift is allowed and reported."""
+    plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    url, fetch = _osrm(request)
+    await edits.edit(session, plan, claims.user_id, body.order_id, body.to_route_id,
+                     body.to_index, url, fetch)  # fmt: skip
+    return await _detail(session, plan, claims.user_id)
+
+
+@router.post("/plans/{plan_id}/undo", response_model=PlanDetail, summary="Undo your latest edit")
+async def undo_edit(
+    request: Request, plan_id: uuid.UUID, body: PlanVersionIn, claims: Console,
+    session: TenantSession,
+) -> PlanDetail:  # fmt: skip
+    plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    url, fetch = _osrm(request)
+    await edits.undo(session, plan, claims.user_id, request.app.state.clock(), url, fetch)
+    return await _detail(session, plan, claims.user_id)
+
+
+@router.get("/plans/{plan_id}/events", response_model=list[PlanEventOut])
+async def plan_events(
+    plan_id: uuid.UUID, claims: Console, session: TenantSession
+) -> list[PlanEventOut]:
+    plan = await _plan(session, claims.org_id, plan_id)
+    rows = await session.execute(
+        select(PlanEvent, User.name)
+        .outerjoin(User, and_(User.org_id == PlanEvent.org_id, User.id == PlanEvent.user_id))
+        .where(PlanEvent.org_id == claims.org_id, PlanEvent.plan_id == plan.id)
+        .order_by(PlanEvent.version.desc())
+    )
+    return [
+        PlanEventOut(
+            id=e.id, kind=e.kind, version=e.version,
+            by=UserRef(id=e.user_id, name=name) if e.user_id and name else None,
+            at=e.created_at, undone=e.undone_at is not None, detail=e.detail,
+        )
+        for e, name in rows
+    ]  # fmt: skip

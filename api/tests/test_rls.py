@@ -90,6 +90,7 @@ def build_tenant(seed: Seed) -> Tenant:
         "geocode_usage": seed.geocode_usage(org),
         "jobs": seed.job(org, plan),
         "plan_unserved": seed.plan_unserved(org, plan, order),
+        "plan_events": seed.plan_event(org, plan),
     }
     assert set(keys) == set(TABLES), "add a row for every tenant table"
     return Tenant(org, keys, email)
