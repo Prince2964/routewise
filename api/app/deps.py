@@ -8,14 +8,17 @@ Postgres or Redis is down; GET /ready reports that.
 endpoint returns, rolled back if it raises. It sets no org, so row-level security (#9) shows it
 no tenant rows: only the auth endpoints use it, through the pre-org lookup functions.
 Everything else uses `TenantSession` (app.auth.deps), which calls `set_org` first.
+
+Both are declared with `transaction()`, so the commit finishes before the response is sent
+(#57): a client's next request sees the write, and a failed commit is a 500, not a 200.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, Request
 from redis.asyncio import Redis
@@ -86,5 +89,16 @@ def get_redis(request: Request) -> Redis:
     return get_resources(request).redis
 
 
-DbSession = Annotated[AsyncSession, Depends(get_session)]
+def transaction(dependency: Callable[..., AsyncIterator[AsyncSession]]) -> Any:
+    """`Depends()` for a session dependency whose exit code commits.
+
+    FastAPI's default scope ("request") runs a yield dependency's exit code after the response
+    has been sent, so the client could read stale data on its next request, and a commit that
+    failed would already have been reported as success. "function" scope runs it when the
+    endpoint returns, before the response: an error raised by the commit becomes the response.
+    """
+    return Depends(dependency, scope="function")
+
+
+DbSession = Annotated[AsyncSession, transaction(get_session)]
 RedisClient = Annotated[Redis, Depends(get_redis)]
