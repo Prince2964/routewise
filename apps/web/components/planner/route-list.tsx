@@ -151,7 +151,7 @@ function DriverMenu({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
           aria-label={`Driver for R${n}`}
           data-testid={`driver-menu-${n}`}
         >
@@ -207,8 +207,10 @@ function RouteRow({
   return (
     <li
       ref={setNodeRef}
+      // The driver button sits on the first line, so the second (registration, stops, km,
+      // load) keeps the row's full width at 1024.
       className={cn(
-        "flex items-center gap-1 rounded-lg pr-1 hover:bg-muted/60",
+        "relative rounded-lg hover:bg-muted/60",
         selected && "bg-brand-subtle ring-2 ring-brand-accent hover:bg-brand-subtle",
         isOver && "bg-brand-subtle ring-2 ring-brand",
       )}
@@ -218,10 +220,10 @@ function RouteRow({
         type="button"
         aria-pressed={selected}
         onClick={() => onSelect(route.id)}
-        className="min-w-0 flex-1 rounded-lg px-3 py-2 text-left outline-offset-2"
+        className="block w-full min-w-0 rounded-lg px-3 py-2 text-left outline-offset-2"
         data-testid={`route-row-${n}`}
       >
-        <span className="flex items-center gap-2">
+        <span className={cn("flex items-center gap-2", driverMenu && "pr-7")}>
           <RouteChip n={n} />
           <span className={cn("min-w-0 flex-1 truncate text-sm font-semibold", noDriver && "text-status-failed")}>
             {route.driver?.name ?? "No driver"}
@@ -260,7 +262,7 @@ function RouteRow({
           />
         </span>
       </button>
-      {driverMenu}
+      {driverMenu ? <span className="absolute top-0.5 right-0.5">{driverMenu}</span> : null}
     </li>
   );
 }
@@ -302,7 +304,7 @@ function UnservedItem({
         </button>
       ) : null}
       <span className="min-w-0 flex-1">
-        <span className="font-medium">{name}</span>
+        <span className="block truncate font-medium">{name}</span>
         <span className="block truncate text-muted-foreground">
           {order.externalRef} · {order.area || "No area"}
         </span>

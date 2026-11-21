@@ -99,7 +99,7 @@ const server = http.createServer(async (req, res) => {
     if (Buffer.isBuffer(out)) return void res.writeHead(status, headers).end(out);
     return send(res, status, out);
   }
-  const planned = plansApi(req.method, url, body, role);
+  const planned = plansApi(req.method, url, body, role, role ? userOf(email) : null);
   if (planned) return send(res, planned[0], planned[1]);
   const handled = fleet(req.method, url, body, role);
   if (handled) {

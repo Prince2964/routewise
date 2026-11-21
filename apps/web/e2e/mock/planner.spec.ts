@@ -42,7 +42,7 @@ test("a ready plan: summary with savings, warnings, routes, unserved and the tim
   const warnings = page.getByRole("list", { name: "Plan warnings" }).getByRole("listitem");
   await expect(warnings.first()).toHaveText("Approximate route lines (road data unavailable)");
 
-  const rows = page.getByTestId("route-list").getByRole("button");
+  const rows = page.getByTestId("route-list").locator("[data-testid^=route-row-]");
   await expect(rows).toHaveCount(12);
   await expect(page.getByTestId("route-row-3")).toContainText("approx.");
   await expect(page.getByTestId("route-row-1")).toContainText("Venkataraghavan");
@@ -108,7 +108,7 @@ test("optimize a draft with live progress", async ({ page }) => {
   // The mock job takes 4 polls (1 s apart, plus the server action each time).
   await expect(page.getByTestId("optimize-done")).toContainText("Plan ready: 4 routes", { timeout: 20_000 });
   await expect(page.getByTestId("optimize-done")).toContainText("2 orders added");
-  await expect(page.getByTestId("route-list").getByRole("button")).toHaveCount(4);
+  await expect(page.getByTestId("route-list").locator("[data-testid^=route-row-]")).toHaveCount(4);
   await expect(page.getByRole("button", { name: "Re-optimize" })).toBeEnabled();
 });
 
@@ -122,7 +122,7 @@ test("no orders and no plan: points to the Orders page", async ({ page }) => {
 test("phones get the route list only", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/route-planner?date=${READY}`);
-  await expect(page.getByTestId("route-list").getByRole("button")).toHaveCount(12);
+  await expect(page.getByTestId("route-list").locator("[data-testid^=route-row-]")).toHaveCount(12);
   await expect(page.getByTestId("planner-map")).toHaveCount(0);
   await expect(page.getByTestId("timeline")).toHaveCount(0);
 });
