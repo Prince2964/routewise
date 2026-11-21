@@ -67,6 +67,29 @@ def test_seed_demo_is_idempotent_and_plannable(env, monkeypatch, capsys) -> None
     assert api.get(f"/v1/plans/{plan['id']}").status_code == 404
 
 
+def test_seed_demo_next_morning_moves_the_orders_to_the_new_day(env, monkeypatch, capsys) -> None:
+    """Refs are unique per org: yesterday's demo orders (on a draft plan) make way for today's."""
+    assert seed(monkeypatch, "--password-stdin") == 0
+    api = Api(env, EMAIL, access=env.login(EMAIL, PASSWORD).json()["accessToken"])
+    depot = api.get("/v1/depots").json()[0]
+    old = api.post("/v1/plans", {"date": DAY, "depotId": depot["id"]}).json()
+    assert old["orders"] == 200
+    capsys.readouterr()
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert cli.main(["seed-demo", "--date", "2026-11-20"]) == 0
+    assert "200 orders for 2026-11-20" in capsys.readouterr().out
+    assert api.get(f"/v1/plans/{old['id']}").status_code == 404
+    org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    by_day = dict(
+        env.db.execute(
+            "SELECT delivery_date::text, count(*) FROM orders WHERE org_id = %s GROUP BY 1", (org,)
+        ).fetchall()
+    )
+    env.db.commit()
+    assert by_day == {"2026-11-20": 200}
+
+
 def test_set_cost_per_km(env, monkeypatch, capsys) -> None:
     assert seed(monkeypatch, "--password-stdin") == 0
     assert cli.main(["set-cost-per-km", "--org", demo.SLUG, "--rupees", "9.5"]) == 0
