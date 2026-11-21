@@ -87,8 +87,9 @@ cd .. && pnpm dev             # web, http://localhost:3000, in a third terminal
 Sign in as `demo-admin@demo-logistics.test`, open **Route Planner** and press **Optimize**.
 
 - Run `seed-demo` again at any time (for example the next morning) to refresh it: the same
-  depot, vans and drivers, and a fresh set of orders for today. That day's draft plans are
-  deleted; published plans and their orders stay. `--date 2026-11-20` seeds another day, and
+  depot, vans and drivers, and a fresh set of orders for today. The previous set of demo
+  orders (from any day) and their unpublished plans are deleted; published plans and their
+  orders stay. `--date 2026-11-20` seeds another day, and
   `--password-stdin` resets the password.
 - "₹ saved" uses the org's running cost per km (default ₹8). Change it with
   `python -m app.cli set-cost-per-km --org demo-logistics --rupees 9.5`.

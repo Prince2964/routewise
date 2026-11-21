@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from routewise_optimizer.bench import dataset as bench
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.passwords import hash_password
@@ -114,22 +114,30 @@ async def seed_demo(
         driver.is_active, driver.default_vehicle_id = True, vans[i].id
         await s.flush()
 
-    # This day's demo plans (unless published) and orders are replaced.
+    # The demo orders move to this day. References are unique per org, so the set from an
+    # earlier run (any day) is replaced, with this day's plans and any plan holding demo
+    # orders. Published plans and their orders stay; those references are skipped below.
+    demo_orders = (Order.org_id == org.id) & Order.external_ref.like(f"{REF_PREFIX}%")
+    holding = select(Order.plan_id).where(demo_orders, Order.plan_id.is_not(None))
     await s.execute(
-        delete(Plan).where(Plan.org_id == org.id, Plan.plan_date == day, Plan.status != "published")
+        delete(Plan).where(
+            Plan.org_id == org.id,
+            Plan.status != "published",
+            or_(Plan.plan_date == day, Plan.id.in_(holding)),
+        )
     )
     await s.execute(
         delete(Order).where(
-            Order.org_id == org.id,
-            Order.delivery_date == day,
-            Order.external_ref.like(f"{REF_PREFIX}%"),
+            demo_orders,
             Order.status.in_(("pending", "planned")),
             Order.plan_id.is_(None),  # orders on a published plan stay
         )
     )
+    kept = set(await s.scalars(select(Order.external_ref).where(demo_orders)))
     addresses = {
         a.address_key: a for a in await s.scalars(select(Address).where(Address.org_id == org.id))
     }
+    added = 0
     for i, stop in enumerate(data["stops"]):
         key = _key(stop["id"])
         a = addresses.get(key)
@@ -142,10 +150,14 @@ async def seed_demo(
         a.geocode_status, a.geocode_provider, a.geocode_confidence = "ok", "benchmark", 1.0
         a.geocode_reason = None
         await s.flush()
+        ref = f"{REF_PREFIX}{stop['id']}"
+        if ref in kept:
+            continue
         window = stop.get("timeWindow")
+        added += 1
         s.add(
             Order(
-                org_id=org.id, external_ref=f"{REF_PREFIX}{stop['id']}",
+                org_id=org.id, external_ref=ref,
                 customer_name=CUSTOMERS[i % len(CUSTOMERS)], address_id=a.id, delivery_date=day,
                 demand=stop["demand"], service_time_s=stop.get("serviceTimeSeconds", 0),
                 time_window_start_s=window[0] if window else None,
@@ -154,4 +166,4 @@ async def seed_demo(
             )
         )  # fmt: skip
     await s.flush()
-    return DemoResult(SLUG, admin_email, created, len(vans), len(vans), len(data["stops"]), day)
+    return DemoResult(SLUG, admin_email, created, len(vans), len(vans), added, day)
