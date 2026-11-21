@@ -1,5 +1,5 @@
 // What a server action returns to the browser. Plain data (no classes), so it serializes.
-import type { ApiError } from "@routewise/shared";
+import type { ApiError, ApiErrorDetail } from "@routewise/shared";
 
 export type FieldErrors = Record<string, string>;
 
@@ -12,6 +12,8 @@ export type ActionResult<T> =
       message: string;
       /** Messages per form field (camelCase), from the API's error details. */
       fieldErrors: FieldErrors;
+      /** Every detail the API sent (e.g. why a plan can't be published), when there were any. */
+      details?: ApiErrorDetail[];
     };
 
 /** The API's `details` (loc ["body", "phone"]) as { phone: "message" }. */

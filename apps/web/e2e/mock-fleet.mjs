@@ -24,6 +24,16 @@ export const DEPOTS = [
 const vehicles = new Map();
 const drivers = new Map();
 
+/** Drivers the mock plans put on routes (mock-plans.mjs), so the route driver picker lists them. */
+export function seedDrivers(list) {
+  list.forEach(({ id, name, isActive = true }, i) => {
+    drivers.set(id, {
+      id, userId: randomUUID(), name, phone: `+9160000100${String(i).padStart(2, "0")}`, licenceNumber: null,
+      defaultVehicleId: null, isActive, createdAt: now(), updatedAt: now(),
+    });
+  });
+}
+
 function detail(field, message, code = "conflict") {
   return { loc: ["body", field], message, type: code };
 }

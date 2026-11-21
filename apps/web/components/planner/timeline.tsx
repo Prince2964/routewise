@@ -133,7 +133,10 @@ export function Timeline({
                         className={cn(
                           "absolute top-1/2 h-2 -translate-y-1/2 rounded-full",
                           dashed && "outline-1 outline-offset-1 outline-dashed",
+                          (route.overCapacity > 0 || route.overShiftS > 0) &&
+                            "ring-2 ring-status-failed ring-offset-1",
                         )}
+                        data-testid={route.overCapacity > 0 || route.overShiftS > 0 ? "timeline-problem" : undefined}
                         style={{
                           left: x(start),
                           width: `calc(${x(end)} - ${x(start)})`,
@@ -147,7 +150,10 @@ export function Timeline({
                         <span
                           key={s.id}
                           aria-hidden
-                          className="absolute top-1/2 h-1 w-px -translate-y-1/2 bg-white/90"
+                          className={cn(
+                            "absolute top-1/2 -translate-y-1/2",
+                            s.lateness === "late" ? "h-3 w-0.5 bg-status-failed" : "h-1 w-px bg-white/90",
+                          )}
                           style={{ left: x(s.plannedArrivalS) }}
                         />
                       ) : null,
