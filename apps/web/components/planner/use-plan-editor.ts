@@ -77,7 +77,8 @@ export function usePlanEditor(serverPlan: PlanDetail | null, actions: EditorActi
 
   const undo = useCallback(async () => {
     const r = await run((p) => actions.undoEdit(p.id, p.version));
-    if (r?.ok) toast.success("Undone", { id: "plan-edit" });
+    // Its own id: from a toast's Undo, the edit's toast is closing and would swallow an update.
+    if (r?.ok) toast.success("Undone", { id: "plan-undo" });
   }, [run, actions]);
 
   const move = useCallback(
