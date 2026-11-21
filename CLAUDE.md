@@ -53,7 +53,8 @@ Guidance for Claude Code when working in this repo.
     `{"error": {code, message, requestId, details?}}`, the same as `ApiError` in `packages/shared`.
   - **Logging:** `app.log.get_logger(__name__)` (structlog). Lines are JSON and carry the request ID.
   - **Database:** endpoints take `DbSession` from `app.deps`: one async session in one transaction
-    per request, committed on success and rolled back on error. Tenant scoping (#9) goes in
+    per request, committed on success (before the response is sent: declare session
+    dependencies with `transaction()`) and rolled back on error. Tenant scoping (#9) goes in
     `get_session`.
   - **Auth:** endpoints take `CurrentUser` or `Depends(require_role(...))` from `app.auth.deps`.
     Access tokens are 15-minute JWTs checked without a DB lookup. Every auth DB query (they run

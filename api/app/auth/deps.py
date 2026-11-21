@@ -11,7 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.tokens import AccessClaims, TokenExpired, TokenInvalid, decode_access_token
-from app.deps import get_resources, set_org
+from app.deps import get_resources, set_org, transaction
 from app.errors import AppError
 
 _bearer = HTTPBearer(auto_error=False, description="Access token from /v1/auth/login")
@@ -72,4 +72,4 @@ async def get_tenant_session(request: Request, user: CurrentUser) -> AsyncIterat
         yield session
 
 
-TenantSession = Annotated[AsyncSession, Depends(get_tenant_session)]
+TenantSession = Annotated[AsyncSession, transaction(get_tenant_session)]
