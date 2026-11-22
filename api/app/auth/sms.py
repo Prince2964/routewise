@@ -1,7 +1,9 @@
 """SMS behind an interface. India requires DLT-registered templates, so senders expose one
 method per template (`send_otp`) rather than free text.
 
-- ConsoleSmsSender: logs the message (dev, staging until MSG91; refused in prod by settings)
+- ConsoleSmsSender: logs the message (dev, staging until MSG91; refused in prod by settings as
+  the main sender). Demo orgs (`orgs.is_demo`, invented numbers) always use it, in every
+  environment, so their codes never reach a real phone (app.state.demo_sms_sender).
 - FakeSmsSender: records messages (tests)
 - MSG91 comes later, behind the same interface.
 """

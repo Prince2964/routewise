@@ -13,8 +13,9 @@
  * It sends the last ETag (an unchanged route costs one empty 304 on a slow network). A failed
  * refresh keeps the route on screen and marks it offline.
  *
- * Kept in memory for now; #15 PR 4 stores the last response on the phone (expo-sqlite), so a
- * route can also be shown, and found withdrawn, after the app restarts.
+ * The last answer is kept on the phone (`cache`, expo-sqlite): on start it's shown at once, its
+ * ETag is sent, and a route that's gone since is reported withdrawn, even after a restart. A
+ * route from an earlier day is never shown.
  */
 import {
   createContext,
@@ -31,6 +32,8 @@ import type { DriverRoute, DriverToday } from "@routewise/shared";
 
 import { ApiRequestError } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
+import { isCurrent, type TodayCache } from "./cache";
+import { deviceTodayCache } from "./deviceCache";
 import { withdrawnRoute } from "./model";
 
 export type TodayState = {
@@ -66,11 +69,14 @@ const systemClock = () => new Date();
 export function TodayProvider({
   children,
   now = systemClock,
+  cache = deviceTodayCache,
 }: {
   children: ReactNode;
   now?: () => Date;
+  cache?: TodayCache;
 }) {
-  const { api } = useAuth();
+  const { api, state: auth } = useAuth();
+  const userId = auth.status === "signedIn" ? auth.session.user.id : "";
   const [state, setState] = useState<TodayState>({
     data: null,
     withdrawn: null,
@@ -88,7 +94,20 @@ export function TodayProvider({
   const latest = useRef<DriverToday | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
   const lastStartedAt = useRef<number | null>(null);
+  const confirmedAt = useRef<Date | null>(null);
   const live = useRef(true);
+  const store = useRef({ cache, userId });
+  store.current = { cache, userId };
+
+  /** A route from an earlier day (the app stayed open past midnight) is never shown. */
+  const dropOldDay = useCallback(() => {
+    const body = latest.current;
+    if (!body || !confirmedAt.current) return;
+    if (isCurrent(body, confirmedAt.current, clock.current())) return;
+    latest.current = null;
+    etag.current = null;
+    setState((s) => ({ ...s, data: null, withdrawn: null, error: null, updatedAt: null }));
+  }, []);
 
   const request = useCallback(
     (pulled: boolean): Promise<void> => {
@@ -99,19 +118,24 @@ export function TodayProvider({
         return inFlight.current;
       }
       lastStartedAt.current = Date.now();
+      dropOldDay();
       setState((s) => ({ ...s, refreshing: true, pulling: pulled }));
       const run = (async () => {
         try {
           const res = await api.getConditional<DriverToday>(TODAY_PATH, etag.current);
           if (!live.current) return;
           if (res.notModified) {
-            setState((s) => ({ ...s, loading: false, error: null, updatedAt: clock.current() }));
+            confirmedAt.current = clock.current();
+            void store.current.cache.touch(store.current.userId);
+            setState((s) => ({ ...s, loading: false, error: null, updatedAt: confirmedAt.current }));
             return;
           }
           const previous = latest.current;
           const body = res.body;
           latest.current = body;
           etag.current = res.etag;
+          confirmedAt.current = clock.current();
+          void store.current.cache.save(store.current.userId, body, res.etag);
           const gone = withdrawnRoute(previous, body);
           setState((s) => ({
             ...s,
@@ -120,7 +144,7 @@ export function TodayProvider({
             withdrawn: gone ?? (s.withdrawn && previous?.date === body.date ? s.withdrawn : null),
             loading: false,
             error: null,
-            updatedAt: clock.current(),
+            updatedAt: confirmedAt.current,
           }));
         } catch (e) {
           if (!live.current) return;
@@ -136,7 +160,7 @@ export function TodayProvider({
       inFlight.current = run;
       return run;
     },
-    [api],
+    [api, dropOldDay],
   );
 
   const autoRefresh = useCallback(() => {
@@ -146,8 +170,21 @@ export function TodayProvider({
   }, [request]);
 
   useEffect(() => {
+    // Nothing (no cache, no request) until we know who the driver is.
+    if (!userId) return;
     live.current = true;
-    autoRefresh();
+    // The saved route first (instant, and offline), then ask the server with its ETag.
+    void (async () => {
+      const saved = await store.current.cache.load(store.current.userId);
+      if (!live.current) return;
+      if (saved && !latest.current) {
+        latest.current = saved.body;
+        etag.current = saved.etag;
+        confirmedAt.current = saved.savedAt;
+        setState((s) => ({ ...s, data: saved.body, loading: false, updatedAt: saved.savedAt }));
+      }
+      autoRefresh();
+    })();
     const sub = AppState.addEventListener("change", (next) => {
       if (next === "active") autoRefresh();
     });
@@ -155,7 +192,7 @@ export function TodayProvider({
       live.current = false;
       sub.remove();
     };
-  }, [autoRefresh]);
+  }, [autoRefresh, userId]);
 
   const refresh = useCallback(() => request(true), [request]);
   const dismissWithdrawn = useCallback(() => setState((s) => ({ ...s, withdrawn: null })), []);

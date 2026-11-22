@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type { OtpRequestResponse } from "@routewise/shared";
 
 import { createApiClient, type ApiClient } from "../api/client";
+import { deviceTodayCache } from "../today/deviceCache";
 import { secureTokenStore, type Session, type TokenStore } from "./tokens";
 
 export type AuthState =
@@ -23,6 +24,10 @@ export type Auth = {
 
 export const AuthContext = createContext<Auth | null>(null);
 
+function forgetDeviceData(): Promise<void> {
+  return deviceTodayCache.clear();
+}
+
 export function apiUrl(): string {
   return process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
 }
@@ -32,11 +37,14 @@ export function AuthProvider({
   tokens = secureTokenStore,
   baseUrl = apiUrl(),
   fetchImpl,
+  forgetLocalData = forgetDeviceData,
 }: {
   children: ReactNode;
   tokens?: TokenStore;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  /** Sign-out (or an expired login): delete what the phone kept (today's route). */
+  forgetLocalData?: () => Promise<void>;
 }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
 
@@ -46,10 +54,13 @@ export function AuthProvider({
         baseUrl,
         tokens,
         fetch: fetchImpl,
-        onSignedOut: () => setState({ status: "signedOut", expired: true }),
+        onSignedOut: () => {
+          void forgetLocalData();
+          setState({ status: "signedOut", expired: true });
+        },
         onSession: (session) => setState({ status: "signedIn", session }),
       }),
-    [baseUrl, tokens, fetchImpl],
+    [baseUrl, tokens, fetchImpl, forgetLocalData],
   );
 
   useEffect(() => {
@@ -76,10 +87,11 @@ export function AuthProvider({
       },
       async logout() {
         await api.logout();
+        await forgetLocalData();
         setState({ status: "signedOut" });
       },
     }),
-    [state, api],
+    [state, api, forgetLocalData],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

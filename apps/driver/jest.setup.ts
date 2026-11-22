@@ -15,6 +15,16 @@ jest.mock("expo-localization", () => ({
   getLocales: jest.fn(() => [{ languageCode: "en", languageTag: "en-IN" }]),
 }));
 
+// No native SQLite under Jest: the device cache is an empty no-op. Tests that need a cache
+// pass memoryRowStore() through createTodayCache.
+jest.mock("expo-sqlite", () => ({
+  openDatabaseAsync: jest.fn(async () => ({
+    execAsync: async () => undefined,
+    runAsync: async () => ({}),
+    getFirstAsync: async () => null,
+  })),
+}));
+
 beforeEach(() => {
   (jest.requireMock("expo-secure-store") as { __reset: () => void }).__reset();
 });

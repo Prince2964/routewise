@@ -86,6 +86,7 @@ class Env:
     db: psycopg.Connection
     settings: object
     jobs: InlineQueue | None = None
+    demo_sms: FakeSmsSender | None = None  # what demo-org drivers' codes go through
 
     def login(self, email: str, password: str = PASSWORD, **kw):
         return self.client.post("/v1/auth/login", json={"email": email, "password": password}, **kw)
@@ -97,7 +98,7 @@ class Env:
 
     def driver_tokens(self, phone: str) -> dict:
         assert self.client.post("/v1/auth/otp/request", json={"phone": phone}).status_code == 202
-        code = self.sms.last_code(phone)
+        code = self.sms.last_code(phone) or (self.demo_sms and self.demo_sms.last_code(phone))
         res = self.client.post("/v1/auth/otp/verify", json={"phone": phone, "code": code})
         assert res.status_code == 200, res.text
         return res.json()
@@ -125,13 +126,16 @@ def make_env(migrated_db, live_settings) -> Iterator[Callable[..., Env]]:
             jwt_secret="auth-api-test-secret-" + "z" * 32,
             **overrides,
         )
-        sms, clock = FakeSmsSender(), Clock()
+        sms, demo_sms, clock = FakeSmsSender(), FakeSmsSender(), Clock()
         jobs = job_queue or InlineQueue()  # background jobs run in-process
         jobs.ctx.setdefault("now", clock)
-        client = TestClient(create_app(settings, sms_sender=sms, clock=clock, job_queue=jobs))
+        app = create_app(
+            settings, sms_sender=sms, demo_sms_sender=demo_sms, clock=clock, job_queue=jobs
+        )
+        client = TestClient(app)
         client.__enter__()
         made.append(client)
-        return Env(client, sms, clock, conn, settings, jobs)
+        return Env(client, sms, clock, conn, settings, jobs, demo_sms)
 
     yield make
     for c in made:

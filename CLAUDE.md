@@ -52,7 +52,10 @@ Guidance for Claude Code when working in this repo.
     a 401 it refreshes once (single-flight: refresh tokens rotate) and signs out if refused.
   - **Today's route (#15):** `src/today/` (`TodayProvider` / `useToday()` fetches
     `/v1/driver/today` with If-None-Match and works out "withdrawn"; `model.ts` is the pure
-    display maths). Screens: `src/screens/TodayScreen.tsx`, `StopScreen.tsx`; routes `app/index.tsx`,
+    display maths). It refreshes on start, on pull, and on return to the app at most every
+    10 s, one request at a time; what its effects depend on must never change per render.
+    The last answer is kept in expo-sqlite (`cache.ts`, one row per driver), deleted when the
+    day ends and at sign-out. Screens: `src/screens/TodayScreen.tsx`, `StopScreen.tsx`; routes `app/index.tsx`,
     `app/stop/[id].tsx`. No map in the app: Navigate opens Google Maps (`mapsUrl`).
   - **Tests:** jest-expo + React Native Testing Library 14, whose `render`, `fireEvent` and
     `act` are async (always `await` them). Screen tests use `src/today/testing.tsx` (real
@@ -155,7 +158,9 @@ Guidance for Claude Code when working in this repo.
     sends `If-None-Match`; unchanged gives 304). Never put the customer's delivery code (#16)
     in a driver response or a log. **Demo login** (Play review, README): `DEMO_LOGIN_PHONE` +
     `DEMO_LOGIN_CODE` sign in only a driver of an `orgs.is_demo` org (set by `seed-demo`); prod
-    also needs `PLAY_REVIEW_BUILD=true`.
+    also needs `PLAY_REVIEW_BUILD=true`. A demo org's OTPs never go through the real SMS
+    sender: they always use `app.state.demo_sms_sender` (the console sender), in every
+    environment.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes

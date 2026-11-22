@@ -115,6 +115,8 @@ PLAY_REVIEW_BUILD=true           # prod only: the API refuses demo login without
 ```
 
 The same phone in any other org gets a normal SMS code, and the fixed code doesn't work there.
+The demo org never sends real SMS: its other drivers' codes always go to the API log (the
+console sender), even when a real SMS provider is configured.
 The code is never logged. Publish a plan for the demo org first so the reviewer sees a route.
 Turn it off after the review by clearing both variables.
 
