@@ -128,6 +128,66 @@ export type DriverMeResponse = {
   defaultVehicle: { id: string; name: string | null; registrationNumber: string | null } | null;
 };
 
+export type RouteStopStatus = "pending" | "arrived" | "delivered" | "failed" | "skipped";
+
+/** One stop as the driver needs it. Never carries the customer's delivery code (#16). */
+export type DriverStop = {
+  /** The route stop's id. */
+  id: string;
+  sequence: number;
+  status: RouteStopStatus;
+  orderId: string;
+  externalRef: string;
+  customerName: string | null;
+  /** E.164 */
+  customerPhone: string | null;
+  address: string;
+  landmark: string | null;
+  pincode: string | null;
+  /** null: no pin; navigate by address. */
+  location: LatLng | null;
+  /** Seconds since midnight. */
+  timeWindowStartS: number | null;
+  timeWindowEndS: number | null;
+  /** The ETA: when service starts, seconds since midnight. */
+  plannedArrivalS: number | null;
+  plannedDepartureS: number | null;
+  demand: number;
+  /** Cash to collect; 0 when prepaid. */
+  codAmountPaise: Paise;
+  notes: string | null;
+  completedAt: string | null;
+};
+
+export type DriverRoute = {
+  id: string;
+  planId: string;
+  status: RouteStatus;
+  startedAt: string | null;
+  completedAt: string | null;
+  vehicle: { id: string; registrationNumber: string | null; vehicleType: string | null };
+  depot: { id: string; name: string; address: string | null; location: LatLng | null };
+  plannedStartS: number | null;
+  plannedEndS: number | null;
+  plannedDistanceM: number;
+  plannedDurationS: number;
+  stops: DriverStop[];
+};
+
+/**
+ * GET /v1/driver/today (Driver). `route` is null when none is assigned; the app shows a route
+ * it had cached for the same `date` as withdrawn. Send the last ETag as If-None-Match: an
+ * unchanged route gets an empty 304.
+ */
+export type DriverToday = {
+  /** Today in the org's timezone, YYYY-MM-DD. */
+  date: string;
+  /** IANA name, e.g. "Asia/Kolkata". */
+  timezone: string;
+  serverTime: string;
+  route: DriverRoute | null;
+};
+
 /** PATCH /v1/users/{id} (Org Admin). Deactivating signs the user out (refresh tokens revoked). */
 export type UserUpdate = { isActive: boolean };
 

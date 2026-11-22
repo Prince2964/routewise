@@ -136,6 +136,12 @@ Guidance for Claude Code when working in this repo.
       polylines (precision 6, `app/plans/polyline.py`). `savings` (% and ₹ via the org's
       `cost_per_km_paise`, extra stops served, vans saved) is `None` only when the plan served
       fewer stops than the baseline.
+  - **Driver app API (#15):** `app/api/v1/driver.py`, under `/v1/driver/` (driver role).
+    `GET /v1/driver/today` follows the contract in Publish above and sends an ETag (the app
+    sends `If-None-Match`; unchanged gives 304). Never put the customer's delivery code (#16)
+    in a driver response or a log. **Demo login** (Play review, README): `DEMO_LOGIN_PHONE` +
+    `DEMO_LOGIN_CODE` sign in only a driver of an `orgs.is_demo` org (set by `seed-demo`); prod
+    also needs `PLAY_REVIEW_BUILD=true`.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a

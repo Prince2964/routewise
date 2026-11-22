@@ -136,6 +136,7 @@ def test_each_role_reaches_its_endpoints_and_nothing_else(env, people) -> None:
         "/v1/org": {"org_admin": 200, "dispatcher": 200, "driver": 403},
         "/v1/users": {"org_admin": 200, "dispatcher": 403, "driver": 403},
         "/v1/driver/me": {"org_admin": 403, "dispatcher": 403, "driver": 200},
+        "/v1/driver/today": {"org_admin": 403, "dispatcher": 403, "driver": 200},
     }
     for path, by_role in expected.items():
         for role, status in by_role.items():

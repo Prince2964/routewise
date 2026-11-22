@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hmac
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import repository as repo
 from app.auth.deps import Now
@@ -131,6 +133,32 @@ async def login(
 # --------------------------------------------------------------------------- phone + OTP
 
 
+async def is_demo_login(session: AsyncSession, settings: Settings, user: User, phone: str) -> bool:
+    """True when `phone` is the configured demo login phone and its driver is in a demo org.
+    The demo phone of a real org's driver gets the normal SMS code (and a warning)."""
+    if not settings.demo_login_enabled or phone != settings.demo_login_phone:
+        return False
+    if await repo.org_is_demo(session, user.org_id):
+        return True
+    log.warning("demo login phone is not in a demo org; sending a normal code",
+                phone=mask_phone(phone))  # fmt: skip
+    return False
+
+
+async def demo_login_user(
+    session: AsyncSession, settings: Settings, phone: str, code: str
+) -> User | None:
+    """The demo org's driver, when this is the demo phone with the demo code; None otherwise."""
+    if settings.demo_login_code is None or phone != settings.demo_login_phone:
+        return None
+    if not hmac.compare_digest(code, settings.demo_login_code.get_secret_value()):
+        return None
+    user = await repo.active_driver_by_phone(session, phone)
+    if user is None or not await is_demo_login(session, settings, user, phone):
+        return None
+    return user
+
+
 @router.post(
     "/otp/request",
     response_model=OtpRequestResponse,
@@ -158,7 +186,9 @@ async def otp_request(
     # Only active drivers get a code; everyone gets the same response, so this can't be used
     # to find drivers' numbers or to send SMS to arbitrary phones.
     user = await repo.active_driver_by_phone(session, body.phone)
-    if user is not None:
+    if user is not None and await is_demo_login(session, settings, user, body.phone):
+        log.info("demo login code requested; no SMS sent", phone=mask_phone(body.phone))
+    elif user is not None:
         code = new_code()
         await OtpStore(redis, settings).save(body.phone, code)
         await sms.send_otp(body.phone, code, settings.otp_ttl_s)
@@ -184,8 +214,12 @@ async def otp_verify(
             f"otp:verify:ip:{client_ip(request)}", settings.otp_verifies_per_ip_per_hour, HOUR
         )
     )
-    ok = await OtpStore(redis, settings).verify(body.phone, body.code)
-    user = await repo.active_driver_by_phone(session, body.phone) if ok else None
+    user = await demo_login_user(session, settings, body.phone, body.code)
+    if user is None:
+        ok = await OtpStore(redis, settings).verify(body.phone, body.code)
+        user = await repo.active_driver_by_phone(session, body.phone) if ok else None
+    else:
+        log.info("demo login", phone=mask_phone(body.phone), org_id=str(user.org_id))
     if user is None:
         raise AppError("wrong or expired code", code="invalid_code", status_code=401)
     await repo.mark_login(session, user, now)

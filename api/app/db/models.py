@@ -107,6 +107,9 @@ class Org(IdMixin, TimestampMixin, Base):
     # Arriving up to this many minutes after a time window closes is a soft note in the planner
     # ("+3 min"); later than that is a full warning (#14).
     late_grace_minutes: Mapped[int] = mapped_column(Integer, server_default=text("5"))
+    # Invented data only (`seed-demo`). Demo login (#15, Google Play review) works only for a
+    # driver in a demo org. Not exposed by any endpoint; set by the CLI.
+    is_demo: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
     __table_args__ = (
         CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),

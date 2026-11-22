@@ -155,3 +155,45 @@ def test_solver_defaults_match_the_benchmark(monkeypatch) -> None:
     per_day = int(cols.cost_per_vehicle_day_paise.server_default.arg.text)
     per_km = int(cols.cost_per_km_paise.server_default.arg.text)
     assert van_cost_m(per_day, per_km) == PRODUCTION["van_cost_km"] * 1000
+
+
+def test_demo_login_is_off_by_default(monkeypatch) -> None:
+    for var in ("DEMO_LOGIN_PHONE", "DEMO_LOGIN_CODE", "PLAY_REVIEW_BUILD"):
+        monkeypatch.delenv(var, raising=False)
+    s = load_settings(_env_file=None)
+    assert not s.demo_login_enabled and not s.play_review_build
+
+
+def test_demo_login_needs_a_phone_and_a_6_digit_code() -> None:
+    s = load_settings(demo_login_phone="98765 43210", demo_login_code="246810")
+    assert s.demo_login_enabled and s.demo_login_phone == "+919876543210"
+    assert load_settings(demo_login_phone=" ", demo_login_code="").demo_login_enabled is False
+    with pytest.raises(SettingsError, match="both"):
+        load_settings(demo_login_phone="+919876543210")
+    with pytest.raises(SettingsError, match="both"):
+        load_settings(demo_login_code="246810")
+    for bad in ("12345", "1234567", "12345a"):
+        with pytest.raises(SettingsError, match="6 digits") as err:
+            load_settings(demo_login_phone="+919876543210", demo_login_code=bad)
+        assert bad not in str(err.value)  # never echoes the code
+    with pytest.raises(SettingsError, match="demo_login_phone"):
+        load_settings(demo_login_phone="12", demo_login_code="246810")
+
+
+def test_prod_allows_demo_login_only_for_a_play_review_build() -> None:
+    prod = {
+        "app_env": "prod",
+        "database_url": PROD_DB,
+        "migration_database_url": PROD_OWNER_DB,
+        "api_cors_origins": "https://app.example",
+        "jwt_secret": PROD_SECRET,
+        "demo_login_phone": "+919876543210",
+        "demo_login_code": "246810",
+    }
+    with pytest.raises(SettingsError, match="play_review_build"):
+        load_settings(**prod)
+    # With the flag the demo rule passes (the next prod rule, the SMS sender, still applies).
+    with pytest.raises(SettingsError, match="sms_sender"):
+        load_settings(**prod, play_review_build=True)
+    assert load_settings(app_env="staging", demo_login_phone="+919876543210",
+                         demo_login_code="246810").demo_login_enabled  # fmt: skip
