@@ -31,6 +31,7 @@ from app.db.models import (
     Address,
     Depot,
     Driver,
+    DriverAction,
     Job,
     Order,
     Org,
@@ -164,6 +165,7 @@ async def seed_demo(
     # orders. Published plans and their orders stay; those references are skipped below.
     demo_orders = (Order.org_id == org.id) & Order.external_ref.like(f"{REF_PREFIX}%")
     if replace_published:
+        await s.execute(delete(DriverAction).where(DriverAction.org_id == org.id))
         await s.execute(delete(Pod).where(Pod.org_id == org.id))
         await s.execute(delete(Plan).where(Plan.org_id == org.id))
         await s.execute(delete(Order).where(demo_orders))

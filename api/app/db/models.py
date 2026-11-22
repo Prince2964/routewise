@@ -71,6 +71,10 @@ MATRIX_SOURCES = ("osrm", "haversine")
 ROUTE_STATUSES = ("planned", "in_progress", "completed")  # = RouteStatus in packages/shared
 ROUTE_STOP_STATUSES = ("pending", "arrived", "delivered", "failed", "skipped")
 POD_OUTCOMES = ("delivered", "failed")
+# Why a delivery failed (#16): codes on the wire, translated labels in the app. "other" needs a
+# note. = FailureReason in packages/shared.
+FAILURE_REASONS = ("customer_not_available", "address_not_found", "refused", "other")
+DRIVER_ACTION_KINDS = ("start_route", "complete_stop")
 # What happened to a plan, and who did it (#14). Edits and undos also drive undo.
 PLAN_EVENT_KINDS = ("edit", "undo", "optimize", "publish", "unpublish", "driver_change")
 
@@ -78,9 +82,12 @@ E164 = r"^\+[1-9][0-9]{7,14}$"
 PINCODE = r"^[1-9][0-9]{5}$"
 
 
+def _quoted(values: tuple[str, ...]) -> str:
+    return ", ".join(f"'{v}'" for v in values)
+
+
 def one_of(column: str, values: tuple[str, ...], name: str | None = None) -> CheckConstraint:
-    quoted = ", ".join(f"'{v}'" for v in values)
-    return CheckConstraint(f"{column} IN ({quoted})", name=name or column)
+    return CheckConstraint(f"{column} IN ({_quoted(values)})", name=name or column)
 
 
 def matches(column: str, pattern: str, name: str | None = None) -> CheckConstraint:
@@ -418,6 +425,10 @@ class RouteStop(IdMixin, TenantMixin, TimestampMixin, Base):
         same_org_fk("route_id", "routes", ondelete="CASCADE"),
         same_org_fk("order_id", "orders"),
         one_of("status", ROUTE_STOP_STATUSES),
+        CheckConstraint(
+            f"failure_reason IS NULL OR failure_reason IN ({_quoted(FAILURE_REASONS)})",
+            name="failure_reason",
+        ),
         CheckConstraint("sequence >= 1", name="sequence"),
         CheckConstraint(
             "planned_departure_s IS NULL OR planned_arrival_s IS NULL "
@@ -431,7 +442,9 @@ class RouteStop(IdMixin, TenantMixin, TimestampMixin, Base):
 
 
 class Pod(IdMixin, TenantMixin, TimestampMixin, Base):
-    """Proof of delivery (or of a failed attempt) for a route stop."""
+    """Proof of delivery (or of a failed attempt) for a route stop. One per stop: the first
+    outcome wins (#16). `created_at` is when it reached the server; `captured_at` when it
+    happened on the phone (clamped), and `synced_late` when those are over an hour apart."""
 
     __tablename__ = "pod"
 
@@ -445,13 +458,26 @@ class Pod(IdMixin, TenantMixin, TimestampMixin, Base):
     note: Mapped[str | None] = mapped_column(Text)
     cod_collected_paise: Mapped[int | None] = mapped_column(BigInteger)
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     location: Mapped[object | None] = mapped_column(point(), nullable=True)
+    synced_late: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    client_action_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
 
     __table_args__ = (
         tenant_parent_unique("pod"),
+        UniqueConstraint("org_id", "route_stop_id", name="uq_pod_org_id_route_stop_id"),
         same_org_fk("route_stop_id", "route_stops", ondelete="RESTRICT"),
         one_of("outcome", POD_OUTCOMES),
         CheckConstraint("outcome <> 'failed' OR failure_reason IS NOT NULL", name="failure_reason"),
+        CheckConstraint(
+            f"failure_reason IS NULL OR failure_reason IN ({_quoted(FAILURE_REASONS)})",
+            name="failure_reason_code",
+        ),
+        CheckConstraint(
+            "failure_reason IS DISTINCT FROM 'other' OR length(btrim(coalesce(note, ''))) > 0",
+            name="other_needs_note",
+        ),
+        CheckConstraint("note IS NULL OR length(note) <= 500", name="note_length"),
         CheckConstraint(
             "cod_collected_paise IS NULL OR cod_collected_paise >= 0", name="cod_collected"
         ),
@@ -570,6 +596,40 @@ class PlanEvent(IdMixin, TenantMixin, Base):
         Index("ix_plan_events_org_id_plan_id_version", "org_id", "plan_id", "version"),
         Index("ix_plan_events_plan_id", "plan_id"),
         Index("ix_plan_events_user_id", "user_id"),
+    )
+
+
+class DriverAction(IdMixin, TenantMixin, Base):
+    """An action from the driver app's outbox (#16), by its client-generated ID. A resend of the
+    same `client_action_id` gets `response` back instead of acting twice. Also the record of
+    when it happened (`happened_at`, phone time, clamped) and reached the server
+    (`created_at`): `synced_late` when that was over an hour later. IDs and statuses only,
+    never personal data."""
+
+    __tablename__ = "driver_actions"
+
+    client_action_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    kind: Mapped[str] = mapped_column(Text)
+    route_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    route_stop_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    happened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    synced_late: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    status_code: Mapped[int] = mapped_column(Integer)
+    response: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), sort_order=100
+    )
+
+    __table_args__ = (
+        UniqueConstraint("org_id", "client_action_id"),
+        same_org_fk("user_id", "users", ondelete="SET NULL (user_id)"),
+        same_org_fk("route_id", "routes", ondelete="SET NULL (route_id)"),
+        same_org_fk("route_stop_id", "route_stops", ondelete="SET NULL (route_stop_id)"),
+        one_of("kind", DRIVER_ACTION_KINDS),
+        Index("ix_driver_actions_user_id", "user_id"),
+        Index("ix_driver_actions_route_id", "route_id"),
+        Index("ix_driver_actions_route_stop_id", "route_stop_id"),
     )
 
 

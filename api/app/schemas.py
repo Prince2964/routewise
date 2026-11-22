@@ -749,3 +749,48 @@ class DriverToday(ApiModel):
     timezone: str  # IANA name, e.g. "Asia/Kolkata"
     server_time: datetime  # for the app to spot a wrong phone clock
     route: DriverRoute | None
+
+
+# --- Driver actions (#16): the app's outbox -------------------------------------------------
+
+FailureReason = Literal["customer_not_available", "address_not_found", "refused", "other"]
+StopOutcome = Literal["delivered", "failed"]
+
+
+class StartRouteIn(ApiModel):
+    """POST /v1/driver/routes/{id}/start. `client_action_id` makes a resend safe."""
+
+    client_action_id: uuid.UUID
+    # When the driver tapped Start (phone clock; it may have been offline). Clamped to the
+    # route's day and to now.
+    started_at: datetime | None = None
+    location: LatLng | None = None
+
+
+class RouteStarted(ApiModel):
+    route_id: uuid.UUID
+    status: RouteStatus
+    started_at: datetime | None
+    # Reached the server over an hour after it happened (the phone was offline).
+    synced_late: bool
+
+
+class CompleteStopIn(ApiModel):
+    """POST /v1/driver/stops/{id}/complete. Only `failed` for now; `delivered` (photo, customer
+    code, cash) comes with #16 PR 7."""
+
+    client_action_id: uuid.UUID
+    outcome: StopOutcome
+    failure_reason: FailureReason | None = None
+    note: str | None = Field(default=None, max_length=500)  # required for "other"
+    arrived_at: datetime | None = None
+    captured_at: datetime | None = None  # when the driver recorded it (phone clock)
+    location: LatLng | None = None
+
+
+class StopCompleted(ApiModel):
+    stop_id: uuid.UUID
+    status: RouteStopStatus
+    completed_at: datetime | None
+    failure_reason: FailureReason | None
+    synced_late: bool

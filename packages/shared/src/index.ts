@@ -646,3 +646,55 @@ export type PlanDetail = PlanSummary & {
 
 export * from "./design";
 export * from "./registration";
+
+// --- Driver actions (#16): the app's outbox ------------------------------------------------
+
+/** Why a delivery failed. Codes on the wire; the app shows translated labels. */
+export type FailureReason = "customer_not_available" | "address_not_found" | "refused" | "other";
+export const FAILURE_REASONS: readonly FailureReason[] = [
+  "customer_not_available",
+  "address_not_found",
+  "refused",
+  "other",
+];
+
+export type StopOutcome = "delivered" | "failed";
+
+/** POST /v1/driver/routes/{id}/start. A resend with the same clientActionId gets the first answer. */
+export type StartRouteRequest = {
+  clientActionId: string;
+  /** When the driver tapped Start (phone clock), ISO 8601. Clamped to the route's day and now. */
+  startedAt?: string | null;
+  location?: LatLng | null;
+};
+
+export type RouteStarted = {
+  routeId: string;
+  status: RouteStatus;
+  startedAt: string | null;
+  /** Reached the server over an hour after it happened. */
+  syncedLate: boolean;
+};
+
+/**
+ * POST /v1/driver/stops/{id}/complete. Only "failed" for now ("delivered", with proof of
+ * delivery, comes later). "other" needs a note (max 500 characters).
+ * 409 `route_not_started`, `stop_already_completed` (first outcome wins).
+ */
+export type CompleteStopRequest = {
+  clientActionId: string;
+  outcome: StopOutcome;
+  failureReason?: FailureReason | null;
+  note?: string | null;
+  arrivedAt?: string | null;
+  capturedAt?: string | null;
+  location?: LatLng | null;
+};
+
+export type StopCompleted = {
+  stopId: string;
+  status: RouteStopStatus;
+  completedAt: string | null;
+  failureReason: FailureReason | null;
+  syncedLate: boolean;
+};
