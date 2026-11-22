@@ -182,6 +182,9 @@ jobs:
       - name: Unit tests (web)
         run: pnpm --filter @routewise/web test
 
+      - name: Unit tests (driver, jest-expo)
+        run: pnpm --filter @routewise/driver test --ci
+
   web-e2e:
     name: web (e2e, mock API)
     runs-on: ubuntu-latest

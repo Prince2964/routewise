@@ -1,0 +1,40 @@
+{
+  "app": {
+    "title": "RouteWise Driver"
+  },
+  "language": {
+    "switchLabel": "Language",
+    "en": "English",
+    "hi": "हिंदी"
+  },
+  "login": {
+    "title": "Sign in",
+    "phoneLabel": "Mobile number",
+    "phoneHint": "The number your dispatcher registered for you",
+    "phonePlaceholder": "98765 43210",
+    "sendCode": "Send code",
+    "codeTitle": "Enter the code",
+    "codeSentTo": "We sent a 6-digit code to {{phone}}",
+    "codeLabel": "6-digit code",
+    "verify": "Sign in",
+    "resendIn": "Resend code in {{seconds}} s",
+    "resend": "Resend code",
+    "changeNumber": "Change number",
+    "codeResent": "A new code is on its way"
+  },
+  "home": {
+    "greeting": "Hello, {{name}}",
+    "placeholder": "Today's route will appear here.",
+    "logout": "Sign out"
+  },
+  "errors": {
+    "phoneInvalid": "Enter a 10-digit mobile number",
+    "codeInvalid": "Enter the 6-digit code",
+    "invalid_code": "That code is wrong or has expired. Check it, or ask for a new one.",
+    "too_many_requests": "Too many tries. Wait {{seconds}} s and try again.",
+    "too_many_requests_later": "Too many tries. Wait a few minutes and try again.",
+    "network": "Can't reach RouteWise. Check your internet connection.",
+    "session_expired": "You were signed out. Sign in again.",
+    "unknown": "Something went wrong. Try again."
+  }
+}

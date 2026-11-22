@@ -41,8 +41,17 @@ Guidance for Claude Code when working in this repo.
     date, plan and selected route are in the URL (`?date=&plan=&route=`; `?route=` changes
     with `history.replaceState`, so selecting doesn't refetch). Panels over the map carry
     `data-map-avoid="left|right|top|bottom"` so the map fits routes beside them.
-- `apps/driver`: Expo with expo-router (file routes in `apps/driver/app/`). Env vars the app
-  reads must be prefixed `EXPO_PUBLIC_`.
+- `apps/driver`: Expo SDK 58 with expo-router (file routes in `apps/driver/app/`); see
+  [apps/driver/README.md](apps/driver/README.md). Env vars the app reads must be prefixed
+  `EXPO_PUBLIC_` (in `apps/driver/.env`, not the root one). Keep the SDK on what Expo Go in the
+  Play Store supports.
+  - **Strings:** every string is in `src/i18n/en.json` and `hi.json` (a test checks every
+    English key has Hindi). API errors are shown by `code` (`src/screens/errors.ts`), never the
+    server's message.
+  - **API:** `src/api/client.ts` (`useAuth().api`). Tokens live only in expo-secure-store; on
+    a 401 it refreshes once (single-flight: refresh tokens rotate) and signs out if refused.
+  - **Tests:** jest-expo + React Native Testing Library 14, whose `render`, `fireEvent` and
+    `act` are async (always `await` them). `pnpm --filter @routewise/driver test`; runs in CI.
 - `packages/shared`: raw TypeScript, no build step. Consumed via `workspace:*`. Next compiles it
   through `transpilePackages`.
 - `api`: FastAPI on Python 3.12, built by `create_app()` in `app/main.py`.
