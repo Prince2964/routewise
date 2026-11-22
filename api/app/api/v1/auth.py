@@ -46,8 +46,13 @@ def get_sms(request: Request) -> SmsSender:
     return request.app.state.sms_sender
 
 
+def get_demo_sms(request: Request) -> SmsSender:
+    return request.app.state.demo_sms_sender
+
+
 AppSettings = Annotated[Settings, Depends(get_settings_dep)]
 Sms = Annotated[SmsSender, Depends(get_sms)]
+DemoSms = Annotated[SmsSender, Depends(get_demo_sms)]
 
 
 def client_ip(request: Request) -> str:
@@ -172,6 +177,7 @@ async def otp_request(
     redis: RedisClient,
     settings: AppSettings,
     sms: Sms,
+    demo_sms: DemoSms,
 ) -> OtpRequestResponse:
     limiter = RateLimiter(redis, settings.redis_key_prefix)
     ip = client_ip(request)
@@ -191,7 +197,9 @@ async def otp_request(
     elif user is not None:
         code = new_code()
         await OtpStore(redis, settings).save(body.phone, code)
-        await sms.send_otp(body.phone, code, settings.otp_ttl_s)
+        # A demo org's numbers are invented: never a real SMS, even when MSG91 is set up.
+        sender = demo_sms if await repo.org_is_demo(session, user.org_id) else sms
+        await sender.send_otp(body.phone, code, settings.otp_ttl_s)
     else:
         log.info("otp requested for unknown phone", phone=mask_phone(body.phone))
     return OtpRequestResponse(

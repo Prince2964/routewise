@@ -9,7 +9,7 @@ a 6-digit code, in हिंदी or English.
 | `src/api/client.ts` | API client: adds the access token, refreshes once on a 401 (one refresh at a time, because refresh tokens rotate), signs out when the refresh is refused. Errors are `ApiRequestError` with the API's `code`. |
 | `src/auth/` | `tokens.ts` (the login in expo-secure-store), `AuthProvider.tsx` (`useAuth()`), `phone.ts` (Indian mobile numbers to E.164). |
 | `src/i18n/` | `en.json`, `hi.json`, i18next setup. Language: the driver's choice (saved on the phone), else Hindi if the phone is in Hindi, else English. |
-| `src/today/` | Today's route: `TodayProvider` (`useToday()`: fetch with the ETag, refresh on foreground and pull to refresh, withdrawn detection) and `model.ts` (times, rupees, progress, the Google Maps link). |
+| `src/today/` | Today's route: `TodayProvider` (`useToday()`: fetch with the ETag; refresh on start, on pull, and on return to the app at most every 10 s; one request at a time; withdrawn detection), `cache.ts` (the route kept on the phone), `model.ts` (times, rupees, progress, the Google Maps link). |
 | `src/screens/` | Screens and their tests: `LoginScreen`, `TodayScreen` (the route, empty, withdrawn and offline states), `StopScreen` (details, Navigate, Call). |
 
 ## Rules
@@ -20,6 +20,22 @@ a 6-digit code, in हिंदी or English.
 - **Never show the server's English.** Map the error `code` to an `errors.*` key
   (`src/screens/errors.ts`).
 - **Tokens only in secure-store**, never in plain storage or logs.
+- **No refresh loops.** Nothing that `TodayProvider`'s effects depend on may change when a
+  refresh changes state (keep what `request` reads in refs). `TodayProvider.test.tsx` checks
+  there are no requests while idle for 60 s.
+
+## Offline
+
+The last `/v1/driver/today` answer is kept in SQLite (expo-sqlite, the app's private storage),
+one row per driver:
+
+- On start it's shown at once, then refreshed with its ETag. With no signal the screen says
+  "Offline. Showing the route from 9:42 AM."
+- A route that's gone when the app next reaches the server is shown as **withdrawn**, even if
+  the app was closed in between.
+- It holds customer names, phones and addresses, so it's deleted **when the day ends** (in the
+  org's timezone; a route from another day is never shown) and **at sign-out**, including when
+  the login expires.
 - Env vars the app reads start with `EXPO_PUBLIC_` and are declared in `env.d.ts`.
 
 ## Commands
@@ -75,6 +91,21 @@ day (plans are per day), or whenever you want a fresh route.
   route was withdrawn. (This needs the app to have seen the route since it started; PR 4 keeps
   it across restarts.)
 - **Empty:** sign in as a driver with no route (after unpublishing, or before `--publish`).
+
+### Low-end phone check
+
+The pilot phones are 2–3 GB Android phones. Before the pilot, check on a real one, or on an
+emulator: Android Studio > Device Manager > a Pixel 4 with Android 10 (API 29), RAM set to
+2048 MB under Advanced settings. Install Expo Go from the Play Store on it.
+
+| Check | Pass |
+|---|---|
+| Cold start (app closed, open it) to the route on screen | under 5 s on Wi-Fi |
+| Scroll a 25-stop route fast, top to bottom | no blank rows, no stutter you'd notice |
+| Open a stop, Navigate, come back from Google Maps | the route is still there, no reload spinner, one request in the API log |
+| Turn on airplane mode, close and reopen the app | the route shows, marked offline |
+| Leave it open 10 minutes, watch the API log | no requests while idle |
+| Android Settings > Apps > Expo Go > memory, after the checks | under about 250 MB |
 
 ### Can't connect?
 

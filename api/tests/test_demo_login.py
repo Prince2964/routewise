@@ -70,7 +70,8 @@ def test_the_demo_code_works_only_for_the_configured_phone(make_env) -> None:
     env = demo_env(make_env, people.driver_phone)
 
     assert request(env, other).status_code == 202
-    assert env.sms.last_code(other) is not None  # another demo-org driver: a normal SMS
+    # Another demo-org driver: a normal code, to the console sender (never a real SMS).
+    assert env.demo_sms.last_code(other) is not None and env.sms.sent == []
     res = verify(env, other, CODE)
     assert res.status_code == 401 and error_code(res) == "invalid_code"
 
@@ -80,7 +81,7 @@ def test_demo_login_is_off_unless_configured(make_env) -> None:
     people = seed(env.db)
     make_demo(env, people)
     assert request(env, people.driver_phone).status_code == 202
-    assert env.sms.last_code(people.driver_phone) is not None
+    assert env.demo_sms.last_code(people.driver_phone) is not None  # a normal code, no SMS
     assert verify(env, people.driver_phone, CODE).status_code == 401
 
 
@@ -92,3 +93,51 @@ def test_demo_login_needs_an_active_driver(make_env) -> None:
     base.db.commit()
     env = demo_env(make_env, people.driver_phone)
     assert verify(env, people.driver_phone, CODE).status_code == 401
+
+
+# ------------------------------------------------------------------ demo orgs never send SMS
+
+
+def test_a_demo_orgs_codes_never_go_through_the_real_sender(make_env) -> None:
+    """`env.sms` stands in for MSG91: a demo org's driver gets a normal code (no demo login
+    configured here), but it goes to the demo sender, never to the real one."""
+    env = make_env()
+    people = seed(env.db)
+    make_demo(env, people)
+
+    assert request(env, people.driver_phone).status_code == 202
+    assert env.sms.sent == []
+    code = env.demo_sms.last_code(people.driver_phone)
+    assert code is not None
+    assert verify(env, people.driver_phone, code).status_code == 200
+
+
+def test_other_orgs_still_get_real_sms(make_env) -> None:
+    env = make_env()
+    people = seed(env.db)
+    assert request(env, people.driver_phone).status_code == 202
+    assert env.sms.last_code(people.driver_phone) is not None
+    assert env.demo_sms.sent == []
+
+
+def test_demo_codes_go_to_the_console_sender_by_default(make_env, capsys) -> None:
+    """With only the real sender configured (MSG91 in prod), demo orgs use the console sender:
+    the code is in the API log, and the real sender sends nothing."""
+    from fastapi.testclient import TestClient
+
+    from app.auth.sms import ConsoleSmsSender, FakeSmsSender
+    from app.main import create_app
+
+    base = make_env()
+    people = seed(base.db)
+    make_demo(base, people)
+    real = FakeSmsSender()
+    app = create_app(base.settings, sms_sender=real, clock=base.clock)
+    assert isinstance(app.state.demo_sms_sender, ConsoleSmsSender)
+    with TestClient(app) as client:
+        capsys.readouterr()
+        res = client.post("/v1/auth/otp/request", json={"phone": people.driver_phone})
+        assert res.status_code == 202
+    assert real.sent == []
+    out = capsys.readouterr().out
+    assert "otp sms (console sender, not sent)" in out and '"code"' in out
