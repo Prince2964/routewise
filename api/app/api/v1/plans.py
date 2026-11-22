@@ -46,12 +46,14 @@ from app.db.models import (
     Plan,
     PlanEvent,
     PlanUnserved,
+    Pod,
     Route,
     RouteStop,
     User,
     Vehicle,
 )
 from app.deps import get_resources, set_org
+from app.driver.actions import DONE_STOP_STATUSES
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.orders.address import area_of
@@ -254,16 +256,19 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
     grace = summary.late_grace_minutes
     g = cast(Address.location, Geometry)
     stop_rows = await s.execute(
-        select(RouteStop, Order, Address.raw_text, func.ST_Y(g), func.ST_X(g))
+        select(RouteStop, Order, Address.raw_text, func.ST_Y(g), func.ST_X(g), Pod.synced_late)
         .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
         .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id))
         .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
+        # What the driver recorded (#71): at most one per stop.
+        .outerjoin(Pod, and_(Pod.org_id == RouteStop.org_id, Pod.route_stop_id == RouteStop.id))
         .where(RouteStop.org_id == org, Route.plan_id == plan.id)
         .order_by(RouteStop.route_id, RouteStop.sequence)
     )
     stops: dict[uuid.UUID, list[RouteStopOut]] = {}
     loads: dict[uuid.UUID, int] = {}
-    for st, o, text_, lat, lng in stop_rows:
+    done: dict[uuid.UUID, int] = {}
+    for st, o, text_, lat, lng, synced_late in stop_rows:
         late = (
             max(0, st.planned_arrival_s - o.time_window_end_s)
             if st.planned_arrival_s is not None and o.time_window_end_s is not None
@@ -277,9 +282,13 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 planned_arrival_s=st.planned_arrival_s, planned_departure_s=st.planned_departure_s,
                 time_window_start_s=o.time_window_start_s, time_window_end_s=o.time_window_end_s,
                 demand=o.demand, late_s=late, lateness=_lateness(late, grace),
+                status=st.status, completed_at=st.completed_at,
+                failure_reason=st.failure_reason, synced_late=bool(synced_late),
             )
         )  # fmt: skip
         loads[st.route_id] = loads.get(st.route_id, 0) + o.demand
+        if st.status in DONE_STOP_STATUSES:
+            done[st.route_id] = done.get(st.route_id, 0) + 1
     routes = []
     path_json = func.ST_AsGeoJSON(cast(Route.path, Geometry))
     for r, v, d, path in await s.execute(
@@ -302,6 +311,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 load=loads.get(r.id, 0), stops=stops.get(r.id, []), shift_end_s=v.shift_end_s,
                 over_capacity=max(0, loads.get(r.id, 0) - v.capacity),
                 over_shift_s=max(0, (r.planned_end_s or 0) - v.shift_end_s), locked=r.locked,
+                status=r.status, started_at=r.started_at, done=done.get(r.id, 0),
             )
         )  # fmt: skip
     unserved = [
@@ -359,6 +369,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
         violations=violations,
         last_change=change,
         undo=PlanUndo(possible=state.possible, message=state.message),
+        started=plan.status == "published" and bool(await publish.started(s, plan)),
     )
 
 

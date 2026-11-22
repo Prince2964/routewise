@@ -41,6 +41,10 @@ Guidance for Claude Code when working in this repo.
     date, plan and selected route are in the URL (`?date=&plan=&route=`; `?route=` changes
     with `history.replaceState`, so selecting doesn't refetch). Panels over the map carry
     `data-map-avoid="left|right|top|bottom"` so the map fits routes beside them.
+    Published plans show driver progress (#71: route status and "n of m done", each stop's
+    outcome, Unpublish blocked once `plan.started`) and refresh it every 60 s while the tab is
+    visible (`use-progress-refresh.ts`). Browser-only globals (`document`) go inside effects:
+    the page also renders on the server.
 - `apps/driver`: Expo SDK 58 with expo-router (file routes in `apps/driver/app/`); see
   [apps/driver/README.md](apps/driver/README.md). Env vars the app reads must be prefixed
   `EXPO_PUBLIC_` (in `apps/driver/.env`, not the root one). Keep the SDK on what Expo Go in the

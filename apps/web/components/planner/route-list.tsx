@@ -41,6 +41,7 @@ import {
   loadPercent,
   type NumberedRoute,
   ROUTE_SORTS,
+  routeProgress,
   type RouteSort,
   savingsExplainer,
   savingsText,
@@ -189,11 +190,14 @@ function RouteRow({
   onSelect,
   editable,
   driverMenu,
+  published = false,
 }: NumberedRoute & {
   selected: boolean;
   onSelect: (id: string) => void;
   editable: boolean;
   driverMenu: React.ReactNode;
+  /** Published: show how far the driver has got (#71). */
+  published?: boolean;
 }) {
   const { color } = routeStyle(n);
   const pct = loadPercent(route.load, route.capacity);
@@ -261,9 +265,27 @@ function RouteRow({
             style={{ width: `${pct}%`, backgroundColor: route.overCapacity > 0 ? undefined : color }}
           />
         </span>
+        {published ? <ProgressLine route={route} /> : null}
       </button>
       {driverMenu ? <span className="absolute top-0.5 right-0.5">{driverMenu}</span> : null}
     </li>
+  );
+}
+
+const PROGRESS_STYLE = {
+  not_started: "bg-status-completed-bg text-status-completed",
+  on_the_road: "bg-brand-subtle text-brand",
+  done: "bg-status-on-time-bg text-status-on-time",
+} as const;
+
+/** "On the road · 2 of 19 done" (failed stops count as done). */
+function ProgressLine({ route }: { route: NumberedRoute["route"] }) {
+  const p = routeProgress(route);
+  return (
+    <span className="mt-1.5 flex items-center gap-2 text-xs" data-testid="route-progress">
+      <span className={cn("rounded-full px-2 py-0.5 font-semibold", PROGRESS_STYLE[p.state])}>{p.label}</span>
+      {p.state !== "not_started" ? <span className="tabular-nums text-muted-foreground">{p.text}</span> : null}
+    </span>
   );
 }
 
@@ -500,6 +522,7 @@ export function RouteList({
                 selected={r.route.id === selectedId}
                 onSelect={onSelect}
                 editable={editable}
+                published={published}
                 driverMenu={
                   driversEditable ? (
                     <DriverMenu

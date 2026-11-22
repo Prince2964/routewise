@@ -37,6 +37,10 @@ function stop(i: number, window: [number, number] | null = null): RouteStop {
     demand: 1,
     lateS: 0,
     lateness: null,
+    status: "pending",
+    completedAt: null,
+    failureReason: null,
+    syncedLate: false,
   };
 }
 
@@ -58,6 +62,9 @@ function route(id: string, over: Partial<PlanRoute> = {}): PlanRoute {
     overCapacity: 0,
     overShiftS: 0,
     locked: false,
+    status: "planned",
+    startedAt: null,
+    done: 0,
     ...over,
   };
 }

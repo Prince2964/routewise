@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { MAP_STYLE } from "@/components/orders/pin-map";
 import { loadMapLibre } from "@/lib/maplibre";
-import type { NumberedRoute } from "@/lib/planner";
+import { type NumberedRoute, pinStatus } from "@/lib/planner";
 import { decodePolyline } from "@/lib/polyline";
 import { groupLabel, groupStops } from "@/lib/stop-groups";
 
@@ -88,7 +88,17 @@ function stopFeatures(routes: NumberedRoute[], selectedId: string | null) {
               ? [
                   {
                     type: "Feature" as const,
-                    properties: { color: routeStyle(n).color, dim: selectedId !== null },
+                    properties: {
+                      color: routeStyle(n).color,
+                      dim: selectedId !== null,
+                      // What the driver recorded (#71): green delivered, red failed.
+                      outline:
+                        s.status === "delivered"
+                          ? STATUS.on_time.fg
+                          : s.status === "failed"
+                            ? STATUS.failed.fg
+                            : MAP.road,
+                    },
                     geometry: { type: "Point" as const, coordinates: [s.location.lng, s.location.lat] },
                   },
                 ]
@@ -255,7 +265,7 @@ export function PlannerMap({
         paint: {
           "circle-radius": 3.5,
           "circle-color": ["get", "color"],
-          "circle-stroke-color": MAP.road,
+          "circle-stroke-color": ["get", "outline"],
           "circle-stroke-width": 1.5,
           "circle-opacity": opacity,
           "circle-stroke-opacity": opacity,
@@ -329,6 +339,7 @@ export function PlannerMap({
         const pt = map.project([s.location.lng, s.location.lat]);
         return [{ sequence: s.sequence, x: pt.x, y: pt.y }];
       });
+      const statusOf = new Map(sel.route.stops.map((s) => [s.sequence, s.status]));
       for (const g of groupStops(onScreen)) {
         const el = document.createElement("div");
         el.className =
@@ -338,7 +349,18 @@ export function PlannerMap({
         el.textContent = groupLabel(g.sequences);
         el.setAttribute("data-testid", "stop-marker");
         el.setAttribute("data-stops", String(g.sequences.length));
-        el.setAttribute("aria-hidden", "true");
+        el.setAttribute("aria-hidden", "true"); // the stop list says the same in words
+        const status = pinStatus(g.sequences.map((q) => statusOf.get(q)));
+        if (status) {
+          el.classList.add("relative");
+          el.setAttribute("data-status", status);
+          const badge = document.createElement("span");
+          badge.className =
+            "absolute -top-1.5 -right-1.5 flex size-3.5 items-center justify-center rounded-full text-[9px] leading-none font-bold text-white ring-1 ring-white";
+          badge.style.backgroundColor = status === "delivered" ? STATUS.on_time.fg : STATUS.failed.fg;
+          badge.textContent = status === "delivered" ? "✓" : "✗";
+          el.appendChild(badge);
+        }
         stopMarkers.push(
           new maplibre.Marker({ element: el }).setLngLat(map.unproject([g.x, g.y])).addTo(map),
         );

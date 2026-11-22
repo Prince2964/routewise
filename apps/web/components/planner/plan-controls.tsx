@@ -207,9 +207,29 @@ export function PublishButton({ editor }: { editor: PlanEditor }) {
   );
 }
 
+export const UNPUBLISH_STARTED = "A driver has already started. You can't unpublish.";
+
 export function UnpublishButton({ editor }: { editor: PlanEditor }) {
   const [asking, setAsking] = useState(false);
   if (editor.plan?.status !== "published") return null;
+  // The API refuses it too (409 route_started); this says so before anyone tries.
+  if (editor.plan.started) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          {/* A disabled button gets no pointer events; the wrapper shows why. */}
+          <span tabIndex={0} className="rounded-md" data-testid="unpublish-blocked">
+            <Button variant="outline" className="h-9" disabled aria-describedby="unpublish-why">
+              Unpublish
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent id="unpublish-why" data-testid="unpublish-why">
+          {UNPUBLISH_STARTED}
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
   return (
     <>
       <Button variant="outline" className="h-9" onClick={() => setAsking(true)} disabled={editor.busy}>

@@ -354,3 +354,42 @@ def test_no_personal_data_in_driver_actions_or_logs(env, driver, started, capsys
     assert "Sharma" not in response and "98765" not in response
     out = capsys.readouterr()
     assert "Sharma" not in out.out + out.err
+
+
+# ------------------------------------------------------------------ the console sees it (#71)
+
+
+def test_the_planner_shows_driver_progress(planner) -> None:  # noqa: F811
+    env, (people, depot, _vans, api) = planner
+    p = todays(env, api, depot)
+    a, _ = two_routes(p)
+    ravi_id = add_driver(env, people.org_id, "Ravi Kumar")
+    p = set_driver(api, p, a["id"], ravi_id).json()
+    p = staffed(env, people, api, p)
+    p = publish(api, p, acceptViolations=True).json()
+    assert p["started"] is False
+    route = next(r for r in p["routesDetail"] if r["id"] == a["id"])
+    assert (route["status"], route["startedAt"], route["done"]) == ("planned", None, 0)
+    assert {st["status"] for st in route["stops"]} == {"pending"}
+
+    ravi = env.driver_tokens(phone_of(env, ravi_id))["accessToken"]
+    assert start(env, ravi, uuid.UUID(a["id"])).status_code == 200
+    first, second = route["stops"][0], route["stops"][1]
+    assert complete(env, ravi, uuid.UUID(first["id"]), failureReason="refused").status_code == 200
+    captured = (env.clock() - timedelta(hours=3)).isoformat()
+    res = complete(env, ravi, uuid.UUID(second["id"]), failureReason="other", note="Gate locked",
+                   capturedAt=captured)  # fmt: skip
+    assert res.status_code == 200, res.text
+
+    detail = api.get(f"/v1/plans/{p['id']}").json()
+    assert detail["started"] is True
+    route = next(r for r in detail["routesDetail"] if r["id"] == a["id"])
+    assert route["status"] == "in_progress" and route["startedAt"] is not None
+    assert route["done"] == 2
+    s1, s2 = route["stops"][0], route["stops"][1]
+    assert (s1["status"], s1["failureReason"], s1["syncedLate"]) == ("failed", "refused", False)
+    assert s1["completedAt"] is not None
+    assert (s2["status"], s2["failureReason"]) == ("failed", "other")
+    assert "note" not in s2  # the driver's note isn't in the plan view
+    others = [r for r in detail["routesDetail"] if r["id"] != a["id"]]
+    assert all(r["status"] == "planned" and r["done"] == 0 for r in others)

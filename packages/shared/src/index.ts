@@ -599,6 +599,12 @@ export type RouteStop = {
   /** Seconds after the window closed (0 = on time). */
   lateS: number;
   lateness: Lateness | null;
+  /** What the driver did (#71), once the plan is published. */
+  status: RouteStopStatus;
+  completedAt: string | null;
+  failureReason: FailureReason | null;
+  /** The phone sent it over an hour after it happened. */
+  syncedLate: boolean;
 };
 
 export type PlanRoute = {
@@ -624,6 +630,10 @@ export type PlanRoute = {
   overShiftS: number;
   /** Edited by hand: "keep my changes" re-optimizes around it. */
   locked: boolean;
+  status: RouteStatus;
+  startedAt: string | null;
+  /** Stops delivered, failed or skipped. */
+  done: number;
 };
 
 export type UnservedOrder = {
@@ -642,6 +652,8 @@ export type PlanDetail = PlanSummary & {
   violations: PlanViolations;
   lastChange: PlanChange | null;
   undo: PlanUndo;
+  /** A driver has started (a route in progress or a stop visited): unpublish is refused. */
+  started: boolean;
 };
 
 export * from "./design";

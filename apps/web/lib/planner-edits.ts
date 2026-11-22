@@ -79,6 +79,10 @@ export function applyMove(plan: PlanDetail, move: Move): PlanDetail {
       demand: 0,
       lateS: 0,
       lateness: null,
+      status: "pending",
+      completedAt: null,
+      failureReason: null,
+      syncedLate: false,
     };
     unserved = unserved.filter((x) => x.orderId !== move.orderId);
   }

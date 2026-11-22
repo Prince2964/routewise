@@ -37,8 +37,10 @@ export function usePlanEditor(serverPlan: PlanDetail | null, actions: EditorActi
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
 
+  // Our copy only while it's newer: at the same version the server's is as fresh or fresher
+  // (driver progress changes it without a new version, #71).
   const base =
-    local && serverPlan && local.id === serverPlan.id && local.version >= serverPlan.version ? local : serverPlan;
+    local && serverPlan && local.id === serverPlan.id && local.version > serverPlan.version ? local : serverPlan;
   const plan = optimistic ?? base;
   const editable = base?.status === "ready" && !conflict;
 

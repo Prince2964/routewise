@@ -5,7 +5,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import type { PlanRoute, RouteStop } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
-import { ArrowUpDown, GripVertical, Lock, MoreVertical, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, Check, Clock, GripVertical, Lock, MoreVertical, TriangleAlert, X } from "lucide-react";
 import { Fragment } from "react";
 
 import { FloatingPanel } from "@/components/rw/floating-panel";
@@ -21,7 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { clock, plural, timeWindow } from "@/lib/format";
-import { formatDuration, formatKm, type NumberedRoute } from "@/lib/planner";
+import { formatDuration, formatKm, type NumberedRoute, stopOutcome } from "@/lib/planner";
 import { lateText, type Move, routeProblems } from "@/lib/planner-edits";
 import { cn } from "@/lib/utils";
 
@@ -196,7 +196,45 @@ function StopCard({
           </span>
         ) : null}
       </div>
+      <Outcome stop={stop} indent={editable ? "pl-[3.25rem]" : "pl-7"} />
     </li>
+  );
+}
+
+/** What the driver recorded (#71): "Delivered 14:05", "Failed · Customer refused · 14:05". */
+function Outcome({ stop, indent }: { stop: RouteStop; indent: string }) {
+  const o = stopOutcome(stop);
+  if (!o) return null;
+  const good = o.kind === "delivered";
+  const Icon = good ? Check : X;
+  return (
+    <div className={cn("mt-1 flex flex-wrap items-center gap-2 text-[11px] tabular-nums", indent)} data-testid="stop-outcome">
+      <span
+        className={cn(
+          "inline-flex items-center gap-1 rounded px-1.5 py-px font-semibold",
+          good
+            ? "bg-status-on-time-bg text-status-on-time"
+            : o.kind === "failed"
+              ? "bg-status-failed-bg text-status-failed"
+              : "bg-status-completed-bg text-status-completed",
+        )}
+      >
+        <Icon aria-hidden className="size-3" />
+        {o.label}
+        {o.reason ? <span className="font-normal">· {o.reason}</span> : null}
+        {o.time ? <span className="font-normal">· {o.time}</span> : null}
+      </span>
+      {o.syncedLate ? (
+        <span
+          className="inline-flex items-center gap-1 rounded bg-status-delayed-bg px-1.5 py-px font-semibold text-status-delayed"
+          title="The driver's phone sent this over an hour after it happened"
+          data-testid="stop-synced-late"
+        >
+          <Clock aria-hidden className="size-3" />
+          Synced late
+        </span>
+      ) : null}
+    </div>
   );
 }
 

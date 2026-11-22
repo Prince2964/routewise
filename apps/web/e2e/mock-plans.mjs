@@ -71,6 +71,7 @@ function makeRoutes(count, stopsEach, { straight = [] } = {}) {
         timeWindowStartS: windowed ? Math.floor(arrival / H) * H : null,
         timeWindowEndS: windowed ? Math.floor(arrival / H) * H + 2 * H : null,
         demand: 1 + (i % 3), lateS: 0, lateness: null,
+        status: "pending", completedAt: null, failureReason: null, syncedLate: false,
       });
     }
     const pts = [[d.lat, d.lng], ...stops.map((s) => [s.location.lat, s.location.lng]), [d.lat, d.lng]];
@@ -85,6 +86,7 @@ function makeRoutes(count, stopsEach, { straight = [] } = {}) {
       plannedStartS: start, plannedEndS: end,
       load: stops.reduce((n, s) => n + s.demand, 0), stops,
       shiftEndS: 19 * H, overCapacity: 0, overShiftS: 0, locked: false,
+      status: "planned", startedAt: null, done: 0,
     });
   }
   return routes;
@@ -97,7 +99,7 @@ function plan(date, fields) {
     totalDistanceM: null, totalDurationS: null, matrixSource: null, warnings: [], optimizedAt: null,
     createdAt: new Date().toISOString(), baselineDistanceM: null, baselineServed: null,
     baselineVehicles: null, savings: null,
-    costPerKmPaise: 800, costPerVehicleDayPaise: 180000, routesDetail: [], unservedOrders: [], latestJob: null,
+    costPerKmPaise: 800, costPerVehicleDayPaise: 180000, routesDetail: [], unservedOrders: [], latestJob: null, started: false,
     version: 1, optimizedDistanceM: null, manualEditsDistanceM: null, lateGraceMinutes: 5,
     violations: { lateStops: 0, graceStops: 0, overCapacityRoutes: 0, overShiftRoutes: 0 },
     lastChange: null, undo: { possible: false, message: "Nothing to undo" }, publishedAt: null,
@@ -336,7 +338,8 @@ function move(p, { orderId, toRouteId, toIndex }) {
     const o = ORDERS.get(orderId) ?? { demand: 1, timeWindowStartS: null, timeWindowEndS: null };
     stop = { id: `pending-${orderId}`, sequence: 0, orderId, externalRef: waiting.externalRef,
       customerName: waiting.customerName, area: waiting.area, location: waiting.location,
-      plannedArrivalS: null, plannedDepartureS: null, ...o, lateS: 0, lateness: null };
+      plannedArrivalS: null, plannedDepartureS: null, ...o, lateS: 0, lateness: null,
+      status: "pending", completedAt: null, failureReason: null, syncedLate: false };
     p.unservedOrders = p.unservedOrders.filter((u) => u.orderId !== orderId);
   }
   if (to) {
