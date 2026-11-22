@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
 import { restoreLanguage } from "../src/i18n";
 import { colors } from "../src/theme";
+import { OutboxProvider } from "../src/outbox/OutboxProvider";
 import { TodayProvider } from "../src/today/TodayProvider";
 
 function Screens() {
@@ -27,15 +28,23 @@ function Screens() {
     <Stack screenOptions={{ title: t("app.title") }}>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="index" />
-        <Stack.Screen name="stop/[id]" />
+        <Stack.Screen name="stop/[id]/index" />
+        <Stack.Screen name="stop/[id]/failed" />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
       </Stack.Protected>
     </Stack>
   );
-  // Today's route belongs to one login: a new sign-in starts from scratch.
-  return signedIn ? <TodayProvider key={state.session.user.id}>{stack}</TodayProvider> : stack;
+  // Today's route and the outbox belong to one login: a new sign-in starts from scratch (the
+  // outbox's rows stay on the phone, per driver, until sent).
+  return signedIn ? (
+    <TodayProvider key={state.session.user.id}>
+      <OutboxProvider>{stack}</OutboxProvider>
+    </TodayProvider>
+  ) : (
+    stack
+  );
 }
 
 export default function RootLayout() {

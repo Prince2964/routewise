@@ -91,6 +91,62 @@
   },
   "account": {
     "logout": "साइन आउट",
-    "signedInAs": "{{name}} के रूप में साइन इन"
+    "signedInAs": "{{name}} के रूप में साइन इन",
+    "unsent_one": "1 अपडेट अभी भेजा नहीं गया। पहले इंटरनेट से जुड़ें।",
+    "unsent_other": "{{count}} अपडेट अभी भेजे नहीं गए। पहले इंटरनेट से जुड़ें।"
+  },
+  "route": {
+    "start": "रूट शुरू करें",
+    "starting": "शुरू हो रहा है…",
+    "startHint": "डिपो से निकलते समय दबाएँ। इससे पहले डिलीवरी दर्ज नहीं हो सकती।",
+    "inProgress": "रास्ते में"
+  },
+  "reasons": {
+    "customer_not_available": "ग्राहक नहीं मिले",
+    "address_not_found": "पता नहीं मिला",
+    "refused": "ग्राहक ने मना किया",
+    "other": "दूसरी वजह"
+  },
+  "failed": {
+    "button": "डिलीवरी नहीं हुई",
+    "startFirst": "पहले रूट शुरू करें",
+    "title": "डिलीवरी क्यों नहीं हुई?",
+    "noteLabel": "नोट",
+    "noteRequired": "नोट (“दूसरी वजह” के लिए ज़रूरी)",
+    "notePlaceholder": "क्या हुआ?",
+    "noteCount": "{{count}} / 500",
+    "submit": "डिलीवरी नहीं हुई, दर्ज करें",
+    "saving": "सेव हो रहा है…",
+    "chooseReason": "एक वजह चुनें",
+    "needNote": "“दूसरी वजह” के लिए छोटा नोट लिखें",
+    "recorded": "नहीं हुई, दर्ज: {{reason}}"
+  },
+  "sync": {
+    "waiting_one": "1 अपडेट भेजना बाकी है",
+    "waiting_other": "{{count}} अपडेट भेजने बाकी हैं",
+    "waitingOffline": "इंटरनेट मिलते ही भेज दिया जाएगा।",
+    "chip": "भेजना बाकी",
+    "attentionChip": "नहीं भेजा गया",
+    "attentionTitle": "एक अपडेट नहीं भेजा जा सका",
+    "attentionStop": "स्टॉप {{n}}: {{why}}",
+    "attentionRoute": "रूट शुरू: {{why}}",
+    "discard": "ठीक है, हटा दें",
+    "why": {
+      "stop_already_completed": "यह पहले ही {{status}} दर्ज हो चुका था",
+      "route_not_started": "रूट शुरू नहीं हुआ था",
+      "route_withdrawn": "डिस्पैच ने यह रूट वापस ले लिया",
+      "route_not_today": "यह रूट आज का नहीं है",
+      "not_found": "यह अब आपका स्टॉप नहीं है",
+      "client_action_conflict": "यह दो बार अलग तरह से भेजा गया",
+      "validation_error": "इसमें कुछ स्वीकार नहीं हुआ",
+      "unknown": "मना कर दिया गया ({{code}})"
+    }
+  },
+  "status_lower": {
+    "delivered": "डिलीवर",
+    "failed": "नहीं हुई",
+    "skipped": "छोड़ा गया",
+    "pending": "बाकी",
+    "arrived": "पहुँच गए"
   }
 }

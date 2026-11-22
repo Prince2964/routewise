@@ -57,6 +57,11 @@ Guidance for Claude Code when working in this repo.
     The last answer is kept in expo-sqlite (`cache.ts`, one row per driver), deleted when the
     day ends and at sign-out. Screens: `src/screens/TodayScreen.tsx`, `StopScreen.tsx`; routes `app/index.tsx`,
     `app/stop/[id].tsx`. No map in the app: Navigate opens Google Maps (`mapsUrl`).
+  - **Outbox (#16):** `src/outbox/`. Driver actions (Start route, Couldn't deliver) are saved in
+    SQLite first, shown via `useRouteView()` (the route with unsent actions applied), and sent
+    in order with a client UUID; network/5xx/429 retry with backoff, other refusals "need
+    attention" and block only that stop (or route). Sign-out is blocked while anything is
+    unsent. Location (`src/location.ts`) waits at most 3 s and never blocks an action.
   - **Tests:** jest-expo + React Native Testing Library 14, whose `render`, `fireEvent` and
     `act` are async (always `await` them). Screen tests use `src/today/testing.tsx` (real
     providers over a fake API). `pnpm --filter @routewise/driver test`; runs in CI.

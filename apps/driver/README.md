@@ -10,7 +10,9 @@ a 6-digit code, in हिंदी or English.
 | `src/auth/` | `tokens.ts` (the login in expo-secure-store), `AuthProvider.tsx` (`useAuth()`), `phone.ts` (Indian mobile numbers to E.164). |
 | `src/i18n/` | `en.json`, `hi.json`, i18next setup. Language: the driver's choice (saved on the phone), else Hindi if the phone is in Hindi, else English. |
 | `src/today/` | Today's route: `TodayProvider` (`useToday()`: fetch with the ETag; refresh on start, on pull, and on return to the app at most every 10 s; one request at a time; withdrawn detection), `cache.ts` (the route kept on the phone), `model.ts` (times, rupees, progress, the Google Maps link). |
-| `src/screens/` | Screens and their tests: `LoginScreen`, `TodayScreen` (the route, empty, withdrawn and offline states), `StopScreen` (details, Navigate, Call). |
+| `src/outbox/` | What the driver did, saved on the phone and sent when it can be (#16): `outbox.ts` (the engine), `store.ts` (SQLite), `OutboxProvider` (`useOutbox()`, `useRouteView()`), `overlay.ts` (the route with unsent actions applied). |
+| `src/location.ts` | Where the phone is, for an action: at most 3 s, never blocking. |
+| `src/screens/` | Screens and their tests: `LoginScreen`, `TodayScreen` (the route, Start route, empty, withdrawn, offline and unsent states), `StopScreen` (details, Navigate, Call, Couldn't deliver), `FailedScreen` (the reason and note). |
 
 ## Rules
 
@@ -23,6 +25,25 @@ a 6-digit code, in हिंदी or English.
 - **No refresh loops.** Nothing that `TodayProvider`'s effects depend on may change when a
   refresh changes state (keep what `request` reads in refs). `TodayProvider.test.tsx` checks
   there are no requests while idle for 60 s.
+
+## Outbox (#16)
+
+Start route and Couldn't deliver go through the outbox (`src/outbox/`):
+
+- Each action gets a client UUID and is saved in SQLite **before** the screen changes. The
+  route shows it at once ("On the road", the stop as Failed, with "Waiting to send").
+- Sent one at a time, in order. No network, 5xx or 429: retried with backoff (5 s doubling to
+  5 min), and straight away when the app comes back to the foreground or the network returns.
+  An expired login pauses it until the driver signs in again; nothing is lost.
+- Any other refusal marks the action "Not sent" with the reason (for example "it was already
+  recorded as delivered"). It blocks only that stop (or, for Start, that route); the driver
+  removes it with "OK, remove it".
+- **Sign-out is blocked** while anything is unsent: "N updates not sent yet. Connect to the
+  internet first."
+- Location: the last known position, or a fresh one within 3 s; none if location is off. It
+  never holds up an update. Permission is asked once, at Start route.
+- The server keeps the first answer per client ID, so a resend (after a crash or a lost reply)
+  is always safe, and marks updates that arrive over an hour late as "synced late".
 
 ## Offline
 
@@ -91,6 +112,17 @@ day (plans are per day), or whenever you want a fresh route.
   route was withdrawn. (This needs the app to have seen the route since it started; PR 4 keeps
   it across restarts.)
 - **Empty:** sign in as a driver with no route (after unpublishing, or before `--publish`).
+
+### Trying Start route and Couldn't deliver
+
+1. `python -m app.cli seed-demo --publish` (in `api/`): Suresh's route is published and not
+   started.
+2. Sign in as Suresh (`9000021002`). The summary card has **Start route**: tap it (allow
+   location if you like). It shows "On the road".
+3. Open a stop, tap **Couldn't deliver**, pick a reason (try "Other reason" without a note:
+   it asks for one), and save. The list shows the stop as Failed.
+4. Offline: turn on airplane mode, fail another stop. It shows "Waiting to send", and Sign out
+   says "1 update not sent yet". Turn airplane mode off: it's sent within seconds.
 
 ### Low-end phone check
 

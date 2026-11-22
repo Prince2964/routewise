@@ -91,6 +91,62 @@
   },
   "account": {
     "logout": "Sign out",
-    "signedInAs": "Signed in as {{name}}"
+    "signedInAs": "Signed in as {{name}}",
+    "unsent_one": "1 update not sent yet. Connect to the internet first.",
+    "unsent_other": "{{count}} updates not sent yet. Connect to the internet first."
+  },
+  "route": {
+    "start": "Start route",
+    "starting": "Starting…",
+    "startHint": "Tap when you leave the depot. You can't record deliveries before.",
+    "inProgress": "On the road"
+  },
+  "reasons": {
+    "customer_not_available": "Customer not available",
+    "address_not_found": "Address not found",
+    "refused": "Customer refused",
+    "other": "Other reason"
+  },
+  "failed": {
+    "button": "Couldn't deliver",
+    "startFirst": "Start the route first",
+    "title": "Why couldn't you deliver?",
+    "noteLabel": "Note",
+    "noteRequired": "Note (needed for “Other reason”)",
+    "notePlaceholder": "What happened?",
+    "noteCount": "{{count}} / 500",
+    "submit": "Record failed delivery",
+    "saving": "Saving…",
+    "chooseReason": "Choose a reason",
+    "needNote": "Write a short note for “Other reason”",
+    "recorded": "Recorded as failed: {{reason}}"
+  },
+  "sync": {
+    "waiting_one": "1 update waiting to send",
+    "waiting_other": "{{count}} updates waiting to send",
+    "waitingOffline": "It'll be sent when you're back online.",
+    "chip": "Waiting to send",
+    "attentionChip": "Not sent",
+    "attentionTitle": "An update couldn't be sent",
+    "attentionStop": "Stop {{n}}: {{why}}",
+    "attentionRoute": "Start route: {{why}}",
+    "discard": "OK, remove it",
+    "why": {
+      "stop_already_completed": "it was already recorded as {{status}}",
+      "route_not_started": "the route wasn't started",
+      "route_withdrawn": "dispatch withdrew this route",
+      "route_not_today": "this route isn't for today",
+      "not_found": "it's no longer your stop",
+      "client_action_conflict": "it was sent twice in a different way",
+      "validation_error": "something in it wasn't accepted",
+      "unknown": "it was refused ({{code}})"
+    }
+  },
+  "status_lower": {
+    "delivered": "delivered",
+    "failed": "failed",
+    "skipped": "skipped",
+    "pending": "to do",
+    "arrived": "arrived"
   }
 }
