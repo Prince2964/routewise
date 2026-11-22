@@ -18,6 +18,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.phone import normalize_phone
+
 # Database roles (#9, see docs/adr/0001-tenancy.md). Created by `python -m app.cli db-bootstrap`.
 OWNER_ROLE = "routewise_owner"  # owns the tables; migrations and admin commands
 APP_ROLE = "routewise_app"  # the API; subject to row-level security
@@ -77,6 +79,13 @@ class Settings(BaseSettings):
     login_window_s: int = Field(default=15 * 60, ge=60)
     # SMS for OTPs. Only "console" (logs the code) exists until MSG91 (DLT registration pending).
     sms_sender: Literal["console"] = "console"
+    # Demo login for Google Play review (#15): this phone logs in with this fixed code, and no
+    # SMS is sent. Only when the phone's driver is in a demo org (orgs.is_demo, `seed-demo`);
+    # any other org's driver gets the normal SMS code. Off unless both are set. In prod it also
+    # needs PLAY_REVIEW_BUILD=true: a deployment that serves a Play review build.
+    demo_login_phone: str | None = None
+    demo_login_code: SecretStr | None = None
+    play_review_build: bool = False
 
     # --- orders import + geocoding (#11) ---
     # "pincode": no geocoding service; every address gets its pincode's centroid (flagged for
@@ -152,11 +161,29 @@ class Settings(BaseSettings):
 
     @field_validator(
         "google_maps_api_key", "mappls_rest_key", "mappls_client_id", "mappls_client_secret",
-        "geocode_centroid_hint_km", mode="before",
+        "geocode_centroid_hint_km", "demo_login_phone", "demo_login_code", mode="before",
     )  # fmt: skip
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:
         return None if isinstance(v, str) and not v.strip() else v
+
+    @field_validator("demo_login_phone")
+    @classmethod
+    def _demo_phone(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_phone(v)
+
+    @model_validator(mode="after")
+    def _demo_login(self) -> "Settings":
+        if (self.demo_login_phone is None) != (self.demo_login_code is None):
+            raise ValueError("demo login needs both DEMO_LOGIN_PHONE and DEMO_LOGIN_CODE")
+        code = self.demo_login_code.get_secret_value() if self.demo_login_code else None
+        if code is not None and not (len(code) == 6 and code.isdigit()):
+            raise ValueError("demo_login_code must be 6 digits")
+        return self
+
+    @property
+    def demo_login_enabled(self) -> bool:
+        return self.demo_login_phone is not None and self.demo_login_code is not None
 
     @model_validator(mode="after")
     def _geocoder_keys(self) -> "Settings":
@@ -188,6 +215,8 @@ class Settings(BaseSettings):
             raise ValueError("jwt_secret must be set (at least 32 characters) in prod")
         if self.geocoder == "fake":
             raise ValueError("geocoder 'fake' is for tests; not allowed in prod")
+        if self.demo_login_enabled and not self.play_review_build:
+            raise ValueError("demo login is only allowed in prod with play_review_build")
         if self.sms_sender == "console":
             raise ValueError("sms_sender 'console' only logs OTPs; not allowed in prod")
         return self

@@ -17,7 +17,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.tokens import hash_refresh_token, new_refresh_token
-from app.db.models import RefreshToken, User
+from app.db.models import Org, RefreshToken, User
 from app.deps import set_org
 
 
@@ -43,6 +43,12 @@ async def user_by_email(session: AsyncSession, email: str) -> User | None:
 async def active_driver_by_phone(session: AsyncSession, phone: str) -> User | None:
     found = await _lookup(session, "auth_find_active_driver_by_phone", phone)
     return await session.get(User, found[0]) if found else None
+
+
+async def org_is_demo(session: AsyncSession, org_id: uuid.UUID) -> bool:
+    """Whether the org is a demo org (invented data). Call after a lookup has scoped the
+    transaction to that org."""
+    return bool(await session.scalar(select(Org.is_demo).where(Org.id == org_id)))
 
 
 async def user_by_id(session: AsyncSession, user_id: uuid.UUID) -> User | None:

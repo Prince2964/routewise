@@ -686,3 +686,66 @@ class PublishIn(ApiModel):
 class RouteDriverIn(ApiModel):
     version: int = Field(ge=1)
     driver_id: uuid.UUID | None
+
+
+# --------------------------------------------------------------------------- driver app (#15)
+
+RouteStatus = Literal["planned", "in_progress", "completed"]
+RouteStopStatus = Literal["pending", "arrived", "delivered", "failed", "skipped"]
+
+
+class DriverDepot(ApiModel):
+    id: uuid.UUID
+    name: str
+    address: str | None
+    location: LatLng | None
+
+
+class DriverStop(ApiModel):
+    """One stop, as the driver needs it at the door. Never carries the customer's delivery
+    code (#16): that is checked on the server only."""
+
+    id: uuid.UUID  # route stop
+    sequence: int
+    status: RouteStopStatus
+    order_id: uuid.UUID
+    external_ref: str
+    customer_name: str | None
+    customer_phone: str | None
+    address: str
+    landmark: str | None
+    pincode: str | None
+    location: LatLng | None  # None: no pin; the app navigates by address
+    time_window_start_s: int | None
+    time_window_end_s: int | None
+    planned_arrival_s: int | None  # the ETA: when service starts (seconds since midnight)
+    planned_departure_s: int | None
+    demand: int
+    cod_amount_paise: int  # cash to collect (0: prepaid)
+    notes: str | None
+    completed_at: datetime | None
+
+
+class DriverRoute(ApiModel):
+    id: uuid.UUID
+    plan_id: uuid.UUID
+    status: RouteStatus
+    started_at: datetime | None
+    completed_at: datetime | None
+    vehicle: VehicleSummary
+    depot: DriverDepot
+    planned_start_s: int | None
+    planned_end_s: int | None
+    planned_distance_m: int
+    planned_duration_s: int
+    stops: list[DriverStop]
+
+
+class DriverToday(ApiModel):
+    """GET /v1/driver/today. `route` is None when no route is assigned: the app shows the
+    route as withdrawn when it had one cached for this date."""
+
+    date: date  # today in the org's timezone
+    timezone: str  # IANA name, e.g. "Asia/Kolkata"
+    server_time: datetime  # for the app to spot a wrong phone clock
+    route: DriverRoute | None

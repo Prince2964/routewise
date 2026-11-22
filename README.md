@@ -95,6 +95,29 @@ Sign in as `demo-admin@demo-logistics.test`, open **Route Planner** and press **
   `python -m app.cli set-cost-per-km --org demo-logistics --rupees 9.5`.
 - Without OSRM the plan still works, with straight-line distances and a warning.
 
+### Demo login for Google Play review
+
+Play reviewers can't receive our SMS, so the driver app has a demo login: one phone number
+that signs in with a fixed code, with no SMS sent. It only works for a driver in a demo org
+(`orgs.is_demo`, which only `seed-demo` sets, so only invented data), and it's off unless both
+variables are set:
+
+```sh
+DEMO_LOGIN_PHONE=+919000021001   # Ravi Kumar, the demo org's first driver
+DEMO_LOGIN_CODE=<6 digits>       # pick one per review; never commit it
+PLAY_REVIEW_BUILD=true           # prod only: the API refuses demo login without it
+```
+
+The same phone in any other org gets a normal SMS code, and the fixed code doesn't work there.
+The code is never logged. Publish a plan for the demo org first so the reviewer sees a route.
+Turn it off after the review by clearing both variables.
+
+**Play Console, App access, reviewer notes:**
+
+> The app is for delivery drivers, who sign in with their phone number and a one-time code.
+> Use phone number 9000021001 and code `<the code>`; no SMS is sent to this number. All
+> customers, addresses and phone numbers in this demo account are invented.
+
 ## Ports
 
 | Service | Port |

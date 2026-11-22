@@ -60,7 +60,8 @@ async def seed_demo(
     if org is None:
         org = Org(name=NAME, slug=SLUG)
         s.add(org)
-        await s.flush()
+    org.is_demo = True  # demo login (#15) works only in a demo org
+    await s.flush()
 
     admin = await s.scalar(select(User).where(User.org_id == org.id, User.email == admin_email))
     if admin is None:
