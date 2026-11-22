@@ -18,7 +18,13 @@
       "expo-secure-store",
       "expo-localization",
       "expo-font",
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "RouteWise records where each delivery update happens, so your dispatcher can see it. It never tracks you in the background."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

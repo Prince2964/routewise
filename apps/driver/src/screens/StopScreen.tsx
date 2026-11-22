@@ -1,7 +1,8 @@
 /**
  * One stop (#15): who, where, when, how much cash, and the two actions a driver needs on the
- * road: Navigate (Google Maps, turn by turn) and Call customer. Delivered / failed and proof of
- * delivery come with #16.
+ * road: Navigate (Google Maps, turn by turn) and Call customer. "Couldn't deliver" (#16) opens
+ * the failed-delivery form once the route has started. Delivered and proof of delivery come
+ * with #16 PR 7.
  */
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState } from "react";
@@ -11,14 +12,24 @@ import { useTranslation } from "react-i18next";
 import { formatPhone } from "../auth/phone";
 import { StatusChip } from "../components/StatusChip";
 import { colors, TOUCH } from "../theme";
-import { formatClock, formatRupees, formatWindow, mapsUrl, telUrl } from "../today/model";
-import { useToday } from "../today/TodayProvider";
+import { useOptionalOutbox, useRouteView } from "../outbox/OutboxProvider";
+import { formatClock, formatRupees, formatWindow, isDone, mapsUrl, telUrl } from "../today/model";
 
-export function StopScreen({ stopId, onBack }: { stopId: string; onBack: () => void }) {
+export function StopScreen({
+  stopId,
+  onBack,
+  onFail,
+}: {
+  stopId: string;
+  onBack: () => void;
+  /** Open the failed-delivery form. */
+  onFail?: () => void;
+}) {
   const { t } = useTranslation();
-  const { data } = useToday();
+  const view = useRouteView();
+  const outbox = useOptionalOutbox();
   const [problem, setProblem] = useState<string | null>(null);
-  const route = data?.route ?? null;
+  const route = view.route;
   const stop = route?.stops.find((s) => s.id === stopId) ?? null;
 
   if (!route || !stop) {
@@ -81,6 +92,49 @@ export function StopScreen({ stopId, onBack }: { stopId: string; onBack: () => v
       ) : (
         <Text style={styles.meta} testID="no-phone">{t("stop.noPhone")}</Text>
       )}
+
+      {outbox && onFail && !isDone(stop) ? (
+        <>
+          <Pressable
+            testID="couldnt-deliver"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: route.status !== "in_progress" }}
+            disabled={route.status !== "in_progress"}
+            onPress={onFail}
+            style={({ pressed }) => [
+              styles.secondary,
+              styles.withIcon,
+              styles.fail,
+              route.status !== "in_progress" && styles.disabled,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons
+              name="close-circle-outline"
+              size={22}
+              color={route.status === "in_progress" ? colors.error : colors.textMuted}
+            />
+            <Text
+              style={[
+                styles.secondaryText,
+                { color: route.status === "in_progress" ? colors.error : colors.textMuted },
+              ]}
+            >
+              {t("failed.button")}
+            </Text>
+          </Pressable>
+          {route.status !== "in_progress" ? (
+            <Text style={styles.meta} testID="start-first">{t("failed.startFirst")}</Text>
+          ) : null}
+        </>
+      ) : null}
+
+      {stop.status === "failed" && view.failureReasons.get(stop.id) ? (
+        <Text style={styles.meta} testID="failed-reason">
+          {t("failed.recorded", { reason: t(`reasons.${view.failureReasons.get(stop.id)}`) })}
+          {view.stopSync.get(stop.id) === "waiting" ? ` · ${t("sync.chip")}` : ""}
+        </Text>
+      ) : null}
 
       {problem ? (
         <Text testID="stop-problem" style={styles.problem} accessibilityRole="alert">
@@ -157,5 +211,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.8 },
   problem: { color: colors.error, backgroundColor: colors.errorBg, padding: 12, borderRadius: 8 },
   missing: { alignItems: "center", justifyContent: "center", padding: 24, gap: 16 },
+  fail: { borderColor: colors.error },
+  disabled: { borderColor: colors.border },
   missingText: { fontSize: 18, color: colors.text, textAlign: "center" },
 });

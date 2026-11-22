@@ -2,6 +2,9 @@
  * Today's route (#15): the stops in order with progress, pull to refresh, and the empty,
  * withdrawn and offline states. No map: Google Maps does the navigation (Navigate on a stop),
  * which keeps memory low on 2–3 GB phones.
+ *
+ * #16: Start route, and what's saved on the phone but not sent yet (the outbox): shown on the
+ * route straight away, with "waiting to send" and anything the server refused.
  */
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {
@@ -13,11 +16,14 @@ import {
   Text,
   View,
 } from "react-native";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DriverRoute, DriverStop } from "@routewise/shared";
 
 import { useAuth } from "../auth/AuthProvider";
 import { LanguageSwitch } from "../components/LanguageSwitch";
+import type { StopSync } from "../outbox/overlay";
+import { useOptionalOutbox, useRouteView } from "../outbox/OutboxProvider";
 import { StatusChip } from "../components/StatusChip";
 import { colors, TOUCH } from "../theme";
 import {
@@ -31,10 +37,12 @@ import {
 } from "../today/model";
 import { useToday } from "../today/TodayProvider";
 import { errorText } from "./errors";
+import { attentionText } from "./sync";
 
 export function TodayScreen({ onOpenStop }: { onOpenStop: (stopId: string) => void }) {
   const today = useToday();
-  const route = today.data?.route ?? null;
+  const view = useRouteView();
+  const route = view.route;
   const next = route ? nextStop(route) : null;
 
   return (
@@ -45,7 +53,12 @@ export function TodayScreen({ onOpenStop }: { onOpenStop: (stopId: string) => vo
       data={route?.stops ?? []}
       keyExtractor={(s) => s.id}
       renderItem={({ item }) => (
-        <StopRow stop={item} isNext={item.id === next?.id} onPress={() => onOpenStop(item.id)} />
+        <StopRow
+          stop={item}
+          isNext={item.id === next?.id}
+          sync={view.stopSync.get(item.id) ?? null}
+          onPress={() => onOpenStop(item.id)}
+        />
       )}
       ItemSeparatorComponent={() => <View style={styles.gap} />}
       refreshControl={
@@ -61,7 +74,8 @@ export function TodayScreen({ onOpenStop }: { onOpenStop: (stopId: string) => vo
         <View style={styles.header}>
           <Withdrawn />
           <SyncStatus />
-          {route ? <Summary route={route} /> : null}
+          <Outbox />
+          {route ? <Summary route={route} startWaiting={view.startWaiting} /> : null}
         </View>
       }
       ListEmptyComponent={<Empty />}
@@ -123,10 +137,54 @@ function SyncStatus() {
   );
 }
 
-function Summary({ route }: { route: DriverRoute }) {
+/** What the phone hasn't sent yet, and anything the server refused (with a way to clear it). */
+function Outbox() {
   const { t } = useTranslation();
+  const outbox = useOptionalOutbox();
+  const { error, data } = useToday();
+  if (!outbox) return null;
+  const waiting = outbox.actions.filter((a) => a.status === "queued").length;
+  return (
+    <>
+      {outbox.needsAttention.map((a) => (
+        <View key={a.id} style={[styles.banner, styles.attention]} testID={`attention-${a.id}`} accessibilityRole="alert">
+          <View style={styles.bannerTitleRow}>
+            <Ionicons name="alert-circle" size={22} color={colors.error} />
+            <Text style={[styles.bannerTitle, { color: colors.error }]}>{t("sync.attentionTitle")}</Text>
+          </View>
+          <Text style={styles.bannerBody}>{attentionText(t, a, data?.route ?? null)}</Text>
+          <Pressable
+            testID={`discard-${a.id}`}
+            accessibilityRole="button"
+            onPress={() => void outbox.discard(a.id)}
+            style={styles.bannerButton}
+          >
+            <Text style={styles.bannerButtonText}>{t("sync.discard")}</Text>
+          </Pressable>
+        </View>
+      ))}
+      {waiting > 0 ? (
+        <View style={[styles.banner, styles.waiting]} testID="unsent" accessibilityLiveRegion="polite">
+          <View style={styles.bannerTitleRow}>
+            <Ionicons name="cloud-upload-outline" size={20} color={colors.warning} />
+            <Text style={[styles.syncText, { color: colors.text }]}>
+              {t("sync.waiting", { count: waiting })}
+              {error?.code === "network" ? ` ${t("sync.waitingOffline")}` : ""}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+function Summary({ route, startWaiting }: { route: DriverRoute; startWaiting: boolean }) {
+  const { t } = useTranslation();
+  const outbox = useOptionalOutbox();
+  const [starting, setStarting] = useState(false);
   const { done, total } = progress(route);
   const pct = total ? done / total : 0;
+  const canStart = route.status === "planned" && outbox !== null;
   return (
     <View style={styles.card} testID="summary">
       {/* "Today's route" is the screen header; the card starts with the van. */}
@@ -152,11 +210,49 @@ function Summary({ route }: { route: DriverRoute }) {
       >
         <View style={[styles.barFill, { width: `${Math.round(pct * 100)}%` }]} />
       </View>
+      {canStart ? (
+        <>
+          <Pressable
+            testID="start-route"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: starting, busy: starting }}
+            disabled={starting}
+            onPress={async () => {
+              setStarting(true);
+              try {
+                await outbox.startRoute(route);
+              } finally {
+                setStarting(false);
+              }
+            }}
+            style={({ pressed }) => [styles.primaryButton, (pressed || starting) && styles.pressed]}
+          >
+            <Ionicons name="play" size={22} color={colors.onBrand} />
+            <Text style={styles.primaryButtonText}>{starting ? t("route.starting") : t("route.start")}</Text>
+          </Pressable>
+          <Text style={styles.meta}>{t("route.startHint")}</Text>
+        </>
+      ) : route.status === "in_progress" ? (
+        <Text style={styles.onRoad} testID="on-the-road">
+          {t("route.inProgress")}
+          {startWaiting ? ` · ${t("sync.chip")}` : ""}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
-function StopRow({ stop, isNext, onPress }: { stop: DriverStop; isNext: boolean; onPress: () => void }) {
+function StopRow({
+  stop,
+  isNext,
+  sync,
+  onPress,
+}: {
+  stop: DriverStop;
+  isNext: boolean;
+  sync: StopSync | null;
+  onPress: () => void;
+}) {
   const { t } = useTranslation();
   const done = isDone(stop);
   const window = formatWindow(t, stop.timeWindowStartS, stop.timeWindowEndS);
@@ -187,6 +283,21 @@ function StopRow({ stop, isNext, onPress }: { stop: DriverStop; isNext: boolean;
         </View>
         <View style={styles.rowChips}>
           <StatusChip status={stop.status} />
+          {sync ? (
+            <View
+              style={[styles.syncChip, sync === "needs_attention" && styles.syncChipBad]}
+              testID={`sync-${stop.sequence}`}
+            >
+              <Ionicons
+                name={sync === "waiting" ? "cloud-upload-outline" : "alert-circle"}
+                size={16}
+                color={sync === "waiting" ? colors.warning : colors.error}
+              />
+              <Text style={[styles.syncChipText, sync === "needs_attention" && { color: colors.error }]}>
+                {sync === "waiting" ? t("sync.chip") : t("sync.attentionChip")}
+              </Text>
+            </View>
+          ) : null}
           {stop.codAmountPaise > 0 ? (
             <View style={styles.cod} testID={`cod-${stop.sequence}`}>
               <Ionicons name="cash-outline" size={16} color={colors.warning} />
@@ -240,18 +351,34 @@ function Empty() {
 function Account() {
   const { t } = useTranslation();
   const { state, logout } = useAuth();
+  const outbox = useOptionalOutbox();
+  const unsent = outbox?.unsent ?? 0;
   const name = state.status === "signedIn" ? state.session.user.name : "";
   return (
     <View style={styles.account}>
       <Text style={styles.meta}>{t("account.signedInAs", { name })}</Text>
       <LanguageSwitch />
+      {/* Signing out would lose what the phone hasn't sent: blocked until it has. */}
+      {unsent > 0 ? (
+        <Text style={styles.blocked} testID="logout-blocked" accessibilityLiveRegion="polite">
+          {t("account.unsent", { count: unsent })}
+        </Text>
+      ) : null}
       <Pressable
         testID="logout"
         accessibilityRole="button"
+        accessibilityState={{ disabled: unsent > 0 }}
+        disabled={unsent > 0}
         onPress={() => void logout()}
-        style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+        style={({ pressed }) => [
+          styles.secondaryButton,
+          unsent > 0 && styles.disabledButton,
+          pressed && styles.pressed,
+        ]}
       >
-        <Text style={styles.secondaryButtonText}>{t("account.logout")}</Text>
+        <Text style={[styles.secondaryButtonText, unsent > 0 && { color: colors.textMuted }]}>
+          {t("account.logout")}
+        </Text>
       </Pressable>
     </View>
   );
@@ -355,4 +482,31 @@ const styles = StyleSheet.create({
   },
   secondaryButtonText: { fontSize: 17, fontWeight: "600", color: colors.brand },
   account: { gap: 12, marginTop: 24 },
+  attention: { backgroundColor: colors.errorBg, borderWidth: 1, borderColor: colors.error },
+  waiting: { backgroundColor: colors.warningBg },
+  primaryButton: {
+    minHeight: TOUCH + 4,
+    borderRadius: 10,
+    backgroundColor: colors.brand,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 10,
+  },
+  primaryButtonText: { color: colors.onBrand, fontSize: 19, fontWeight: "700" },
+  onRoad: { fontSize: 15, fontWeight: "600", color: colors.brand, marginTop: 6 },
+  syncChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: colors.warningBg,
+  },
+  syncChipBad: { backgroundColor: colors.errorBg },
+  syncChipText: { fontSize: 14, fontWeight: "600", color: colors.warning },
+  blocked: { fontSize: 15, color: colors.error },
+  disabledButton: { borderColor: colors.border },
 });

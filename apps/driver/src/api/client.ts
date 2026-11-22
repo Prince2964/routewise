@@ -9,11 +9,7 @@
  * - Errors are `ApiRequestError` with the API's stable `code` (or "network"), which the screens
  *   translate. The server's English `message` is never shown.
  */
-import type {
-  ApiError,
-  AuthResponse,
-  OtpRequestResponse,
-} from "@routewise/shared";
+import type { ApiError, ApiErrorDetail, AuthResponse, OtpRequestResponse } from "@routewise/shared";
 
 import { sessionOf, type Session, type TokenStore } from "../auth/tokens";
 
@@ -25,6 +21,8 @@ export class ApiRequestError extends Error {
     /** From Retry-After on 429s. */
     readonly retryAfterS: number | null = null,
     readonly requestId: string | null = null,
+    /** Per-field problems (422), or extra facts (409 `stop_already_completed`: its status). */
+    readonly details: (ApiErrorDetail & Record<string, unknown>)[] = [],
   ) {
     super(message);
     this.name = "ApiRequestError";
@@ -83,6 +81,7 @@ export function createApiClient(opts: ClientOptions) {
       body?.error?.message ?? `HTTP ${res.status}`,
       Number.isFinite(retry) && retry > 0 ? retry : null,
       body?.error?.requestId ?? null,
+      (body?.error?.details ?? []) as (ApiErrorDetail & Record<string, unknown>)[],
     );
   }
 

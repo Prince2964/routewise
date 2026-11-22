@@ -22,8 +22,19 @@ jest.mock("expo-sqlite", () => ({
     execAsync: async () => undefined,
     runAsync: async () => ({}),
     getFirstAsync: async () => null,
+    getAllAsync: async () => [],
   })),
 }));
+
+// The network module: a listener that never fires (tests drive retries themselves).
+jest.mock("expo-network", () => ({
+  addNetworkStateListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
+
+jest.mock("expo-crypto", () => {
+  let n = 0;
+  return { randomUUID: jest.fn(() => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`) };
+});
 
 beforeEach(() => {
   (jest.requireMock("expo-secure-store") as { __reset: () => void }).__reset();

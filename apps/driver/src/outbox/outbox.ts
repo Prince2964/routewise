@@ -1,0 +1,227 @@
+/**
+ * The outbox (#16): what the driver did, saved on the phone first and sent when it can be.
+ *
+ * - Every action gets a client UUID (`id`, sent as `clientActionId`) and is stored *before* the
+ *   screen changes. The server keeps the first answer per ID, so a resend (after a crash, a lost
+ *   reply) is always safe.
+ * - Sent one at a time, in the order they happened.
+ * - No network, a 5xx or a 429: retried with backoff (5 s, 10 s, 20 s, … up to 5 min). An
+ *   expired login stops sending until the driver signs in again.
+ * - Any other refusal marks the action "needs attention". That blocks only later actions for
+ *   the same stop (or, for a refused Start, the whole route); other stops keep sending.
+ * - Nothing runs while there's nothing to send: no polling, no timers.
+ *
+ * Pure TypeScript over a `OutboxStore` (SQLite on the phone, memory in tests) and a `send`
+ * function, so it can be tested with fake timers.
+ */
+import type { CompleteStopRequest, StartRouteRequest } from "@routewise/shared";
+
+export type ActionKind = "start_route" | "complete_stop";
+
+export type OutboxAction = {
+  /** The clientActionId. */
+  id: string;
+  /** Order of creation (store-assigned). */
+  seq: number;
+  userId: string;
+  kind: ActionKind;
+  routeId: string;
+  stopId: string | null;
+  body: StartRouteRequest | CompleteStopRequest;
+  status: "queued" | "needs_attention";
+  attempts: number;
+  /** Phone clock, ms. 0: as soon as possible. */
+  nextAttemptAt: number;
+  /** The API's error code when it needs attention (or the last retry's). */
+  error: string | null;
+  /** The stop's status on the server, for `stop_already_completed`. */
+  serverStatus: string | null;
+  createdAt: number;
+};
+
+export type NewAction = Pick<OutboxAction, "id" | "userId" | "kind" | "routeId" | "stopId" | "body">;
+
+export interface OutboxStore {
+  all(userId: string): Promise<OutboxAction[]>;
+  add(action: Omit<OutboxAction, "seq">): Promise<OutboxAction>;
+  update(id: string, patch: Partial<OutboxAction>): Promise<void>;
+  remove(id: string): Promise<void>;
+}
+
+export type SendResult =
+  | { kind: "ok"; body: unknown }
+  /** Try again later: no network, 5xx, 429. */
+  | { kind: "retry"; code: string }
+  /** The login ended: stop until the driver signs in again. */
+  | { kind: "signed_out" }
+  /** The server said no: the action needs the driver's (or dispatcher's) attention. */
+  | { kind: "rejected"; code: string; serverStatus?: string | null };
+
+export const BACKOFF_FIRST_MS = 5_000;
+export const BACKOFF_MAX_MS = 5 * 60_000;
+
+/** 5 s, 10 s, 20 s, 40 s, … capped at 5 min. */
+export function backoffMs(attempts: number): number {
+  return Math.min(BACKOFF_FIRST_MS * 2 ** Math.max(0, attempts - 1), BACKOFF_MAX_MS);
+}
+
+export type OutboxOptions = {
+  store: OutboxStore;
+  send: (action: OutboxAction) => Promise<SendResult>;
+  now?: () => number;
+  /** Whenever the list of actions changes. */
+  onChange?: (actions: OutboxAction[]) => void;
+  /** After a run that sent at least one action (refresh today's route). */
+  onSent?: (sent: { action: OutboxAction; body: unknown }[]) => void;
+};
+
+function blockKey(a: Pick<OutboxAction, "kind" | "routeId" | "stopId">): string {
+  return a.kind === "start_route" ? `route:${a.routeId}` : `stop:${a.stopId}`;
+}
+
+export class Outbox {
+  private userId: string | null = null;
+  private actions: OutboxAction[] = [];
+  private running = false;
+  private again = false;
+  private paused = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly now: () => number;
+
+  constructor(private readonly opts: OutboxOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  /** The signed-in driver's actions, from the store (after a restart: still there). */
+  async load(userId: string): Promise<void> {
+    this.userId = userId;
+    this.paused = false;
+    await this.reload();
+  }
+
+  get list(): readonly OutboxAction[] {
+    return this.actions;
+  }
+
+  /** Saved first; then the screen changes; then it's sent. */
+  async enqueue(input: NewAction): Promise<OutboxAction> {
+    const action = await this.opts.store.add({
+      ...input,
+      status: "queued",
+      attempts: 0,
+      nextAttemptAt: 0,
+      error: null,
+      serverStatus: null,
+      createdAt: this.now(),
+    });
+    await this.reload();
+    void this.flush();
+    return action;
+  }
+
+  /** Drop an action that needs attention (the driver read why). */
+  async discard(id: string): Promise<void> {
+    await this.opts.store.remove(id);
+    await this.reload();
+    void this.flush();
+  }
+
+  /** Back online, back in the app, signed in again: send now, whatever the backoff said. */
+  async retryNow(): Promise<void> {
+    this.paused = false;
+    for (const a of this.actions) {
+      if (a.status === "queued" && a.nextAttemptAt > this.now()) {
+        await this.opts.store.update(a.id, { nextAttemptAt: 0 });
+      }
+    }
+    await this.reload();
+    await this.flush();
+  }
+
+  stop(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.userId = null;
+    this.actions = [];
+  }
+
+  async flush(): Promise<void> {
+    if (!this.userId || this.paused) return;
+    if (this.running) {
+      this.again = true;
+      return;
+    }
+    this.running = true;
+    const sent: { action: OutboxAction; body: unknown }[] = [];
+    try {
+      for (;;) {
+        const next = this.nextSendable();
+        if (!next) break;
+        const wait = next.nextAttemptAt - this.now();
+        if (wait > 0) {
+          this.schedule(wait);
+          break;
+        }
+        const result = await this.opts.send(next);
+        if (result.kind === "ok") {
+          await this.opts.store.remove(next.id);
+          sent.push({ action: next, body: result.body });
+        } else if (result.kind === "retry") {
+          const attempts = next.attempts + 1;
+          await this.opts.store.update(next.id, {
+            attempts,
+            nextAttemptAt: this.now() + backoffMs(attempts),
+            error: result.code,
+          });
+        } else if (result.kind === "signed_out") {
+          this.paused = true;
+        } else {
+          await this.opts.store.update(next.id, {
+            status: "needs_attention",
+            error: result.code,
+            serverStatus: result.serverStatus ?? null,
+          });
+        }
+        await this.reload();
+        if (this.paused) break;
+      }
+    } finally {
+      this.running = false;
+      if (sent.length) this.opts.onSent?.(sent);
+      if (this.again) {
+        this.again = false;
+        void this.flush();
+      }
+    }
+  }
+
+  /** The first queued action not blocked by one that needs attention. */
+  private nextSendable(): OutboxAction | null {
+    const blocked = new Set<string>();
+    for (const a of this.actions) {
+      if (a.status === "needs_attention") blocked.add(blockKey(a));
+    }
+    return (
+      this.actions.find(
+        (a) =>
+          a.status === "queued" &&
+          !blocked.has(`route:${a.routeId}`) &&
+          !(a.stopId && blocked.has(`stop:${a.stopId}`)),
+      ) ?? null
+    );
+  }
+
+  private schedule(ms: number): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, ms);
+  }
+
+  private async reload(): Promise<void> {
+    if (!this.userId) return;
+    this.actions = await this.opts.store.all(this.userId);
+    this.opts.onChange?.(this.actions);
+  }
+}

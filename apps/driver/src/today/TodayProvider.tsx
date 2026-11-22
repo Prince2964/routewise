@@ -56,6 +56,11 @@ export type TodayState = {
 export type Today = TodayState & {
   /** The driver asked (pull to refresh, Check again): always refreshes. */
   refresh(): Promise<void>;
+  /**
+   * Something changed on the server (the outbox sent an update): refresh, but still at most once
+   * every `AUTO_REFRESH_MIN_GAP_MS`. Too soon: one refresh is scheduled for when it's allowed.
+   */
+  refreshSoon(): void;
   dismissWithdrawn(): void;
 };
 
@@ -163,6 +168,21 @@ export function TodayProvider({
     [api, dropOldDay],
   );
 
+  const soon = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshSoon = useCallback(() => {
+    const last = lastStartedAt.current;
+    const wait = last === null ? 0 : AUTO_REFRESH_MIN_GAP_MS - (Date.now() - last);
+    if (wait <= 0) {
+      void request(false);
+      return;
+    }
+    if (soon.current) return; // one is already scheduled
+    soon.current = setTimeout(() => {
+      soon.current = null;
+      if (live.current) void request(false);
+    }, wait);
+  }, [request]);
+
   const autoRefresh = useCallback(() => {
     const last = lastStartedAt.current;
     if (last !== null && Date.now() - last < AUTO_REFRESH_MIN_GAP_MS) return;
@@ -191,14 +211,16 @@ export function TodayProvider({
     return () => {
       live.current = false;
       sub.remove();
+      if (soon.current) clearTimeout(soon.current);
+      soon.current = null;
     };
   }, [autoRefresh, userId]);
 
   const refresh = useCallback(() => request(true), [request]);
   const dismissWithdrawn = useCallback(() => setState((s) => ({ ...s, withdrawn: null })), []);
   const value = useMemo<Today>(
-    () => ({ ...state, refresh, dismissWithdrawn }),
-    [state, refresh, dismissWithdrawn],
+    () => ({ ...state, refresh, refreshSoon, dismissWithdrawn }),
+    [state, refresh, refreshSoon, dismissWithdrawn],
   );
   return <TodayContext.Provider value={value}>{children}</TodayContext.Provider>;
 }
