@@ -50,7 +50,8 @@ export function TodayScreen({ onOpenStop }: { onOpenStop: (stopId: string) => vo
       ItemSeparatorComponent={() => <View style={styles.gap} />}
       refreshControl={
         <RefreshControl
-          refreshing={today.refreshing && !today.loading}
+          // Only for the driver's own pull: automatic refreshes show "Checking for changes…".
+          refreshing={today.pulling}
           onRefresh={() => void today.refresh()}
           colors={[colors.brand]}
           tintColor={colors.brand}
@@ -128,16 +129,13 @@ function Summary({ route }: { route: DriverRoute }) {
   const pct = total ? done / total : 0;
   return (
     <View style={styles.card} testID="summary">
-      <Text style={styles.title} accessibilityRole="header">{t("today.title")}</Text>
-      <Text style={styles.meta}>
-        {[
-          route.vehicle.registrationNumber &&
-            t("today.vehicle", { registration: route.vehicle.registrationNumber }),
-          route.vehicle.vehicleType,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+      {/* "Today's route" is the screen header; the card starts with the van. */}
+      <Text style={styles.title}>
+        {route.vehicle.registrationNumber
+          ? t("today.vehicle", { registration: route.vehicle.registrationNumber })
+          : t("today.title")}
       </Text>
+      {route.vehicle.vehicleType ? <Text style={styles.meta}>{route.vehicle.vehicleType}</Text> : null}
       <Text style={styles.meta}>
         {[
           t("today.depot", { depot: route.depot.name }),

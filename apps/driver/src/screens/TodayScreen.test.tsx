@@ -22,7 +22,10 @@ test("the route: summary, progress, stops in order, the next stop and cash to co
   await renderWithToday(<TodayScreen onOpenStop={jest.fn()} />, [today(r)]);
 
   const summary = screen.getByTestId("summary");
-  expect(within(summary).getByText("Van DL-1DM-1002 · Mahindra Supro")).toBeTruthy();
+  expect(within(summary).getByText("Van DL-1DM-1002")).toBeTruthy();
+  expect(within(summary).getByText("Mahindra Supro")).toBeTruthy();
+  // The screen header says "Today's route"; the card doesn't repeat it.
+  expect(within(summary).queryByText("Today's route")).toBeNull();
   expect(within(summary).getByText("From Okhla Hub · Start 9:00 AM")).toBeTruthy();
   expect(screen.getByTestId("progress")).toHaveTextContent("1 of 3 done");
   expect(screen.getByTestId("updated-at")).toHaveTextContent("Updated 9:42 AM");
@@ -127,6 +130,6 @@ test("in Hindi", async () => {
   await act(() => i18n.changeLanguage("hi"));
   await renderWithToday(<TodayScreen onOpenStop={jest.fn()} />, [today(route())]);
   expect(screen.getByTestId("progress")).toHaveTextContent("3 में से 0 पूरे");
-  expect(screen.getByText("आज का रूट")).toBeTruthy();
+  expect(screen.getByText("गाड़ी DL-1DM-1002")).toBeTruthy();
   expect(screen.getByTestId("cod-1")).toHaveTextContent(/₹499 लेने हैं$/);
 });

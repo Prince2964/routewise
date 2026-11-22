@@ -29,13 +29,15 @@ export type Reply = DriverToday | 304 | "offline" | { status: number; code: stri
 
 export type Call = { path: string; ifNoneMatch: string | null };
 
-export function fakeToday(replies: Reply[]) {
+/** `delayMs`: how long the fake server takes to answer (fake timers in the test). */
+export function fakeToday(replies: Reply[], delayMs = 0) {
   const calls: Call[] = [];
   let n = 0;
   const fetchImpl = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = String(url).replace("http://api.test", "");
     const headers = (init?.headers ?? {}) as Record<string, string>;
     calls.push({ path, ifNoneMatch: headers["If-None-Match"] ?? null });
+    if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
     if (path !== TODAY_PATH) return new Response(null, { status: 204 }); // logout
     const reply = replies[Math.min(n++, replies.length - 1)];
     if (reply === "offline") throw new TypeError("Network request failed");
