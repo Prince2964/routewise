@@ -1,6 +1,11 @@
 """The driver app's API (#15). Driver role only; console roles get 403.
 
-    GET /v1/driver/today    today's route with its stops in order, or `route: null`
+    GET  /v1/driver/today                  today's route with its stops in order, or `route: null`
+    POST /v1/driver/routes/{id}/start      start my route (#16)
+    POST /v1/driver/stops/{id}/complete    record a stop's outcome (#16; failed only, for now)
+
+The two POSTs come from the app's outbox: idempotent by `clientActionId`, with phone times
+(see app/driver/actions.py).
 
 A route is in a driver's app when its plan is `published`, the plan's date is today in the
 org's timezone and `routes.driver_id` is that driver (see app/plans/publish.py). A dispatcher
@@ -32,14 +37,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
 from app.db.models import Address, Depot, Driver, Order, Plan, Route, RouteStop, Vehicle
+from app.driver import actions
 from app.errors import AppError
 from app.plans.edits import org_tz
 from app.schemas import (
+    CompleteStopIn,
     DriverDepot,
     DriverRoute,
     DriverStop,
     DriverToday,
     LatLng,
+    RouteStarted,
+    StartRouteIn,
+    StopCompleted,
     VehicleSummary,
 )
 
@@ -185,3 +195,36 @@ async def today(claims: DriverUser, session: TenantSession, request: Request, no
     if matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=headers)
     return JSONResponse(body.model_dump(mode="json", by_alias=True), headers=headers)
+
+
+@router.post(
+    "/routes/{route_id}/start",
+    response_model=RouteStarted,
+    summary="Start my route (idempotent by clientActionId)",
+)
+async def start_route(
+    route_id: uuid.UUID, body: StartRouteIn, claims: DriverUser, session: TenantSession, now: Now
+) -> JSONResponse:
+    driver = await driver_of(session, claims)
+    result = await actions.start_route(
+        session, org_id=claims.org_id, user_id=claims.user_id, driver_id=driver.id,
+        route_id=route_id, body=body, now=now,
+    )  # fmt: skip
+    return JSONResponse(result.body, status_code=result.status_code)
+
+
+@router.post(
+    "/stops/{stop_id}/complete",
+    response_model=StopCompleted,
+    summary="Record a stop's outcome (idempotent by clientActionId)",
+    responses={409: {"description": "route_not_started, stop_already_completed"}},
+)
+async def complete_stop(
+    stop_id: uuid.UUID, body: CompleteStopIn, claims: DriverUser, session: TenantSession, now: Now
+) -> JSONResponse:
+    driver = await driver_of(session, claims)
+    result = await actions.complete_stop(
+        session, org_id=claims.org_id, user_id=claims.user_id, driver_id=driver.id,
+        stop_id=stop_id, body=body, now=now,
+    )  # fmt: skip
+    return JSONResponse(result.body, status_code=result.status_code)

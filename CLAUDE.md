@@ -161,6 +161,15 @@ Guidance for Claude Code when working in this repo.
     also needs `PLAY_REVIEW_BUILD=true`. A demo org's OTPs never go through the real SMS
     sender: they always use `app.state.demo_sms_sender` (the console sender), in every
     environment.
+  - **Driver actions (#16):** `app/driver/actions.py`, called by
+    `POST /v1/driver/routes/{id}/start` and `POST /v1/driver/stops/{id}/complete`. They come
+    from the app's outbox: every action has a `clientActionId` (unique per org,
+    `driver_actions`), and a resend returns the stored answer. Times come from the phone,
+    clamped (not in the future, not before the route's day / start); over an hour between
+    happening and reaching the server sets `synced_late`. Late updates are never refused. The
+    first outcome for a stop wins (409 `stop_already_completed`). Start locks the plan row
+    (like driver changes and unpublish). Failure reasons: `FAILURE_REASONS`; "other" needs a
+    note. `driver_actions` holds IDs and statuses only.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes

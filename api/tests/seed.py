@@ -161,6 +161,14 @@ class Seed:
             org, plan,
         )  # fmt: skip
 
+    def driver_action(self, org: uuid.UUID, route: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO driver_actions (org_id, client_action_id, kind, route_id, happened_at, "
+            "status_code, response) VALUES (%s, gen_random_uuid(), 'start_route', %s, now(), "
+            "200, '{}') RETURNING id",
+            org, route,
+        )  # fmt: skip
+
     def plan_event(self, org: uuid.UUID, plan: uuid.UUID) -> uuid.UUID:
         return self.one(
             "INSERT INTO plan_events (org_id, plan_id, kind, version) "
