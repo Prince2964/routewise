@@ -7,8 +7,10 @@ org's timezone and `routes.driver_id` is that driver (see app/plans/publish.py).
 can still change the driver or unpublish until the route starts, so a route can disappear: the
 app shows it as withdrawn when it had one cached for the same date.
 
-The response carries an ETag (over everything but `serverTime`), so a refresh on a slow
-network sends `If-None-Match` and gets an empty 304 when nothing changed.
+The response carries an ETag (over the driver, the route and everything but `serverTime`), so a
+refresh on a slow network sends `If-None-Match` and gets an empty 304 when nothing changed. The
+driver is part of the tag, so one driver's ETag never earns another driver a 304, and
+`Cache-Control: private, no-cache` keeps shared caches from storing it.
 
 The customer's delivery code (#16) is never part of any response here.
 """
@@ -142,8 +144,14 @@ async def todays_route(
     )  # fmt: skip
 
 
-def etag_of(body: DriverToday) -> str:
-    content = body.model_dump(mode="json", by_alias=True, exclude={"server_time"})
+def etag_of(driver_id: uuid.UUID, body: DriverToday) -> str:
+    """Scoped to the driver and the route as well as the content: two drivers with identical
+    bodies (both `route: null`, say) still get different tags."""
+    content = {
+        "driver": str(driver_id),
+        "route": str(body.route.id) if body.route else None,
+        "body": body.model_dump(mode="json", by_alias=True, exclude={"server_time"}),
+    }
     digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
     return f'"{digest[:32]}"'
 
@@ -171,7 +179,7 @@ async def today(claims: DriverUser, session: TenantSession, request: Request, no
         server_time=now,
         route=await todays_route(session, claims.org_id, driver.id, day),
     )
-    etag = etag_of(body)
+    etag = etag_of(driver.id, body)
     # private: personal data (customer names, phones, addresses); no-cache: always revalidate.
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
     if matches(request.headers.get("if-none-match"), etag):

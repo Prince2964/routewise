@@ -274,6 +274,36 @@ def test_unchanged_route_gets_304(env, people, driver) -> None:
     assert changed.json()["route"]["stops"][1]["status"] == "arrived"
 
 
+def test_one_drivers_etag_never_gets_another_driver_a_304(env, people, driver) -> None:
+    """Same body (no route, same day), different drivers: the ETags differ, so a stale tag
+    from another login on the same phone gets the full response."""
+    other_id = add_driver(env, people.org_id, "Karan Mehta")
+    other = env.driver_tokens(phone_of(env, other_id))["accessToken"]
+    mine, theirs = get(env, driver), get(env, other)
+    assert mine.json()["route"] is None and theirs.json()["route"] is None
+    assert mine.headers["etag"] != theirs.headers["etag"]
+    assert theirs.headers["cache-control"] == "private, no-cache"
+
+    res = get(env, other, **{"If-None-Match": mine.headers["etag"]})
+    assert res.status_code == 200 and res.json()["route"] is None
+
+
+def test_a_route_moved_to_another_driver_gets_a_new_etag(env, people, driver) -> None:
+    built = build(env, people.org_id, driver_of(env, people), day=today(env))
+    first = get(env, driver)
+    assert first.json()["route"]["id"] == str(built.route)
+
+    other_id = add_driver(env, people.org_id, "Karan Mehta")
+    env.db.execute(
+        "UPDATE routes SET driver_id = %s WHERE id = %s", (uuid.UUID(other_id), built.route)
+    )
+    env.db.commit()
+    other = env.driver_tokens(phone_of(env, other_id))["accessToken"]
+    res = get(env, other, **{"If-None-Match": first.headers["etag"]})
+    assert res.status_code == 200 and res.json()["route"]["id"] == str(built.route)
+    assert res.headers["etag"] != first.headers["etag"]
+
+
 # ------------------------------------------------------------------ through the console (#14)
 
 
