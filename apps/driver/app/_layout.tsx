@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
 import { restoreLanguage } from "../src/i18n";
 import { colors } from "../src/theme";
+import { TodayProvider } from "../src/today/TodayProvider";
 
 function Screens() {
   const { state } = useAuth();
@@ -22,16 +23,19 @@ function Screens() {
     );
   }
   const signedIn = state.status === "signedIn";
-  return (
+  const stack = (
     <Stack screenOptions={{ title: t("app.title") }}>
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="index" />
+        <Stack.Screen name="stop/[id]" />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
       </Stack.Protected>
     </Stack>
   );
+  // Today's route belongs to one login: a new sign-in starts from scratch.
+  return signedIn ? <TodayProvider key={state.session.user.id}>{stack}</TodayProvider> : stack;
 }
 
 export default function RootLayout() {

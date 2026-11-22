@@ -13,6 +13,12 @@ export const colors = {
   card: "#FFFFFF",
   border: "#D6D3D1",
   disabled: "#A8A29E",
+  success: STATUS.on_time.fg,
+  successBg: STATUS.on_time.bg,
+  warning: STATUS.delayed.fg,
+  warningBg: STATUS.delayed.bg,
+  neutral: STATUS.completed.fg,
+  neutralBg: STATUS.completed.bg,
 } as const;
 
 /** Big touch targets: drivers use the app with one hand, often in gloves or sun glare. */

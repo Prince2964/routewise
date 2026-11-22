@@ -86,6 +86,12 @@ cd .. && pnpm dev             # web, http://localhost:3000, in a third terminal
 
 Sign in as `demo-admin@demo-logistics.test`, open **Route Planner** and press **Optimize**.
 
+For the driver app, `python -m app.cli seed-demo --publish` also optimizes and publishes
+today's plan, the way a dispatcher would (no worker needed; about 30 s with OSRM). Every van's
+default driver gets its route, and Suresh Yadav (`9000021002`) always has one. It replaces all
+earlier demo plans, published ones too, so all 200 orders come back for today. See
+[apps/driver/README.md](apps/driver/README.md) to try it on a phone.
+
 - Run `seed-demo` again at any time (for example the next morning) to refresh it: the same
   depot, vans and drivers, and a fresh set of orders for today. The previous set of demo
   orders (from any day) and their unpublished plans are deleted; published plans and their

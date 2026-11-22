@@ -22,11 +22,6 @@
     "changeNumber": "Change number",
     "codeResent": "A new code is on its way"
   },
-  "home": {
-    "greeting": "Hello, {{name}}",
-    "placeholder": "Today's route will appear here.",
-    "logout": "Sign out"
-  },
   "errors": {
     "phoneInvalid": "Enter a 10-digit mobile number",
     "codeInvalid": "Enter the 6-digit code",
@@ -36,5 +31,66 @@
     "network": "Can't reach RouteWise. Check your internet connection.",
     "session_expired": "You were signed out. Sign in again.",
     "unknown": "Something went wrong. Try again."
+  },
+  "time": {
+    "am": "AM",
+    "pm": "PM",
+    "window": "{{start}} – {{end}}",
+    "from": "After {{time}}",
+    "until": "Before {{time}}"
+  },
+  "today": {
+    "title": "Today's route",
+    "progress": "{{done}} of {{total}} done",
+    "vehicle": "Van {{registration}}",
+    "depot": "From {{depot}}",
+    "start": "Start {{time}}",
+    "updatedAt": "Updated {{time}}",
+    "offlineSince": "Offline. Showing the route from {{time}}.",
+    "refreshing": "Checking for changes…",
+    "emptyTitle": "No route for today yet",
+    "emptyBody": "When your dispatcher publishes your route, it appears here. Pull down to check again.",
+    "checkAgain": "Check again",
+    "withdrawnTitle": "Your route was withdrawn",
+    "withdrawnBody": "Dispatch took route {{registration}} off your phone. Don't go to its stops. Call your dispatcher if you're not sure.",
+    "withdrawnReplaced": "Dispatch changed your route. This is your new one.",
+    "dismiss": "OK",
+    "eta": "ETA {{time}}",
+    "cod": "Collect {{amount}}",
+    "prepaid": "Prepaid",
+    "next": "Next",
+    "stopOf": "Stop {{n}} of {{total}}",
+    "more": "Settings"
+  },
+  "status": {
+    "pending": "To do",
+    "arrived": "Arrived",
+    "delivered": "Delivered",
+    "failed": "Failed",
+    "skipped": "Skipped"
+  },
+  "stop": {
+    "title": "Stop {{n}}",
+    "customer": "Customer",
+    "address": "Address",
+    "landmark": "Landmark",
+    "window": "Delivery window",
+    "eta": "Expected arrival",
+    "cash": "Cash to collect",
+    "noCash": "Nothing to collect (prepaid)",
+    "notes": "Notes from the customer",
+    "items": "Items",
+    "order": "Order {{ref}}",
+    "navigate": "Navigate",
+    "call": "Call customer",
+    "noPhone": "No phone number for this customer",
+    "cantOpenMaps": "Couldn't open Google Maps. Is it installed?",
+    "cantCall": "Couldn't start the call.",
+    "notFound": "This stop isn't on your route any more.",
+    "back": "Back to the route"
+  },
+  "account": {
+    "logout": "Sign out",
+    "signedInAs": "Signed in as {{name}}"
   }
 }

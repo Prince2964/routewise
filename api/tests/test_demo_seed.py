@@ -115,3 +115,61 @@ def test_set_cost_per_van_day(env, monkeypatch, capsys) -> None:
     assert cost == 210_000
     assert cli.main(["set-cost-per-van-day", "--org", demo.SLUG, "--rupees", "-1"]) == 1
     assert cli.main(["set-cost-per-van-day", "--org", demo.SLUG, "--rupees", "1800"]) == 0
+
+
+# ------------------------------------------------------------------ --publish (#15)
+
+
+@pytest.fixture
+def quick_solver(monkeypatch) -> None:
+    """The CLI's real optimize run, made quick: one start, a short cap, and no OSRM (a closed
+    port: the matrix falls back to straight lines)."""
+    monkeypatch.setenv("OPTIMIZE_STARTS", "1")
+    monkeypatch.setenv("OPTIMIZE_MAX_TIME_S", "5")
+    monkeypatch.setenv("OSRM_URL", "http://127.0.0.1:9")
+
+
+def suresh_today(env: Env, access: str) -> dict:
+    res = env.client.get("/v1/driver/today", headers={"Authorization": f"Bearer {access}"})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_publish_gives_suresh_a_published_route_for_today(
+    env, monkeypatch, capsys, quick_solver
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    assert cli.main(["seed-demo", "--password-stdin", "--publish"]) == 0
+    out = capsys.readouterr().out
+    assert "published:" in out and "Suresh Yadav (+919000021002) has" in out
+
+    # One sign-in (a second code within the cooldown would be refused).
+    access = env.driver_tokens(demo.FEATURED_DRIVER_PHONE)["accessToken"]
+    today = suresh_today(env, access)
+    route = today["route"]
+    assert route is not None and route["stops"]
+    assert [s["sequence"] for s in route["stops"]] == list(range(1, len(route["stops"]) + 1))
+    stop = route["stops"][0]
+    # Stop details have something to show: invented phones, the address and its pin.
+    assert stop["customerPhone"].startswith("+91900003")
+    assert stop["address"].startswith("House ") and stop["location"]
+    assert route["vehicle"]["registrationNumber"].startswith("DL-1DM-")
+
+    # Again (the next day, or after a messy demo): a fresh published plan, the old one gone.
+    assert cli.main(["seed-demo", "--publish"]) == 0
+    capsys.readouterr()
+    again = suresh_today(env, access)["route"]
+    assert again is not None and again["id"] != route["id"]
+    org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    plans = env.db.execute(
+        "SELECT status, count(*) FROM plans WHERE org_id = %s GROUP BY 1", (org,)
+    ).fetchall()
+    orders = env.db.execute("SELECT count(*) FROM orders WHERE org_id = %s", (org,)).fetchone()[0]
+    env.db.commit()
+    assert plans == [("published", 1)]
+    assert orders == 200
+
+
+def test_publish_needs_today(env, monkeypatch, capsys, quick_solver) -> None:
+    assert seed(monkeypatch, "--password-stdin", "--publish") == 1  # DAY is in the past
+    assert "--publish needs today's date" in capsys.readouterr().err
