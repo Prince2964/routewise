@@ -144,8 +144,21 @@ export function createApiClient(opts: ClientOptions) {
     async request<T>(path: string, init: Init = {}): Promise<T> {
       return parse<T>(await authed(path, init));
     },
-    /** Authenticated request, raw response (for ETag / 304 handling). */
+    /** Authenticated request, raw response. */
     raw: authed,
+
+    /**
+     * Authenticated GET with If-None-Match: `notModified` when the server answers 304 (the
+     * last body is still current), else the new body and its ETag.
+     */
+    async getConditional<T>(
+      path: string,
+      etag: string | null,
+    ): Promise<{ notModified: true } | { notModified: false; body: T; etag: string | null }> {
+      const res = await authed(path, { headers: etag ? { "If-None-Match": etag } : {} });
+      if (res.status === 304) return { notModified: true };
+      return { notModified: false, body: await parse<T>(res), etag: res.headers.get("etag") };
+    },
 
     async requestOtp(phone: string): Promise<OtpRequestResponse> {
       return parse(await send("/v1/auth/otp/request", { method: "POST", body: { phone } }));

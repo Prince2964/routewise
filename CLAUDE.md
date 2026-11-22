@@ -50,8 +50,13 @@ Guidance for Claude Code when working in this repo.
     server's message.
   - **API:** `src/api/client.ts` (`useAuth().api`). Tokens live only in expo-secure-store; on
     a 401 it refreshes once (single-flight: refresh tokens rotate) and signs out if refused.
+  - **Today's route (#15):** `src/today/` (`TodayProvider` / `useToday()` fetches
+    `/v1/driver/today` with If-None-Match and works out "withdrawn"; `model.ts` is the pure
+    display maths). Screens: `src/screens/TodayScreen.tsx`, `StopScreen.tsx`; routes `app/index.tsx`,
+    `app/stop/[id].tsx`. No map in the app: Navigate opens Google Maps (`mapsUrl`).
   - **Tests:** jest-expo + React Native Testing Library 14, whose `render`, `fireEvent` and
-    `act` are async (always `await` them). `pnpm --filter @routewise/driver test`; runs in CI.
+    `act` are async (always `await` them). Screen tests use `src/today/testing.tsx` (real
+    providers over a fake API). `pnpm --filter @routewise/driver test`; runs in CI.
 - `packages/shared`: raw TypeScript, no build step. Consumed via `workspace:*`. Next compiles it
   through `transpilePackages`.
 - `api`: FastAPI on Python 3.12, built by `create_app()` in `app/main.py`.
@@ -153,6 +158,8 @@ Guidance for Claude Code when working in this repo.
     also needs `PLAY_REVIEW_BUILD=true`.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
+    `--publish` also runs the optimize job in-process and publishes, so drivers have routes
+    (Suresh Yadav, `demo.FEATURED_DRIVER_PHONE`, always gets one).
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
     selector event loop). The API depends on `../optimizer`: `pip install -e ../optimizer` before
     `pip install -e ".[dev]"`. `api/Dockerfile` builds the image (API and worker) from the repo

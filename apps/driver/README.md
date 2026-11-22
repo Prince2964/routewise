@@ -9,7 +9,8 @@ a 6-digit code, in हिंदी or English.
 | `src/api/client.ts` | API client: adds the access token, refreshes once on a 401 (one refresh at a time, because refresh tokens rotate), signs out when the refresh is refused. Errors are `ApiRequestError` with the API's `code`. |
 | `src/auth/` | `tokens.ts` (the login in expo-secure-store), `AuthProvider.tsx` (`useAuth()`), `phone.ts` (Indian mobile numbers to E.164). |
 | `src/i18n/` | `en.json`, `hi.json`, i18next setup. Language: the driver's choice (saved on the phone), else Hindi if the phone is in Hindi, else English. |
-| `src/screens/` | Screens and their tests. |
+| `src/today/` | Today's route: `TodayProvider` (`useToday()`: fetch with the ETag, refresh on foreground and pull to refresh, withdrawn detection) and `model.ts` (times, rupees, progress, the Google Maps link). |
+| `src/screens/` | Screens and their tests: `LoginScreen`, `TodayScreen` (the route, empty, withdrawn and offline states), `StopScreen` (details, Navigate, Call). |
 
 ## Rules
 
@@ -59,6 +60,21 @@ The phone and the PC must be on the same Wi-Fi network. Install **Expo Go** from
    `9000021002` (Suresh Yadav, the demo org's 2nd driver). The API's console shows a line
    `otp sms (console sender, not sent)` with `code=`: type that code. (If `DEMO_LOGIN_PHONE` is
    set in `.env`, that number signs in with `DEMO_LOGIN_CODE` instead and logs no code.)
+
+### Seeing a route
+
+`python -m app.cli seed-demo --publish` (in `api/`) publishes today's demo plan and gives Suresh
+Yadav (`9000021002`) a route. Sign in as him and the app shows his stops. Run it again the next
+day (plans are per day), or whenever you want a fresh route.
+
+- **Navigate** opens Google Maps with turn-by-turn directions to the stop's pin (or its
+  address when it has no pin). **Call customer** opens the dialler (the demo numbers are
+  invented: don't call them).
+- **Withdrawn:** with the app open on Suresh's route, unpublish the plan in the console
+  (Route Planner) or give his route to another driver, then pull to refresh: the app says the
+  route was withdrawn. (This needs the app to have seen the route since it started; PR 4 keeps
+  it across restarts.)
+- **Empty:** sign in as a driver with no route (after unpublishing, or before `--publish`).
 
 ### Can't connect?
 

@@ -5,20 +5,42 @@ drivers (one per van) and the 200 orders of the Delhi NCR benchmark dataset for 
 (today in IST by default), with pins straight from the dataset (no geocoding). Idempotent:
 running it again updates the same rows and replaces that date's demo orders and draft plans
 (published plans are left alone). All names and phone numbers are invented.
+
+`--publish` (#15) also optimizes and publishes the day's plan, like a dispatcher would, so the
+driver app has routes: it replaces every earlier demo plan (published ones too) and makes sure
+`FEATURED_DRIVER_PHONE` has a route.
 """
 
 from __future__ import annotations
 
 import hashlib
+import uuid
+from collections.abc import Callable
+from concurrent.futures import Executor
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from typing import Any
 
 from routewise_optimizer.bench import dataset as bench
-from sqlalchemy import delete, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.passwords import hash_password
-from app.db.models import Address, Depot, Driver, Order, Org, Plan, User, Vehicle
+from app.config import Settings
+from app.db.models import (
+    Address,
+    Depot,
+    Driver,
+    Job,
+    Order,
+    Org,
+    Plan,
+    Pod,
+    Route,
+    RouteStop,
+    User,
+    Vehicle,
+)
 
 SLUG = "demo-logistics"
 NAME = "Demo Logistics"
@@ -33,6 +55,21 @@ VAN_TYPES = ["Tata Ace Gold", "Mahindra Supro", "Ashok Leyland Dost+", "Tata Ace
 CUSTOMERS = ["Neha Gupta", "Rohit Malhotra", "Farhan Ali", "Priya Nair", "Gurpreet Kaur",
              "Anil Bansal", "Vikram Mehra", "Sunita Rao", "Rajesh Khanna", "Kavita Sharma",
              "Amitabh Sen", "Meena Iyer", "Sanjay Chauhan", "Divya Kapoor", "Harish Joshi"]  # fmt: skip
+LANDMARKS = [None, "Near the metro station", "Opposite the park", "Behind the temple",
+             "Next to the school gate", None, "Above the chemist", "Near the water tank"]  # fmt: skip
+NOTES = {0: "Call before arriving", 3: "Leave with the security guard", 5: "Ring twice"}
+# Suresh Yadav, the 2nd demo driver: --publish always gives him a route. (Ravi, the 1st, is the
+# Play review login, which signs in with a fixed code and logs no code.)
+FEATURED_DRIVER_PHONE = "+919000021002"
+
+
+def driver_phone(i: int) -> str:
+    return f"+91900002{1001 + i:04d}"
+
+
+def customer_phone(i: int) -> str:
+    """Invented, like every demo number: +91 90000 30001 and up."""
+    return f"+91900003{i + 1:04d}"
 
 
 @dataclass
@@ -51,9 +88,16 @@ def _key(stop_id: str) -> str:
 
 
 async def seed_demo(
-    s: AsyncSession, *, day: date, admin_email: str, password: str | None
+    s: AsyncSession,
+    *,
+    day: date,
+    admin_email: str,
+    password: str | None,
+    replace_published: bool = False,
 ) -> DemoResult:
-    """Run as the owner role (bypasses RLS), inside one transaction."""
+    """Run as the owner role (bypasses RLS), inside one transaction. `replace_published` also
+    deletes the demo org's published plans (with their proof of delivery: invented data only),
+    so all 200 orders come back for `day`."""
     data = bench.load()
     org = await s.scalar(select(Org).where(Org.slug == SLUG))
     created = org is None
@@ -97,7 +141,7 @@ async def seed_demo(
     await s.flush()
 
     for i, name in enumerate(DRIVERS[: len(vans)]):
-        phone = f"+91900002{1001 + i:04d}"
+        phone = driver_phone(i)
         user = await s.scalar(
             select(User).where(User.org_id == org.id, User.phone == phone, User.role == "driver")
         )
@@ -119,6 +163,10 @@ async def seed_demo(
     # earlier run (any day) is replaced, with this day's plans and any plan holding demo
     # orders. Published plans and their orders stay; those references are skipped below.
     demo_orders = (Order.org_id == org.id) & Order.external_ref.like(f"{REF_PREFIX}%")
+    if replace_published:
+        await s.execute(delete(Pod).where(Pod.org_id == org.id))
+        await s.execute(delete(Plan).where(Plan.org_id == org.id))
+        await s.execute(delete(Order).where(demo_orders))
     holding = select(Order.plan_id).where(demo_orders, Order.plan_id.is_not(None))
     await s.execute(
         delete(Plan).where(
@@ -146,6 +194,7 @@ async def seed_demo(
             a = Address(org_id=org.id, raw_text="", address_key=key)
             s.add(a)
         a.raw_text = f"House {i + 1}, {stop['label']}, Delhi NCR"
+        a.landmark = LANDMARKS[i % len(LANDMARKS)]
         a.normalized_text = a.raw_text.lower()
         a.location = f"SRID=4326;POINT({stop['location']['lng']} {stop['location']['lat']})"
         a.geocode_status, a.geocode_provider, a.geocode_confidence = "ok", "benchmark", 1.0
@@ -159,7 +208,8 @@ async def seed_demo(
         s.add(
             Order(
                 org_id=org.id, external_ref=ref,
-                customer_name=CUSTOMERS[i % len(CUSTOMERS)], address_id=a.id, delivery_date=day,
+                customer_name=CUSTOMERS[i % len(CUSTOMERS)], customer_phone=customer_phone(i),
+                notes=NOTES.get(i % 7), address_id=a.id, delivery_date=day,
                 demand=stop["demand"], service_time_s=stop.get("serviceTimeSeconds", 0),
                 time_window_start_s=window[0] if window else None,
                 time_window_end_s=window[1] if window else None,
@@ -168,3 +218,90 @@ async def seed_demo(
         )  # fmt: skip
     await s.flush()
     return DemoResult(SLUG, admin_email, created, len(vans), len(vans), added, day)
+
+
+@dataclass
+class PublishedDemo:
+    plan_id: uuid.UUID
+    routes: int
+    served: int
+    featured_driver: str
+    featured_stops: int
+
+
+async def publish_demo_plan(
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    *,
+    day: date,
+    admin_email: str,
+    now: Callable[[], datetime],
+    pool: Executor | None = None,
+    osrm_fetch: Callable[..., Any] | None = None,
+    time_limit: float | None = None,
+) -> PublishedDemo:
+    """What a dispatcher does: a plan for `day` at the demo depot, the real optimize job (each
+    route gets its van's default driver), then publish, accepting warnings. Run after
+    `seed_demo(replace_published=True)` has committed."""
+    from app.plans import publish, runner
+
+    async with sessions() as s, s.begin():
+        org = await s.scalar(select(Org).where(Org.slug == SLUG))
+        if org is None:
+            raise ValueError("no demo org; run seed-demo first")
+        admin = await s.scalar(select(User).where(User.org_id == org.id, User.email == admin_email))
+        depot = await s.scalar(
+            select(Depot).where(Depot.org_id == org.id, Depot.name == DEPOT_NAME)
+        )
+        assert admin is not None and depot is not None
+        plan = Plan(org_id=org.id, depot_id=depot.id, plan_date=day, name="Demo day")
+        s.add(plan)
+        await s.flush()
+        await runner.sync_orders(s, plan)
+        job = Job(org_id=org.id, kind="optimize_plan", plan_id=plan.id, created_by=admin.id,
+                  status="queued")  # fmt: skip
+        s.add(job)
+        plan.status = "optimizing"
+        await s.flush()
+        org_id, admin_id, plan_id, job_id = org.id, admin.id, plan.id, job.id
+
+    await runner.run_optimize(sessions, settings, org_id, job_id, now=now, pool=pool,
+                              osrm_fetch=osrm_fetch, time_limit=time_limit)  # fmt: skip
+
+    async with sessions() as s, s.begin():
+        job = await s.scalar(select(Job).where(Job.id == job_id))
+        assert job is not None
+        if job.status != "done":
+            raise ValueError(f"the demo plan didn't optimize: {job.error or job.status}")
+        plan = await s.scalar(select(Plan).where(Plan.id == plan_id).with_for_update())
+        assert plan is not None
+        featured = await s.scalar(
+            select(Driver).where(Driver.org_id == org_id, Driver.phone == FEATURED_DRIVER_PHONE)
+        )
+        assert featured is not None
+        stops = (
+            select(func.count())
+            .where(RouteStop.org_id == Route.org_id, RouteStop.route_id == Route.id)
+            .scalar_subquery()
+        )
+        routes = list(
+            await s.execute(
+                select(Route, stops.label("n"))
+                .where(Route.org_id == org_id, Route.plan_id == plan_id)
+                .order_by(Route.planned_start_s, Route.id)
+            )
+        )
+        used = [(r, n) for r, n in routes if n > 0]
+        if not used:
+            raise ValueError("the demo plan has no routes with stops")
+        if not any(r.driver_id == featured.id for r, _n in used):
+            # The optimizer didn't use his van: he takes over the longest route.
+            mine = next((r for r, _n in routes if r.driver_id == featured.id), None)
+            if mine is not None:
+                mine.driver_id = None
+            longest = max(used, key=lambda rn: rn[1])[0]
+            longest.driver_id = featured.id
+            await s.flush()
+        await publish.publish(s, plan, admin_id, now(), accept_violations=True)
+        mine_n = next(n for r, n in used if r.driver_id == featured.id)
+        return PublishedDemo(plan_id, len(used), sum(n for _r, n in used), featured.name, mine_n)

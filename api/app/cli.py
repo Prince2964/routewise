@@ -9,7 +9,7 @@
     python -m app.cli load-pincodes [data/pincodes.csv.gz]
     python -m app.cli aggregate-pincodes --source geonames IN.txt -o data/pincodes.csv.gz
     python -m app.cli purge-geocode-cache          (expired shared-cache rows; owner role)
-    python -m app.cli seed-demo [--date 2026-11-19] [--password-stdin]
+    python -m app.cli seed-demo [--date 2026-11-19] [--password-stdin] [--publish]
     python -m app.cli set-cost-per-km --org acme --rupees 9.5
     python -m app.cli set-cost-per-van-day --org acme --rupees 1800
     python -m app.cli geocode-bakeoff --prepare-truth
@@ -37,6 +37,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -190,6 +191,45 @@ async def _bakeoff(args: argparse.Namespace) -> str:
     return f"report: {report_path}"
 
 
+async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) -> str:
+    from concurrent.futures import ProcessPoolExecutor
+
+    from app import demo
+
+    day = date.fromisoformat(args.date) if args.date else _today_ist()
+    async with resources.sessions() as session, session.begin():
+        exists = await session.scalar(select(Org).where(Org.slug == demo.SLUG))
+        password = _password(args) if (args.password_stdin or exists is None) else None
+        try:
+            r = await demo.seed_demo(
+                session, day=day, admin_email=args.admin_email, password=password,
+                replace_published=args.publish,
+            )  # fmt: skip
+        except ValueError as exc:
+            raise CliError(str(exc)) from None
+    out = (
+        f"{'created' if r.created_org else 'refreshed'} {r.org_slug}: {r.vans} vans, "
+        f"{r.drivers} drivers, {r.orders} orders for {r.day}; sign in as {r.admin_email}"
+    )
+    if not args.publish:
+        return out
+    if day != _today_ist():
+        raise CliError("--publish needs today's date (a plan can't be published for another day)")
+    # One process per solver start, like the worker.
+    with ProcessPoolExecutor(max_workers=settings.optimize_starts) as pool:
+        try:
+            p = await demo.publish_demo_plan(
+                resources.sessions, settings, day=day, admin_email=args.admin_email,
+                now=lambda: datetime.now(UTC), pool=pool,
+            )  # fmt: skip
+        except ValueError as exc:
+            raise CliError(str(exc)) from None
+    return (
+        f"{out}\npublished: {p.routes} routes, {p.served} stops; {p.featured_driver} "
+        f"({demo.FEATURED_DRIVER_PHONE}) has {p.featured_stops} stops"
+    )
+
+
 def _today_ist() -> date:
     from zoneinfo import ZoneInfo
 
@@ -215,24 +255,9 @@ async def _run(args: argparse.Namespace) -> str:
         settings.model_copy(update={"database_url": settings.migration_database_url})
     )
     try:
+        if args.command == "seed-demo":
+            return await _seed_demo(resources, settings, args)
         async with resources.sessions() as session, session.begin():
-            if args.command == "seed-demo":
-                from app import demo
-
-                day = date.fromisoformat(args.date) if args.date else _today_ist()
-                exists = await session.scalar(select(Org).where(Org.slug == demo.SLUG))
-                password = _password(args) if (args.password_stdin or exists is None) else None
-                try:
-                    r = await demo.seed_demo(
-                        session, day=day, admin_email=args.admin_email, password=password
-                    )
-                except ValueError as exc:
-                    raise CliError(str(exc)) from None
-                return (
-                    f"{'created' if r.created_org else 'refreshed'} {r.org_slug}: {r.vans} vans, "
-                    f"{r.drivers} drivers, {r.orders} orders for {r.day}; "
-                    f"sign in as {r.admin_email}"
-                )
             if args.command == "set-cost-per-km":
                 if args.rupees < 0 or args.rupees > 1000:
                     raise CliError("--rupees must be between 0 and 1000")
@@ -343,6 +368,10 @@ def _parser() -> argparse.ArgumentParser:
     demo_p.add_argument("--date", help="delivery date (YYYY-MM-DD); default: today in India")
     demo_p.add_argument("--admin-email", default="demo-admin@demo-logistics.test")
     demo_p.add_argument("--password-stdin", action="store_true")
+    demo_p.add_argument(
+        "--publish", action="store_true",
+        help="also optimize and publish today's plan (replaces earlier demo plans, published too)",
+    )  # fmt: skip
 
     cost = sub.add_parser("set-cost-per-km", help="the org's running cost per km (Rs saved)")
     cost.add_argument("--org", required=True, help="org slug")
