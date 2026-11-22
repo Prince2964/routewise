@@ -1,30 +1,46 @@
-import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
-import type { HealthResponse } from "@routewise/shared";
+// Placeholder home: today's route and stop details come in #15 PR 3.
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useTranslation } from "react-i18next";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
+import { useAuth } from "../src/auth/AuthProvider";
+import { LanguageSwitch } from "../src/components/LanguageSwitch";
+import { colors, TOUCH } from "../src/theme";
 
-export default function TodayScreen() {
-  const [apiStatus, setApiStatus] = useState("checking…");
-
-  useEffect(() => {
-    fetch(`${API_URL}/health`)
-      .then((res) => res.json() as Promise<HealthResponse>)
-      .then((body) => setApiStatus(`${body.status} (v${body.version})`))
-      .catch(() => setApiStatus("unreachable"));
-  }, []);
-
+export default function HomeScreen() {
+  const { t } = useTranslation();
+  const { state, logout } = useAuth();
+  const name = state.status === "signedIn" ? state.session.user.name : "";
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Today's route</Text>
-      <Text style={styles.muted}>No stops assigned yet.</Text>
-      <Text style={styles.muted}>API: {apiStatus}</Text>
+      <LanguageSwitch />
+      <Text style={styles.title} accessibilityRole="header">
+        {t("home.greeting", { name })}
+      </Text>
+      <Text style={styles.muted}>{t("home.placeholder")}</Text>
+      <Pressable
+        testID="logout"
+        accessibilityRole="button"
+        onPress={() => void logout()}
+        style={styles.button}
+      >
+        <Text style={styles.buttonText}>{t("home.logout")}</Text>
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 24, gap: 8 },
-  title: { fontSize: 24, fontWeight: "600" },
-  muted: { color: "#666" },
+  container: { flex: 1, padding: 20, gap: 12, backgroundColor: colors.page },
+  title: { fontSize: 24, fontWeight: "600", color: colors.text },
+  muted: { fontSize: 16, color: colors.textMuted },
+  button: {
+    minHeight: TOUCH,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.brand,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 12,
+  },
+  buttonText: { color: colors.brand, fontSize: 18, fontWeight: "600" },
 });
