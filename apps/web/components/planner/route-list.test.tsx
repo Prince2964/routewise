@@ -25,6 +25,9 @@ function route(id: string, distanceM: number, registrationNumber: string): PlanR
     overCapacity: 0,
     overShiftS: 0,
     locked: false,
+    status: "planned",
+    startedAt: null,
+    done: 0,
   };
 }
 

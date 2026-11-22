@@ -586,6 +586,12 @@ class PlanViolations(ApiModel):
     over_shift_routes: int
 
 
+RouteStatus = Literal["planned", "in_progress", "completed"]
+RouteStopStatus = Literal["pending", "arrived", "delivered", "failed", "skipped"]
+FailureReason = Literal["customer_not_available", "address_not_found", "refused", "other"]
+# FailureReason: why a delivery failed (#16); "other" needs a note.
+
+
 class RouteStopOut(ApiModel):
     id: uuid.UUID
     sequence: int
@@ -601,6 +607,11 @@ class RouteStopOut(ApiModel):
     demand: int
     late_s: int  # seconds after the window closed (0 = on time)
     lateness: Lateness | None
+    # What the driver did (#71): from the driver app, once the plan is published.
+    status: RouteStopStatus = "pending"
+    completed_at: datetime | None = None
+    failure_reason: FailureReason | None = None
+    synced_late: bool = False  # the phone sent it over an hour after it happened
 
 
 class PlanRouteOut(ApiModel):
@@ -622,6 +633,9 @@ class PlanRouteOut(ApiModel):
     over_capacity: int  # load beyond capacity (0 = fits)
     over_shift_s: int  # back this long after the shift ends (0 = in time)
     locked: bool  # edited by hand; "keep my changes" re-optimizes around it
+    status: RouteStatus = "planned"
+    started_at: datetime | None = None
+    done: int = 0  # stops delivered, failed or skipped
 
 
 class UnservedOut(ApiModel):
@@ -640,6 +654,8 @@ class PlanDetail(PlanSummary):
     violations: PlanViolations
     last_change: PlanChange | None
     undo: PlanUndo
+    # A driver has started (a route in progress, or a stop visited): unpublishing is refused.
+    started: bool = False
 
 
 class PlanEditIn(ApiModel):
@@ -689,9 +705,6 @@ class RouteDriverIn(ApiModel):
 
 
 # --------------------------------------------------------------------------- driver app (#15)
-
-RouteStatus = Literal["planned", "in_progress", "completed"]
-RouteStopStatus = Literal["pending", "arrived", "delivered", "failed", "skipped"]
 
 
 class DriverDepot(ApiModel):
@@ -753,7 +766,6 @@ class DriverToday(ApiModel):
 
 # --- Driver actions (#16): the app's outbox -------------------------------------------------
 
-FailureReason = Literal["customer_not_available", "address_not_found", "refused", "other"]
 StopOutcome = Literal["delivered", "failed"]
 
 

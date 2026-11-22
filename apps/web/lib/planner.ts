@@ -1,9 +1,11 @@
 // Route Planner (#13) display maths: pure, so it's unit-tested without a map.
 import type {
+  FailureReason,
   Job,
   PlanRoute,
   PlanSummary,
   PlanWarning,
+  RouteStop,
   UnservedReason,
 } from "@routewise/shared";
 
@@ -201,4 +203,77 @@ export function windowBrackets(route: PlanRoute | null): [number, number][] {
     else out.push([a, b]);
   }
   return out;
+}
+
+// --- Driver progress on a published plan (#71) ----------------------------------------------
+
+export const FAILURE_REASON_LABELS: Record<FailureReason, string> = {
+  customer_not_available: "Customer not available",
+  address_not_found: "Address not found",
+  refused: "Customer refused",
+  other: "Other reason",
+};
+
+export type RouteProgress = {
+  state: "not_started" | "on_the_road" | "done";
+  label: "Not started" | "On the road" | "Done";
+  done: number;
+  total: number;
+  /** "2 of 19 done" (failed and skipped stops count as done). */
+  text: string;
+};
+
+export function routeProgress(route: Pick<PlanRoute, "status" | "done" | "stops">): RouteProgress {
+  const total = route.stops.length;
+  const done = route.done;
+  const finished = route.status === "completed" || (route.status === "in_progress" && total > 0 && done >= total);
+  const state = finished ? "done" : route.status === "in_progress" ? "on_the_road" : "not_started";
+  const label = state === "done" ? "Done" : state === "on_the_road" ? "On the road" : "Not started";
+  return { state, label, done, total, text: `${done} of ${total} done` };
+}
+
+/** "14:05" in India time, for a completed stop. */
+export function timeIST(iso: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(iso));
+}
+
+export type StopOutcome = {
+  kind: "delivered" | "failed" | "skipped";
+  /** "Delivered", "Failed", "Skipped". */
+  label: string;
+  /** "Customer refused" (failed only). */
+  reason: string | null;
+  /** "14:05" (India time), when it was recorded. */
+  time: string | null;
+  syncedLate: boolean;
+};
+
+/** What happened at a stop, or null while it's still to do. */
+export function stopOutcome(
+  stop: Pick<RouteStop, "status" | "completedAt" | "failureReason" | "syncedLate">,
+): StopOutcome | null {
+  if (stop.status !== "delivered" && stop.status !== "failed" && stop.status !== "skipped") return null;
+  const label = stop.status === "delivered" ? "Delivered" : stop.status === "failed" ? "Failed" : "Skipped";
+  return {
+    kind: stop.status,
+    label,
+    reason: stop.status === "failed" && stop.failureReason ? FAILURE_REASON_LABELS[stop.failureReason] : null,
+    time: stop.completedAt ? timeIST(stop.completedAt) : null,
+    syncedLate: stop.syncedLate,
+  };
+}
+
+/**
+ * The badge on a map marker for these stops (one, or several grouped as "3–5"): failed if any
+ * failed (that's what a dispatcher must see), delivered if all were delivered, else none.
+ */
+export function pinStatus(statuses: (RouteStop["status"] | undefined)[]): "delivered" | "failed" | null {
+  if (statuses.some((x) => x === "failed")) return "failed";
+  if (statuses.length && statuses.every((x) => x === "delivered")) return "delivered";
+  return null;
 }

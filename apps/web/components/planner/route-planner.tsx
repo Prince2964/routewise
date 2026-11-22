@@ -17,7 +17,7 @@ import {
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import type { DriverRef, LatLng, PlanDetail } from "@routewise/shared";
 import { GripVertical } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 
 import { PlannerHeader } from "@/components/planner/planner-header";
@@ -27,6 +27,7 @@ import { StopsPanel } from "@/components/planner/stops-panel";
 import { Timeline } from "@/components/planner/timeline";
 import { type PlannerActions, useOptimize } from "@/components/planner/use-optimize";
 import { type EditorActions, usePlanEditor } from "@/components/planner/use-plan-editor";
+import { useProgressRefresh } from "@/components/planner/use-progress-refresh";
 import { numberRoutes, type RouteSort } from "@/lib/planner";
 import { findOrder, type Move } from "@/lib/planner-edits";
 import { cn } from "@/lib/utils";
@@ -78,7 +79,10 @@ export function RoutePlanner({
   actions: PlannerActions & EditorActions;
 }) {
   const params = useSearchParams();
+  const router = useRouter();
   const wide = useWide();
+  // A published plan: drivers are out; show their progress (every 60 s while the tab is open).
+  useProgressRefresh(serverPlan?.status === "published", router.refresh);
   const [sort, setSort] = useState<RouteSort>("number");
   const editor = usePlanEditor(serverPlan, actions);
   const plan = editor.plan;
