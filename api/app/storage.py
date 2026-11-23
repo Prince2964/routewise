@@ -70,6 +70,12 @@ class PhotoStore(Protocol):
         """A link that shows the photo for `ttl_s` (the console's photo link)."""
         ...
 
+    async def delete(self, keys: list[str]) -> set[str]:
+        """Delete these objects (retention, app/driver/retention.py). Returns the keys that are
+        gone now (deleted, or already missing); raises StorageUnavailable if the store can't
+        be reached."""
+        ...
+
 
 class S3PhotoStore:
     def __init__(self, settings: Settings) -> None:
@@ -132,6 +138,26 @@ class S3PhotoStore:
             "get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=ttl_s
         )
 
+    def _delete(self, keys: list[str]) -> set[str]:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        gone: set[str] = set()
+        for i in range(0, len(keys), 1000):  # DeleteObjects takes at most 1000 keys
+            batch = keys[i : i + 1000]
+            try:
+                res = self._client.delete_objects(
+                    Bucket=self.bucket,
+                    Delete={"Objects": [{"Key": k} for k in batch], "Quiet": True},
+                )
+            except (BotoCoreError, ClientError) as e:
+                raise StorageUnavailable(str(e)) from e
+            failed = {e["Key"] for e in res.get("Errors", []) if e.get("Code") != "NoSuchKey"}
+            gone |= set(batch) - failed
+        return gone
+
+    async def delete(self, keys: list[str]) -> set[str]:
+        return await asyncio.to_thread(self._delete, keys) if keys else set()
+
     def ensure_bucket(self) -> bool:
         """Create the bucket if it doesn't exist (dev and CI; `app.cli storage-bootstrap`).
         True if it was created."""
@@ -151,6 +177,8 @@ class FakePhotoStore:
 
     objects: dict[str, StoredObject] = field(default_factory=dict)
     presigned: list[str] = field(default_factory=list)
+    deleted: list[str] = field(default_factory=list)
+    undeletable: set[str] = field(default_factory=set)  # the store refuses to delete these
     down: bool = False
 
     def presign_upload(
@@ -170,6 +198,15 @@ class FakePhotoStore:
         if self.down:
             raise StorageUnavailable("fake store is down")
         return self.objects.get(key)
+
+    async def delete(self, keys: list[str]) -> set[str]:
+        if self.down:
+            raise StorageUnavailable("fake store is down")
+        gone = set(keys) - self.undeletable
+        for k in gone:
+            self.objects.pop(k, None)
+        self.deleted.extend(sorted(gone))
+        return gone
 
 
 def create_photo_store(settings: Settings) -> PhotoStore:

@@ -17,6 +17,8 @@
 
     python -m app.cli db-bootstrap --admin-url postgresql://postgres:...@localhost:5432/postgres
     python -m app.cli storage-bootstrap            (create the photo bucket; dev and CI)
+    python -m app.cli set-photo-retention --org acme --days 90
+    python -m app.cli purge-pod-photos [--as-of 2027-03-01T00:00+05:30]
 
 Passwords are prompted for (or read from stdin with --password-stdin). Drivers log in by OTP
 and get no password; creating a driver user also creates their driver profile.
@@ -47,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import pincodes
 from app.auth.passwords import MIN_PASSWORD_LENGTH, hash_password
 from app.auth.repository import revoke_all_for_user
-from app.config import load_settings
+from app.config import Settings, load_settings
 from app.db.bootstrap import BootstrapError, bootstrap, target_from
 from app.db.models import Depot, Driver, Org, User
 from app.deps import create_resources
@@ -251,6 +253,9 @@ async def _run(args: argparse.Namespace) -> str:
         except BootstrapError as exc:
             raise CliError(str(exc)) from None
         return "\n".join(f"ok: {line}" for line in lines)
+    if args.command == "purge-pod-photos":
+        # As the app role, like the worker's daily run: RLS applies per org.
+        return await _purge_pod_photos(settings, args)
     if args.command == "storage-bootstrap":
         from botocore.exceptions import BotoCoreError, ClientError
 
@@ -276,6 +281,14 @@ async def _run(args: argparse.Namespace) -> str:
                     raise CliError(f"no org with slug {args.org!r}")
                 org.cost_per_km_paise = round(args.rupees * 100)
                 return f"{org.slug}: cost per km = Rs {org.cost_per_km_paise / 100:.2f}"
+            if args.command == "set-photo-retention":
+                if not 1 <= args.days <= 3650:
+                    raise CliError("--days must be between 1 and 3650")
+                org = await session.scalar(select(Org).where(Org.slug == args.org))
+                if org is None:
+                    raise CliError(f"no org with slug {args.org!r}")
+                org.pod_photo_retention_days = args.days
+                return f"{org.slug}: delivery photos kept {args.days} days"
             if args.command == "set-cost-per-van-day":
                 if args.rupees < 0 or args.rupees > 100_000:
                     raise CliError("--rupees must be between 0 and 100000")
@@ -417,7 +430,38 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "storage-bootstrap", help="create the delivery-photo bucket if needed (dev and CI)"
     )
+    keep = sub.add_parser(
+        "set-photo-retention", help="how many days the org's delivery photos are kept (90)"
+    )
+    keep.add_argument("--org", required=True, help="org slug")
+    keep.add_argument("--days", required=True, type=int)
+    purge = sub.add_parser(
+        "purge-pod-photos",
+        help="delete delivery photos past their org's retention now (the worker does it daily)",
+    )
+    purge.add_argument(
+        "--as-of", type=datetime.fromisoformat, default=None, metavar="ISO_TIME",
+        help="act as if it were this time (to test retention), e.g. 2027-03-01T00:00+05:30",
+    )  # fmt: skip
     return p
+
+
+async def _purge_pod_photos(settings: Settings, args: argparse.Namespace) -> str:
+    from app.driver.retention import purge_expired
+    from app.storage import create_photo_store
+
+    as_of = args.as_of or datetime.now(UTC)
+    if as_of.tzinfo is None:
+        raise CliError("--as-of needs a timezone, e.g. 2027-03-01T00:00+05:30")
+    resources = create_resources(settings)
+    try:
+        done = await purge_expired(resources.sessions, create_photo_store(settings), now=as_of)
+    finally:
+        await resources.aclose()
+    return (
+        f"as of {as_of.isoformat()}: deleted {done.photos} photos in {done.orgs} orgs"
+        f" ({done.failed} left to retry), {done.codes} old delivery codes"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

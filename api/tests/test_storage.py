@@ -96,3 +96,44 @@ def store_stat(store: S3PhotoStore, key: str):
     import asyncio
 
     return asyncio.run(store.stat(key))
+
+
+# ------------------------------------------------------------------ who can read a photo
+
+
+def _stored(store: S3PhotoStore) -> str:
+    key = new_photo_key(ORG, STOP)
+    assert _upload(store, key, b"\xff\xd8" + b"x" * 1000) in (200, 201, 204)
+    return key
+
+
+@pytest.mark.integration
+def test_a_photo_is_readable_only_through_a_signed_link_until_it_expires(store) -> None:
+    import time
+
+    key = _stored(store)
+    base = store._client.meta.endpoint_url.rstrip("/")
+    signed = store._client.generate_presigned_url(
+        "get_object", Params={"Bucket": store.bucket, "Key": key}, ExpiresIn=2
+    )
+    assert httpx.get(signed).status_code == 200
+    # Without a signature, the object and the bucket listing are refused: nothing is public.
+    assert httpx.get(f"{base}/{store.bucket}/{key}").status_code == 403
+    assert httpx.get(f"{base}/{store.bucket}?list-type=2").status_code == 403
+    # A signature is for its own key only.
+    other = signed.replace(key, new_photo_key(ORG, STOP))
+    assert httpx.get(other).status_code == 403
+    time.sleep(3)
+    expired = httpx.get(signed)
+    assert expired.status_code == 403 and "expired" in expired.text.lower()
+
+
+@pytest.mark.integration
+def test_retention_deletes_from_the_store(store) -> None:
+    import asyncio
+
+    key = _stored(store)
+    missing = new_photo_key(ORG, STOP)  # already gone counts as deleted
+    assert asyncio.run(store.delete([key, missing])) == {key, missing}
+    assert store_stat(store, key) is None
+    assert asyncio.run(store.delete([])) == set()

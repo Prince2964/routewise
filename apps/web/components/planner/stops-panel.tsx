@@ -7,7 +7,9 @@ import type { PlanRoute, RouteStop } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
 import {
   ArrowUpDown,
+  Banknote,
   Camera,
+  CameraOff,
   Check,
   Clock,
   GripVertical,
@@ -250,6 +252,29 @@ function Outcome({ stop, indent }: { stop: RouteStop; indent: string }) {
           Photo
         </a>
       ) : null}
+      {o.photoDeleted ? (
+        <span
+          className="inline-flex items-center gap-1 px-1 py-px text-muted-foreground"
+          title="Deleted after the company's photo retention period"
+          data-testid="stop-photo-deleted"
+        >
+          <CameraOff aria-hidden className="size-3" />
+          Photo deleted
+        </span>
+      ) : null}
+      {o.cash ? (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded px-1.5 py-px font-semibold",
+            o.cash.differs ? "bg-status-delayed-bg text-status-delayed" : "text-muted-foreground",
+          )}
+          title={o.cash.title}
+          data-testid="stop-cash"
+        >
+          <Banknote aria-hidden className="size-3" />
+          {o.cash.label}
+        </span>
+      ) : null}
       {o.code ? (
         <span
           className={cn(
@@ -281,6 +306,11 @@ function Outcome({ stop, indent }: { stop: RouteStop; indent: string }) {
         >
           <Clock aria-hidden className="size-3" />
           Synced late
+        </span>
+      ) : null}
+      {o.note ? (
+        <span className="w-full break-words text-muted-foreground" data-testid="stop-note">
+          “{o.note}”
         </span>
       ) : null}
     </div>

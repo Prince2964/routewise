@@ -120,12 +120,16 @@ class Org(IdMixin, TimestampMixin, Base):
     # Invented data only (`seed-demo`). Demo login (#15, Google Play review) works only for a
     # driver in a demo org. Not exposed by any endpoint; set by the CLI.
     is_demo: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # Delivery photos (#16) are deleted this many days after the delivery (app/driver/
+    # retention.py); the rest of the proof of delivery stays.
+    pod_photo_retention_days: Mapped[int] = mapped_column(Integer, server_default=text("90"))
 
     __table_args__ = (
         CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),
         CheckConstraint("cost_per_km_paise >= 0", name="cost_per_km"),
         CheckConstraint("cost_per_vehicle_day_paise >= 0", name="cost_per_vehicle_day"),
         CheckConstraint("late_grace_minutes BETWEEN 0 AND 120", name="late_grace"),
+        CheckConstraint("pod_photo_retention_days BETWEEN 1 AND 3650", name="pod_photo_retention"),
     )
 
 
@@ -455,6 +459,8 @@ class Pod(IdMixin, TenantMixin, TimestampMixin, Base):
     route_stop_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     outcome: Mapped[str] = mapped_column(Text)
     photo_key: Mapped[str | None] = mapped_column(Text)
+    # The photo was deleted after the org's retention period (the key is cleared then).
+    photo_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     signature_key: Mapped[str | None] = mapped_column(Text)
     code_status: Mapped[str | None] = mapped_column(Text)  # deliveries only: CODE_STATUSES
     failure_reason: Mapped[str | None] = mapped_column(Text)

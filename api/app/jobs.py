@@ -21,6 +21,7 @@ from app.config import Settings
 from app.db.models import ImportJob, ImportRow
 from app.deps import Resources, set_org
 from app.driver.codes import send_route_codes
+from app.driver.retention import purge_expired
 from app.geocode.factory import make_geocoder
 from app.log import get_logger
 from app.orders.importer import run_import
@@ -34,8 +35,8 @@ def utc_now() -> datetime:
 
 
 # --------------------------------------------------------------------------- the jobs
-# Signature: (ctx, **kwargs). ctx carries "resources", "settings", "sms_sender" and
-# "demo_sms_sender" (and "now" in tests).
+# Signature: (ctx, **kwargs). ctx carries "resources", "settings", "sms_sender",
+# "demo_sms_sender" and "photo_store" (and "now" in tests).
 
 
 async def import_orders(ctx: dict[str, Any], *, org_id: str, job_id: str) -> None:
@@ -102,11 +103,18 @@ async def send_delivery_codes(ctx: dict[str, Any], *, org_id: str, route_id: str
     )  # fmt: skip
 
 
+async def purge_pod_photos(ctx: dict[str, Any]) -> None:
+    """Daily (worker cron): delete delivery photos past each org's retention, and stale codes."""
+    resources: Resources = ctx["resources"]
+    await purge_expired(resources.sessions, ctx["photo_store"], now=ctx.get("now", utc_now)())
+
+
 JOBS: dict[str, Callable[..., Awaitable[None]]] = {
     "import_orders": import_orders,
     "purge_import": purge_import,
     "optimize_plan": optimize_plan,
     "send_delivery_codes": send_delivery_codes,
+    "purge_pod_photos": purge_pod_photos,
 }
 
 

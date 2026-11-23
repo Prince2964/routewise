@@ -53,7 +53,7 @@ def create_app(
         if isinstance(queue, InlineQueue):
             queue.bind(
                 resources, settings, sms_sender=app.state.sms_sender,
-                demo_sms_sender=app.state.demo_sms_sender,
+                demo_sms_sender=app.state.demo_sms_sender, photo_store=app.state.photo_store,
             )  # fmt: skip
         app.state.jobs = queue
         app.state.ready_checks = (

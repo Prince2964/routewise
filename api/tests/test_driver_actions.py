@@ -564,7 +564,7 @@ def test_the_planner_shows_driver_progress(planner) -> None:  # noqa: F811
     assert (s1["status"], s1["failureReason"], s1["syncedLate"]) == ("failed", "refused", False)
     assert s1["completedAt"] is not None
     assert (s2["status"], s2["failureReason"]) == ("failed", "other")
-    assert "note" not in s2  # the driver's note isn't in the plan view
+    assert s2["note"]  # the driver's note on a failure is part of the POD (#16 PR 9)
     others = [r for r in detail["routesDetail"] if r["id"] != a["id"]]
     assert all(r["status"] == "planned" and r["done"] == 0 for r in others)
 

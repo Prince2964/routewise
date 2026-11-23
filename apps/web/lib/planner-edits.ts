@@ -85,6 +85,10 @@ export function applyMove(plan: PlanDetail, move: Move): PlanDetail {
       syncedLate: false,
       hasPhoto: false,
       codeStatus: null,
+      photoDeleted: false,
+      codAmountPaise: 0,
+      codCollectedPaise: null,
+      note: null,
     };
     unserved = unserved.filter((x) => x.orderId !== move.orderId);
   }
