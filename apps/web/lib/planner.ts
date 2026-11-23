@@ -251,11 +251,13 @@ export type StopOutcome = {
   /** "14:05" (India time), when it was recorded. */
   time: string | null;
   syncedLate: boolean;
+  /** The driver's delivery photo, opened through /api/pod-photo/{stopId} (#16). */
+  photoUrl: string | null;
 };
 
 /** What happened at a stop, or null while it's still to do. */
 export function stopOutcome(
-  stop: Pick<RouteStop, "status" | "completedAt" | "failureReason" | "syncedLate">,
+  stop: Pick<RouteStop, "id" | "status" | "completedAt" | "failureReason" | "syncedLate" | "hasPhoto">,
 ): StopOutcome | null {
   if (stop.status !== "delivered" && stop.status !== "failed" && stop.status !== "skipped") return null;
   const label = stop.status === "delivered" ? "Delivered" : stop.status === "failed" ? "Failed" : "Skipped";
@@ -265,6 +267,7 @@ export function stopOutcome(
     reason: stop.status === "failed" && stop.failureReason ? FAILURE_REASON_LABELS[stop.failureReason] : null,
     time: stop.completedAt ? timeIST(stop.completedAt) : null,
     syncedLate: stop.syncedLate,
+    photoUrl: stop.hasPhoto ? `/api/pod-photo/${stop.id}` : null,
   };
 }
 

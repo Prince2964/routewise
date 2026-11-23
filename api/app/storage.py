@@ -66,6 +66,10 @@ class PhotoStore(Protocol):
         """The object's size and type, or None if there's no such object."""
         ...
 
+    def presign_get(self, key: str, *, ttl_s: int) -> str:
+        """A link that shows the photo for `ttl_s` (the console's photo link)."""
+        ...
+
 
 class S3PhotoStore:
     def __init__(self, settings: Settings) -> None:
@@ -123,6 +127,11 @@ class S3PhotoStore:
     async def stat(self, key: str) -> StoredObject | None:
         return await asyncio.to_thread(self._head, key)
 
+    def presign_get(self, key: str, *, ttl_s: int) -> str:
+        return self._public.generate_presigned_url(
+            "get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=ttl_s
+        )
+
     def ensure_bucket(self) -> bool:
         """Create the bucket if it doesn't exist (dev and CI; `app.cli storage-bootstrap`).
         True if it was created."""
@@ -153,6 +162,9 @@ class FakePhotoStore:
 
     def put(self, key: str, size: int = 200_000, content_type: str | None = JPEG) -> None:
         self.objects[key] = StoredObject(size, content_type)
+
+    def presign_get(self, key: str, *, ttl_s: int) -> str:
+        return f"http://fake-store/pod/{key}?ttl={ttl_s}"
 
     async def stat(self, key: str) -> StoredObject | None:
         if self.down:

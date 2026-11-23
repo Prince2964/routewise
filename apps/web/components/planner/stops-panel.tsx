@@ -5,7 +5,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import type { PlanRoute, RouteStop } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
-import { ArrowUpDown, Check, Clock, GripVertical, Lock, MoreVertical, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, Camera, Check, Clock, GripVertical, Lock, MoreVertical, TriangleAlert, X } from "lucide-react";
 import { Fragment } from "react";
 
 import { FloatingPanel } from "@/components/rw/floating-panel";
@@ -224,6 +224,19 @@ function Outcome({ stop, indent }: { stop: RouteStop; indent: string }) {
         {o.reason ? <span className="font-normal">· {o.reason}</span> : null}
         {o.time ? <span className="font-normal">· {o.time}</span> : null}
       </span>
+      {o.photoUrl ? (
+        <a
+          href={o.photoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 rounded px-1 py-px font-semibold text-brand underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          aria-label={`Delivery photo, stop ${stop.sequence} (opens in a new tab)`}
+          data-testid="stop-photo"
+        >
+          <Camera aria-hidden className="size-3" />
+          Photo
+        </a>
+      ) : null}
       {o.syncedLate ? (
         <span
           className="inline-flex items-center gap-1 rounded bg-status-delayed-bg px-1.5 py-px font-semibold text-status-delayed"

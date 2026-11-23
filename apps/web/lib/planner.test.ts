@@ -41,6 +41,7 @@ function stop(i: number, window: [number, number] | null = null): RouteStop {
     completedAt: null,
     failureReason: null,
     syncedLate: false,
+    hasPhoto: false,
   };
 }
 

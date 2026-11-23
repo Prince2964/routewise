@@ -24,6 +24,14 @@
         {
           "locationWhenInUsePermission": "RouteWise records where each delivery update happens, so your dispatcher can see it. It never tracks you in the background."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "RouteWise uses the camera to take a photo of each delivery.",
+          "photosPermission": false,
+          "microphonePermission": false
+        }
       ]
     ],
     "experiments": {

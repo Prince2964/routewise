@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -77,6 +77,7 @@ from app.schemas import (
     PlanVersionIn,
     PlanViolations,
     PlanWarning,
+    PodPhotoLink,
     PublishIn,
     RouteDriverIn,
     RouteStopOut,
@@ -239,6 +240,28 @@ async def list_plans(
     return [await _summary(session, p) for p in plans]
 
 
+PHOTO_LINK_TTL_S = 5 * 60
+
+
+@router.get(
+    "/stops/{stop_id}/photo",
+    response_model=PodPhotoLink,
+    summary="A short-lived link to a stop's delivery photo",
+    responses={404: {"description": "not_found: no such stop, or no photo"}},
+)
+async def stop_photo(
+    stop_id: uuid.UUID, claims: Console, session: TenantSession, request: Request
+) -> PodPhotoLink:
+    key = await session.scalar(
+        select(Pod.photo_key).where(Pod.org_id == claims.org_id, Pod.route_stop_id == stop_id)
+    )
+    if key is None:
+        raise AppError("this stop has no photo", code="not_found", status_code=404)
+    now = request.app.state.clock()
+    url = request.app.state.photo_store.presign_get(key, ttl_s=PHOTO_LINK_TTL_S)
+    return PodPhotoLink(url=url, expires_at=now + timedelta(seconds=PHOTO_LINK_TTL_S))
+
+
 @router.get("/plans/{plan_id}", response_model=PlanDetail)
 async def get_plan(plan_id: uuid.UUID, claims: Console, session: TenantSession) -> PlanDetail:
     return await _detail(session, await _plan(session, claims.org_id, plan_id), claims.user_id)
@@ -256,7 +279,10 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
     grace = summary.late_grace_minutes
     g = cast(Address.location, Geometry)
     stop_rows = await s.execute(
-        select(RouteStop, Order, Address.raw_text, func.ST_Y(g), func.ST_X(g), Pod.synced_late)
+        select(
+            RouteStop, Order, Address.raw_text, func.ST_Y(g), func.ST_X(g), Pod.synced_late,
+            Pod.photo_key.is_not(None),
+        )
         .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
         .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id))
         .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
@@ -268,7 +294,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
     stops: dict[uuid.UUID, list[RouteStopOut]] = {}
     loads: dict[uuid.UUID, int] = {}
     done: dict[uuid.UUID, int] = {}
-    for st, o, text_, lat, lng, synced_late in stop_rows:
+    for st, o, text_, lat, lng, synced_late, has_photo in stop_rows:
         late = (
             max(0, st.planned_arrival_s - o.time_window_end_s)
             if st.planned_arrival_s is not None and o.time_window_end_s is not None
@@ -284,6 +310,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 demand=o.demand, late_s=late, lateness=_lateness(late, grace),
                 status=st.status, completed_at=st.completed_at,
                 failure_reason=st.failure_reason, synced_late=bool(synced_late),
+                has_photo=bool(has_photo),
             )
         )  # fmt: skip
         loads[st.route_id] = loads.get(st.route_id, 0) + o.demand

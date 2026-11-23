@@ -2,12 +2,18 @@
  * The route as the driver should see it: the server's last answer, with what the phone has
  * done since applied on top (not sent yet, or sent but not in a fresh answer yet). Pure.
  */
-import type { DriverRoute, DriverStop, FailureReason } from "@routewise/shared";
+import type { CompleteStopRequest, DriverRoute, DriverStop, FailureReason, StopOutcome } from "@routewise/shared";
 
 import type { OutboxAction } from "./outbox";
 
 /** An action the server accepted, kept on screen until a fresh answer shows it. */
-export type Confirmed = { kind: OutboxAction["kind"]; routeId: string; stopId: string | null };
+export type Confirmed = {
+  kind: OutboxAction["kind"];
+  /** For a stop: delivered or failed. */
+  outcome?: StopOutcome | null;
+  routeId: string;
+  stopId: string | null;
+};
 
 export type StopSync = "waiting" | "needs_attention";
 
@@ -54,12 +60,12 @@ export function overlay(
     const waiting = pending.find((a) => a.status === "queued");
     if (attention) view.stopSync.set(stop.id, "needs_attention");
     else if (waiting) view.stopSync.set(stop.id, "waiting");
-    const done = waiting ?? (ours.some((c) => c.kind === "complete_stop" && c.stopId === stop.id) ? true : null);
-    if (!done || DONE.has(stop.status)) return stop;
-    if (waiting && "failureReason" in waiting.body && waiting.body.failureReason) {
-      view.failureReasons.set(stop.id, waiting.body.failureReason);
-    }
-    return { ...stop, status: "failed" };
+    const sent = ours.find((c) => c.kind === "complete_stop" && c.stopId === stop.id);
+    const body = (waiting ?? attention)?.body as CompleteStopRequest | undefined;
+    if (!(waiting || sent) || DONE.has(stop.status)) return stop;
+    const outcome: StopOutcome = (waiting ? body?.outcome : sent?.outcome) ?? "failed";
+    if (waiting && body?.failureReason) view.failureReasons.set(stop.id, body.failureReason);
+    return { ...stop, status: outcome };
   });
   view.route = { ...route, status, startedAt, stops };
   return view;

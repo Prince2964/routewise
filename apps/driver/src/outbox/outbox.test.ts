@@ -1,5 +1,5 @@
 import { backoffMs, Outbox, type NewAction, type OutboxAction, type SendResult } from "./outbox";
-import { memoryOutboxStore, OUTBOX_SCHEMA, sqliteOutboxStore, type OutboxDb } from "./store";
+import { memoryOutboxStore, OUTBOX_MIGRATIONS, OUTBOX_SCHEMA, sqliteOutboxStore, type OutboxDb } from "./store";
 
 const USER = "u2";
 
@@ -216,7 +216,7 @@ test("idle: nothing sent and no timers while empty, or while waiting on attentio
 test("only the signed-in driver's actions", async () => {
   const { outbox, store, sentIds } = setup();
   await store.add({ ...failed("stop-1"), userId: "someone-else", status: "queued", attempts: 0,
-    nextAttemptAt: 0, error: null, serverStatus: null, createdAt: 0 }); // prettier-ignore
+    nextAttemptAt: 0, error: null, serverStatus: null, createdAt: 0, photo: null }); // prettier-ignore
   await outbox.load(USER);
   await outbox.retryNow();
   await settle();
@@ -232,8 +232,8 @@ test("the SQLite store: schema once, rows round-trip in order, updates bind para
     runAsync: async (sql, ...params) => {
       calls.push({ sql, params });
       if (sql.startsWith("INSERT")) {
-        const [id, user_id, kind, route_id, stop_id, body, status, attempts, next_attempt_at, error, server_status, created_at] = params; // prettier-ignore
-        table.push({ seq: table.length + 1, id, user_id, kind, route_id, stop_id, body, status, attempts, next_attempt_at, error, server_status, created_at }); // prettier-ignore
+        const [id, user_id, kind, route_id, stop_id, body, status, attempts, next_attempt_at, error, server_status, created_at, photo] = params; // prettier-ignore
+        table.push({ seq: table.length + 1, id, user_id, kind, route_id, stop_id, body, status, attempts, next_attempt_at, error, server_status, created_at, photo }); // prettier-ignore
       }
       return { lastInsertRowId: table.length };
     },
@@ -241,14 +241,39 @@ test("the SQLite store: schema once, rows round-trip in order, updates bind para
   };
   const store = sqliteOutboxStore(async () => db);
   const a = failed("stop-1");
-  const saved = await store.add({ ...a, status: "queued", attempts: 0, nextAttemptAt: 0, error: null, serverStatus: null, createdAt: 5 }); // prettier-ignore
+  const photo = { uri: "file:///data/pod/1.jpg", key: null };
+  const saved = await store.add({ ...a, status: "queued", attempts: 0, nextAttemptAt: 0, error: null, serverStatus: null, createdAt: 5, photo }); // prettier-ignore
   expect(saved.seq).toBe(1);
   const [back] = await store.all(USER);
-  expect(back).toMatchObject({ id: a.id, stopId: "stop-1", body: a.body, status: "queued" });
+  expect(back).toMatchObject({ id: a.id, stopId: "stop-1", body: a.body, status: "queued", photo });
   await store.update(a.id, { attempts: 2, nextAttemptAt: 99, error: "network" });
   expect(calls.filter((c) => c.sql === OUTBOX_SCHEMA)).toHaveLength(1);
+  // The photo column is added to tables made by earlier versions (an error if it's there: ignored).
+  expect(calls.filter((c) => OUTBOX_MIGRATIONS.includes(c.sql))).toHaveLength(1);
   expect(calls.at(-1)).toEqual({
     sql: "UPDATE outbox SET attempts = ?, next_attempt_at = ?, error = ? WHERE id = ?",
     params: [2, 99, "network", a.id],
   });
+  await store.update(a.id, { photo: { uri: photo.uri, key: "pod/k.jpg" } });
+  expect(calls.at(-1)).toEqual({
+    sql: "UPDATE outbox SET photo = ? WHERE id = ?",
+    params: [JSON.stringify({ uri: photo.uri, key: "pod/k.jpg" }), a.id],
+  });
+});
+
+test("an action leaving the outbox (sent or discarded) is reported, for deleting its photo", async () => {
+  const removed: string[] = [];
+  const store = memoryOutboxStore();
+  const outbox = new Outbox({
+    store,
+    send: async (a) => (a.stopId === "stop-1" ? { kind: "ok", body: {} } : { kind: "rejected", code: "not_found" }),
+    onRemoved: (a) => removed.push(a.id),
+  });
+  await outbox.load(USER);
+  const sent = await outbox.enqueue({ ...failed("stop-1"), photo: { uri: "file:///a.jpg", key: null } });
+  const refused = await outbox.enqueue(failed("stop-2"));
+  await settle();
+  expect(removed).toEqual([sent.id]);
+  await outbox.discard(refused.id);
+  expect(removed).toEqual([sent.id, refused.id]);
 });

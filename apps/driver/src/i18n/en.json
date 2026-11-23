@@ -139,7 +139,9 @@
       "not_found": "it's no longer your stop",
       "client_action_conflict": "it was sent twice in a different way",
       "validation_error": "something in it wasn't accepted",
-      "unknown": "it was refused ({{code}})"
+      "unknown": "it was refused ({{code}})",
+      "photo_lost": "the delivery photo is no longer on the phone; record the delivery again",
+      "upload_refused": "the photo upload was refused"
     }
   },
   "status_lower": {
@@ -148,5 +150,24 @@
     "skipped": "skipped",
     "pending": "to do",
     "arrived": "arrived"
+  },
+  "delivered": {
+    "button": "Delivered",
+    "title": "Delivered",
+    "photoLabel": "Photo of the delivery",
+    "takePhoto": "Take photo",
+    "retake": "Retake photo",
+    "photoNeeded": "Take a photo of the delivery first",
+    "cameraDenied": "RouteWise needs the camera for delivery photos. Allow it in Settings.",
+    "openSettings": "Open Settings",
+    "cameraFailed": "Couldn't take the photo. Try again.",
+    "cashLabel": "Cash collected (₹)",
+    "cashDue": "Due: {{amount}}",
+    "cashNeeded": "Enter the cash you collected",
+    "cashInvalid": "Enter an amount like 499 or 499.50",
+    "cashDiffers": "That's not the {{amount}} due. Dispatch will see the difference.",
+    "submit": "Record delivery",
+    "saving": "Saving…",
+    "recorded": "Recorded as delivered"
   }
 }

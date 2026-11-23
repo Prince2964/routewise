@@ -139,7 +139,9 @@
       "not_found": "यह अब आपका स्टॉप नहीं है",
       "client_action_conflict": "यह दो बार अलग तरह से भेजा गया",
       "validation_error": "इसमें कुछ स्वीकार नहीं हुआ",
-      "unknown": "मना कर दिया गया ({{code}})"
+      "unknown": "मना कर दिया गया ({{code}})",
+      "photo_lost": "डिलीवरी की फ़ोटो फ़ोन पर नहीं रही; डिलीवरी फिर से दर्ज करें",
+      "upload_refused": "फ़ोटो अपलोड स्वीकार नहीं हुआ"
     }
   },
   "status_lower": {
@@ -148,5 +150,24 @@
     "skipped": "छोड़ा गया",
     "pending": "बाकी",
     "arrived": "पहुँच गए"
+  },
+  "delivered": {
+    "button": "डिलीवर हो गया",
+    "title": "डिलीवर हो गया",
+    "photoLabel": "डिलीवरी की फ़ोटो",
+    "takePhoto": "फ़ोटो लें",
+    "retake": "फ़ोटो दोबारा लें",
+    "photoNeeded": "पहले डिलीवरी की फ़ोटो लें",
+    "cameraDenied": "डिलीवरी की फ़ोटो के लिए RouteWise को कैमरा चाहिए। Settings में इसकी अनुमति दें।",
+    "openSettings": "Settings खोलें",
+    "cameraFailed": "फ़ोटो नहीं ली जा सकी। फिर से कोशिश करें।",
+    "cashLabel": "लिया गया कैश (₹)",
+    "cashDue": "लेना है: {{amount}}",
+    "cashNeeded": "जितना कैश लिया, वह लिखें",
+    "cashInvalid": "रकम ऐसे लिखें: 499 या 499.50",
+    "cashDiffers": "यह {{amount}} से अलग है। डिस्पैच को यह फ़र्क़ दिखेगा।",
+    "submit": "डिलीवरी दर्ज करें",
+    "saving": "सेव हो रहा है…",
+    "recorded": "डिलीवर दर्ज हुआ"
   }
 }

@@ -66,6 +66,11 @@ Guidance for Claude Code when working in this repo.
     in order with a client UUID; network/5xx/429 retry with backoff, other refusals "need
     attention" and block only that stop (or route). Sign-out is blocked while anything is
     unsent. Location (`src/location.ts`) waits at most 3 s and never blocks an action.
+    Delivered (`DeliveredScreen`): the photo (`src/photos.ts`: camera, ~1280px JPEG under 1 MB,
+    kept in the app's document directory, never the cache) is on the action (`photo`), and
+    `deliver.ts` uploads it (presigned POST) before completing; `photo_missing` re-uploads. The
+    photo is deleted when the action leaves the outbox (server accepted, or discarded). The
+    console opens it via `/api/pod-photo/{stopId}` (a 5-minute link from `GET /v1/stops/{id}/photo`).
   - **Tests:** jest-expo + React Native Testing Library 14, whose `render`, `fireEvent` and
     `act` are async (always `await` them). Screen tests use `src/today/testing.tsx` (real
     providers over a fake API). `pnpm --filter @routewise/driver test`; runs in CI.

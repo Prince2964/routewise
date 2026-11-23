@@ -612,6 +612,8 @@ class RouteStopOut(ApiModel):
     completed_at: datetime | None = None
     failure_reason: FailureReason | None = None
     synced_late: bool = False  # the phone sent it over an hour after it happened
+    # A delivery photo (#16): GET /v1/stops/{id}/photo gives a short-lived link to it.
+    has_photo: bool = False
 
 
 class PlanRouteOut(ApiModel):
@@ -816,6 +818,13 @@ class PhotoUpload(ApiModel):
     fields: dict[str, str]
     expires_at: datetime
     max_bytes: int
+
+
+class PodPhotoLink(ApiModel):
+    """GET /v1/stops/{id}/photo: the delivery photo, viewable at `url` until `expiresAt`."""
+
+    url: str
+    expires_at: datetime
 
 
 class StopCompleted(ApiModel):

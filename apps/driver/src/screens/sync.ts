@@ -11,6 +11,8 @@ const KNOWN = new Set([
   "not_found",
   "client_action_conflict",
   "validation_error",
+  "photo_lost",
+  "upload_refused",
 ]);
 
 /** Why an update couldn't be sent, in the driver's language. */

@@ -36,6 +36,7 @@ function stop(i: number, over: Partial<RouteStop> = {}): RouteStop {
     completedAt: null,
     failureReason: null,
     syncedLate: false,
+    hasPhoto: false,
     ...over,
   };
 }
@@ -121,12 +122,17 @@ describe("display maths", () => {
       reason: "Customer refused",
       time: "14:05",
       syncedLate: false,
+      photoUrl: null,
     });
     expect(stopOutcome(suresh.stops[1])).toMatchObject({ reason: "Other reason", time: "14:40", syncedLate: true });
     expect(stopOutcome(stop(3, { status: "delivered", completedAt: "2026-11-22T06:00:00Z" }))).toMatchObject({
       label: "Delivered",
       reason: null,
       time: "11:30",
+    });
+    expect(stopOutcome(stop(4, { status: "delivered", completedAt: "2026-11-22T06:00:00Z", hasPhoto: true }))).toMatchObject({
+      label: "Delivered",
+      photoUrl: "/api/pod-photo/s-4",
     });
     expect(timeIST("2026-11-21T18:45:00Z")).toBe("00:15");
   });
@@ -238,5 +244,25 @@ describe("the editor shows fresh driver progress", () => {
     rerender({ p: refreshed });
     expect(result.current.plan?.routesDetail[0].status).toBe("in_progress");
     expect(result.current.plan?.started).toBe(true);
+  });
+
+  it("a delivery shows ✓ Delivered and a link to its photo", () => {
+    const r = {
+      ...suresh,
+      stops: suresh.stops.map((x, i) =>
+        i === 2 ? { ...x, status: "delivered" as const, completedAt: "2026-11-22T09:30:00Z", hasPhoto: true } : x,
+      ),
+    };
+    render(
+      <DndContext>
+        <StopsPanel n={1} route={r} routes={numberRoutes([r])} editable={false} dropAt={null} onMove={() => {}} onClose={() => {}} />
+      </DndContext>,
+    );
+    const delivered = screen.getAllByTestId("stop-outcome")[2];
+    expect(delivered).toHaveTextContent(/^Delivered· 15:00/);
+    const link = within(delivered).getByRole("link", { name: "Delivery photo, stop 3 (opens in a new tab)" });
+    expect(link).toHaveAttribute("href", "/api/pod-photo/s-3");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(within(screen.getAllByTestId("stop-outcome")[0]).queryByTestId("stop-photo")).toBeNull();
   });
 });
