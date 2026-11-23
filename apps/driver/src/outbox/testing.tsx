@@ -26,6 +26,11 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
     /** The next write gets this error instead (then normal again). */
     refuseNext: null as null | { status: number; code: string; details?: unknown[] },
     calls: [] as Call[],
+    /** Object storage: the keys uploaded to it (the phone's photos, by key). */
+    stored: new Map<string, string>(),
+    keys: 0,
+    /** Object storage is unreachable (uploads throw). */
+    storageDown: false,
   };
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -57,21 +62,47 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
       }
       return json(200, { routeId: start[1], status: "in_progress", startedAt: state.route.startedAt, syncedLate: false });
     }
+    const upload = /^\/v1\/driver\/stops\/([^/]+)\/photo-upload$/.exec(path);
+    if (upload && method === "POST") {
+      const key = `pod/org/${upload[1]}/${++state.keys}.jpg`;
+      return json(200, { key, url: "http://s3.test/routewise-pod", fields: { key }, expiresAt: "2026-11-22T04:22:00Z", maxBytes: 1048576 });
+    }
     const complete = /^\/v1\/driver\/stops\/([^/]+)\/complete$/.exec(path);
     if (complete && method === "POST") {
       const stop = state.route.stops.find((s) => s.id === complete[1]);
       if (!stop) return json(404, { error: { code: "not_found", message: "x", requestId: null } });
-      stop.status = "failed";
+      const outcome = body?.outcome === "delivered" ? "delivered" : "failed";
+      if (outcome === "delivered" && !state.stored.has(String(body?.photoKey))) {
+        return json(409, { error: { code: "photo_missing", message: "x", requestId: null } });
+      }
+      stop.status = outcome;
       stop.completedAt = String(body?.capturedAt);
       state.version++;
-      return json(200, { stopId: stop.id, status: "failed", completedAt: stop.completedAt, failureReason: body?.failureReason, syncedLate: false });
+      return json(200, { stopId: stop.id, status: outcome, completedAt: stop.completedAt, failureReason: body?.failureReason ?? null, syncedLate: false });
     }
     if (path === "/v1/auth/logout") return new Response(null, { status: 204 });
     return json(404, { error: { code: "not_found", message: "x", requestId: null } });
   }) as unknown as typeof fetch;
 
+  /** The phone's side of photos: files on the phone, uploads to the fake storage. */
+  const photos = {
+    onPhone: new Set<string>(),
+    deleted: [] as string[],
+    upload: jest.fn(async (uri: string, up: { key: string }) => {
+      if (state.mode === "offline" || state.storageDown) throw new TypeError("Network request failed");
+      state.stored.set(up.key, uri);
+      return 204;
+    }),
+    exists: (uri: string) => photos.onPhone.has(uri),
+    remove: (uri: string) => {
+      photos.onPhone.delete(uri);
+      photos.deleted.push(uri);
+    },
+  };
+
   return {
     state,
+    photos,
     fetchImpl,
     writes: () => state.calls.filter((c) => c.method === "POST" && !c.path.startsWith("/v1/auth")),
   };
@@ -140,7 +171,7 @@ export async function renderOnPhone(
     >
       <AuthProvider tokens={tokens()} baseUrl="http://api.test" fetchImpl={server.fetchImpl} forgetLocalData={async () => undefined}>
         <TodayProvider cache={phone.cache}>
-          <OutboxProvider deps={{ store, uuid, locate, askLocation }}>{ui}</OutboxProvider>
+          <OutboxProvider deps={{ store, uuid, locate, askLocation, photos: server.photos }}>{ui}</OutboxProvider>
         </TodayProvider>
       </AuthProvider>
     </SafeAreaProvider>,

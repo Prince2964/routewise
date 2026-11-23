@@ -80,17 +80,22 @@ The phone and the PC must be on the same Wi-Fi network. Install **Expo Go** from
 2. **Make the Wi-Fi network Private:** Settings > Network & internet > Wi-Fi > *your network* >
    Network profile type > Private network. Or, in an admin PowerShell:
    `Set-NetConnectionProfile -InterfaceAlias Wi-Fi -NetworkCategory Private`.
-3. **Open ports 8081 (Expo) and 8000 (API)**, private networks only (admin PowerShell, once):
+3. **Open ports 8081 (Expo), 8000 (API) and 8333 (photo storage)**, private networks only
+   (admin PowerShell, once):
 
    ```powershell
    New-NetFirewallRule -DisplayName "RouteWise Expo 8081" -Direction Inbound -Protocol TCP -LocalPort 8081 -Action Allow -Profile Private
    New-NetFirewallRule -DisplayName "RouteWise API 8000"  -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private
+   New-NetFirewallRule -DisplayName "RouteWise S3 8333"   -Direction Inbound -Protocol TCP -LocalPort 8333 -Action Allow -Profile Private
    ```
 
 4. **Run the API on all interfaces** (in `api/`, with `pnpm infra:up` running):
    `python -m app --host 0.0.0.0`. Check it from the phone's browser: `http://<IP>:8000/health`.
 5. **Point the app at it:** in `apps/driver/.env` (copy `.env.example`), set
-   `EXPO_PUBLIC_API_URL=http://<IP>:8000`.
+   `EXPO_PUBLIC_API_URL=http://<IP>:8000`. Delivery photos go from the phone straight to photo
+   storage, so also set `S3_PUBLIC_URL=http://<IP>:8333` in the **root** `.env` (the API reads
+   it) and restart the API. Create the photo bucket once: `python -m app.cli storage-bootstrap`
+   in `api/`.
 6. **Start Expo:** `pnpm --filter @routewise/driver dev`, then scan the QR code with Expo Go.
    Restart Expo after changing `.env` (press `r` isn't enough: stop and start it).
 7. **Sign in as a demo driver:** run `python -m app.cli seed-demo` once, then enter

@@ -1,8 +1,7 @@
 /**
  * One stop (#15): who, where, when, how much cash, and the two actions a driver needs on the
- * road: Navigate (Google Maps, turn by turn) and Call customer. "Couldn't deliver" (#16) opens
- * the failed-delivery form once the route has started. Delivered and proof of delivery come
- * with #16 PR 7.
+ * road: Navigate (Google Maps, turn by turn) and Call customer. Once the route has started,
+ * "Delivered" (photo, cash) and "Couldn't deliver" (a reason) record the outcome (#16).
  */
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState } from "react";
@@ -19,11 +18,14 @@ export function StopScreen({
   stopId,
   onBack,
   onFail,
+  onDeliver,
 }: {
   stopId: string;
   onBack: () => void;
   /** Open the failed-delivery form. */
   onFail?: () => void;
+  /** Open the delivered form (photo, cash). */
+  onDeliver?: () => void;
 }) {
   const { t } = useTranslation();
   const view = useRouteView();
@@ -95,6 +97,24 @@ export function StopScreen({
 
       {outbox && onFail && !isDone(stop) ? (
         <>
+          {onDeliver ? (
+            <Pressable
+              testID="delivered"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: route.status !== "in_progress" }}
+              disabled={route.status !== "in_progress"}
+              onPress={onDeliver}
+              style={({ pressed }) => [
+                styles.primary,
+                styles.deliver,
+                route.status !== "in_progress" && styles.disabledSolid,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="checkmark-circle" size={24} color={colors.onBrand} />
+              <Text style={styles.primaryText}>{t("delivered.button")}</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             testID="couldnt-deliver"
             accessibilityRole="button"
@@ -127,6 +147,13 @@ export function StopScreen({
             <Text style={styles.meta} testID="start-first">{t("failed.startFirst")}</Text>
           ) : null}
         </>
+      ) : null}
+
+      {stop.status === "delivered" ? (
+        <Text style={styles.meta} testID="delivered-recorded">
+          {t("delivered.recorded")}
+          {view.stopSync.get(stop.id) === "waiting" ? ` · ${t("sync.chip")}` : ""}
+        </Text>
       ) : null}
 
       {stop.status === "failed" && view.failureReasons.get(stop.id) ? (
@@ -213,5 +240,7 @@ const styles = StyleSheet.create({
   missing: { alignItems: "center", justifyContent: "center", padding: 24, gap: 16 },
   fail: { borderColor: colors.error },
   disabled: { borderColor: colors.border },
+  deliver: { backgroundColor: colors.success },
+  disabledSolid: { backgroundColor: colors.textMuted },
   missingText: { fontSize: 18, color: colors.text, textAlign: "center" },
 });

@@ -605,6 +605,8 @@ export type RouteStop = {
   failureReason: FailureReason | null;
   /** The phone sent it over an hour after it happened. */
   syncedLate: boolean;
+  /** A delivery photo (#16): the console opens it through /api/pod-photo/{stopId}. */
+  hasPhoto: boolean;
 };
 
 export type PlanRoute = {
@@ -707,6 +709,9 @@ export type CompleteStopRequest = {
   capturedAt?: string | null;
   location?: LatLng | null;
 };
+
+/** GET /v1/stops/{id}/photo (console): the delivery photo, viewable at `url` until `expiresAt`. */
+export type PodPhotoLink = { url: string; expiresAt: string };
 
 /**
  * POST /v1/driver/stops/{id}/photo-upload: a multipart/form-data POST to `url` with `fields`,

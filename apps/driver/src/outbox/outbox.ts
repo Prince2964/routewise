@@ -11,12 +11,18 @@
  *   the same stop (or, for a refused Start, the whole route); other stops keep sending.
  * - Nothing runs while there's nothing to send: no polling, no timers.
  *
+ * - A delivery carries a photo kept in the app's storage (`photo.uri`) until the server has the
+ *   delivery; `photo.key` is set once it's uploaded (see deliver.ts).
+ *
  * Pure TypeScript over a `OutboxStore` (SQLite on the phone, memory in tests) and a `send`
  * function, so it can be tested with fake timers.
  */
 import type { CompleteStopRequest, StartRouteRequest } from "@routewise/shared";
 
 export type ActionKind = "start_route" | "complete_stop";
+
+/** A delivery photo on the phone; `key` once it's in object storage. */
+export type LocalPhoto = { uri: string; key: string | null };
 
 export type OutboxAction = {
   /** The clientActionId. */
@@ -28,6 +34,7 @@ export type OutboxAction = {
   routeId: string;
   stopId: string | null;
   body: StartRouteRequest | CompleteStopRequest;
+  photo: LocalPhoto | null;
   status: "queued" | "needs_attention";
   attempts: number;
   /** Phone clock, ms. 0: as soon as possible. */
@@ -39,7 +46,9 @@ export type OutboxAction = {
   createdAt: number;
 };
 
-export type NewAction = Pick<OutboxAction, "id" | "userId" | "kind" | "routeId" | "stopId" | "body">;
+export type NewAction = Pick<OutboxAction, "id" | "userId" | "kind" | "routeId" | "stopId" | "body"> & {
+  photo?: LocalPhoto | null;
+};
 
 export interface OutboxStore {
   all(userId: string): Promise<OutboxAction[]>;
@@ -73,6 +82,8 @@ export type OutboxOptions = {
   onChange?: (actions: OutboxAction[]) => void;
   /** After a run that sent at least one action (refresh today's route). */
   onSent?: (sent: { action: OutboxAction; body: unknown }[]) => void;
+  /** An action left the outbox (the server has it, or the driver discarded it): delete its photo. */
+  onRemoved?: (action: OutboxAction) => void;
 };
 
 function blockKey(a: Pick<OutboxAction, "kind" | "routeId" | "stopId">): string {
@@ -107,6 +118,7 @@ export class Outbox {
   async enqueue(input: NewAction): Promise<OutboxAction> {
     const action = await this.opts.store.add({
       ...input,
+      photo: input.photo ?? null,
       status: "queued",
       attempts: 0,
       nextAttemptAt: 0,
@@ -121,7 +133,9 @@ export class Outbox {
 
   /** Drop an action that needs attention (the driver read why). */
   async discard(id: string): Promise<void> {
+    const action = this.actions.find((a) => a.id === id);
     await this.opts.store.remove(id);
+    if (action) this.opts.onRemoved?.(action);
     await this.reload();
     void this.flush();
   }
@@ -166,6 +180,7 @@ export class Outbox {
         if (result.kind === "ok") {
           await this.opts.store.remove(next.id);
           sent.push({ action: next, body: result.body });
+          this.opts.onRemoved?.(next);
         } else if (result.kind === "retry") {
           const attempts = next.attempts + 1;
           await this.opts.store.update(next.id, {

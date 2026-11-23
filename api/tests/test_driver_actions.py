@@ -567,3 +567,37 @@ def test_the_planner_shows_driver_progress(planner) -> None:  # noqa: F811
     assert "note" not in s2  # the driver's note isn't in the plan view
     others = [r for r in detail["routesDetail"] if r["id"] != a["id"]]
     assert all(r["status"] == "planned" and r["done"] == 0 for r in others)
+
+    # A delivery with a photo: the plan says so (the link itself comes from /photo, on click).
+    third = uuid.UUID(route["stops"][2]["id"])
+    env.db.execute(
+        "UPDATE orders SET cod_amount_paise = 0 FROM route_stops s WHERE s.id = %s "
+        "AND orders.id = s.order_id",
+        (third,),
+    )
+    env.db.commit()
+    res = deliver(env, ravi, third, photoKey=photo(env, ravi, third))
+    assert res.status_code == 200, res.text
+    stops = next(r for r in api.get(f"/v1/plans/{p['id']}").json()["routesDetail"]
+                 if r["id"] == a["id"])["stops"]  # fmt: skip
+    assert [st["hasPhoto"] for st in stops[:3]] == [False, False, True]
+
+
+def test_the_console_gets_a_short_lived_link_to_the_photo(env, people, driver, started) -> None:
+    stop = started.stops[0]
+    set_cod(env, stop, 0)
+    key = photo(env, driver, stop)
+    assert deliver(env, driver, stop, photoKey=key).status_code == 200
+    console = signed_in(env, lambda: env.tokens(people.dispatcher))
+
+    res = env.get(f"/v1/stops/{stop}/photo", console)
+    assert res.status_code == 200, res.text
+    assert res.json()["url"] == f"http://fake-store/pod/{key}?ttl=300"
+    assert datetime.fromisoformat(res.json()["expiresAt"]) == env.clock() + timedelta(minutes=5)
+
+    no_photo = env.get(f"/v1/stops/{started.stops[1]}/photo", console)
+    assert no_photo.status_code == 404 and error_code(no_photo) == "not_found"
+    assert env.get(f"/v1/stops/{stop}/photo", driver).status_code == 403  # console only
+    other = seed(env.db)
+    theirs = signed_in(env, lambda: env.tokens(other.dispatcher))
+    assert env.get(f"/v1/stops/{stop}/photo", theirs).status_code == 404  # another org's

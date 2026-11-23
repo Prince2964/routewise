@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS outbox (
   created_at INTEGER NOT NULL
 );`;
 
+/** Columns added after the first release: added to an existing table on open. */
+export const OUTBOX_MIGRATIONS = ["ALTER TABLE outbox ADD COLUMN photo TEXT"];
+
 type Row = {
   seq: number;
   id: string;
@@ -43,6 +46,7 @@ type Row = {
   error: string | null;
   server_status: string | null;
   created_at: number;
+  photo: string | null;
 };
 
 const COLUMNS: Record<string, string> = {
@@ -51,13 +55,26 @@ const COLUMNS: Record<string, string> = {
   nextAttemptAt: "next_attempt_at",
   error: "error",
   serverStatus: "server_status",
+  photo: "photo",
 };
+
+function encode(key: string, value: unknown): string | number | null {
+  if (key === "photo") return value ? JSON.stringify(value) : null;
+  return (value as string | number | null) ?? null;
+}
 
 export function sqliteOutboxStore(open: () => Promise<OutboxDb>): OutboxStore {
   let db: Promise<OutboxDb> | null = null;
   const ready = () =>
     (db ??= open().then(async (d) => {
       await d.execAsync(OUTBOX_SCHEMA);
+      for (const sql of OUTBOX_MIGRATIONS) {
+        try {
+          await d.execAsync(sql);
+        } catch {
+          // already there ("duplicate column name")
+        }
+      }
       return d;
     })).catch((e) => {
       db = null;
@@ -83,12 +100,14 @@ export function sqliteOutboxStore(open: () => Promise<OutboxDb>): OutboxStore {
         error: r.error,
         serverStatus: r.server_status,
         createdAt: r.created_at,
+        photo: r.photo ? JSON.parse(r.photo) : null,
       }));
     },
     async add(a) {
       const res = await (await ready()).runAsync(
         "INSERT INTO outbox (id, user_id, kind, route_id, stop_id, body, status, attempts, " +
-          "next_attempt_at, error, server_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "next_attempt_at, error, server_status, created_at, photo) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         a.id,
         a.userId,
         a.kind,
@@ -101,6 +120,7 @@ export function sqliteOutboxStore(open: () => Promise<OutboxDb>): OutboxStore {
         a.error,
         a.serverStatus,
         a.createdAt,
+        encode("photo", a.photo),
       );
       return { ...a, seq: res.lastInsertRowId };
     },
@@ -110,7 +130,7 @@ export function sqliteOutboxStore(open: () => Promise<OutboxDb>): OutboxStore {
       for (const [key, column] of Object.entries(COLUMNS)) {
         if (key in patch) {
           sets.push(`${column} = ?`);
-          values.push((patch as Record<string, string | number | null>)[key] ?? null);
+          values.push(encode(key, (patch as Record<string, unknown>)[key]));
         }
       }
       if (!sets.length) return;

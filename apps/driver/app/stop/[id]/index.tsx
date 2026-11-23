@@ -16,6 +16,7 @@ export default function StopRoute() {
         stopId={id}
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
         onFail={() => router.push({ pathname: "/stop/[id]/failed", params: { id } })}
+        onDeliver={() => router.push({ pathname: "/stop/[id]/delivered", params: { id } })}
       />
     </>
   );
