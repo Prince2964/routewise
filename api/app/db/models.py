@@ -75,6 +75,9 @@ POD_OUTCOMES = ("delivered", "failed")
 # note. = FailureReason in packages/shared.
 FAILURE_REASONS = ("customer_not_available", "address_not_found", "refused", "other")
 DRIVER_ACTION_KINDS = ("start_route", "complete_stop")
+# The customer's delivery code on a delivery (#16): matched; sent but not matched (wrong, not
+# entered, or too many wrong tries); or never sent (no phone, or sending failed).
+CODE_STATUSES = ("verified", "unverified", "not_sent")
 # What happened to a plan, and who did it (#14). Edits and undos also drive undo.
 PLAN_EVENT_KINDS = ("edit", "undo", "optimize", "publish", "unpublish", "driver_change")
 
@@ -453,7 +456,7 @@ class Pod(IdMixin, TenantMixin, TimestampMixin, Base):
     outcome: Mapped[str] = mapped_column(Text)
     photo_key: Mapped[str | None] = mapped_column(Text)
     signature_key: Mapped[str | None] = mapped_column(Text)
-    otp_verified: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    code_status: Mapped[str | None] = mapped_column(Text)  # deliveries only: CODE_STATUSES
     failure_reason: Mapped[str | None] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
     cod_collected_paise: Mapped[int | None] = mapped_column(BigInteger)
@@ -481,7 +484,37 @@ class Pod(IdMixin, TenantMixin, TimestampMixin, Base):
         CheckConstraint(
             "cod_collected_paise IS NULL OR cod_collected_paise >= 0", name="cod_collected"
         ),
+        CheckConstraint(
+            f"code_status IS NULL OR code_status IN ({_quoted(CODE_STATUSES)})", name="code_status"
+        ),
+        CheckConstraint(
+            "(outcome = 'delivered') = (code_status IS NOT NULL)", name="code_status_on_delivery"
+        ),
         gist("pod", "location"),
+    )
+
+
+class DeliveryCode(IdMixin, TenantMixin, TimestampMixin, Base):
+    """The customer's delivery code for a stop (#16), made and texted when the route starts.
+    Only an HMAC of the code is kept (app/driver/codes.py), never the code: it reaches nobody
+    but the customer. `attempts` counts wrong tries (3 lock it); `sends` counts texts (the
+    first and the resends). Deleted when the stop gets its outcome."""
+
+    __tablename__ = "delivery_codes"
+
+    route_stop_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    code_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    sends: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("org_id", "route_stop_id"),
+        same_org_fk("route_stop_id", "route_stops", ondelete="CASCADE"),
+        CheckConstraint("attempts >= 0", name="attempts"),
+        CheckConstraint("sends >= 0", name="sends"),
+        CheckConstraint("length(code_hash) = 32", name="code_hash"),
+        Index("ix_delivery_codes_route_stop_id", "route_stop_id"),
     )
 
 

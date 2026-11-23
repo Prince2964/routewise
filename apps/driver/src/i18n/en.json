@@ -168,6 +168,24 @@
     "cashDiffers": "That's not the {{amount}} due. Dispatch will see the difference.",
     "submit": "Record delivery",
     "saving": "Saving…",
-    "recorded": "Recorded as delivered"
+    "recorded": "Recorded as delivered",
+    "codeLabel": "Customer's delivery code",
+    "codeHint": "Ask the customer for the 4-digit code we sent them by SMS.",
+    "codeNeeded": "Enter the customer's code, or tap \"Customer has no code\"",
+    "codeInvalid": "The code has 4 digits",
+    "codeWrong_one": "Code didn't match. 1 try left.",
+    "codeWrong_other": "Code didn't match. {{count}} tries left.",
+    "codeLocked": "Too many wrong codes. Record the delivery without it: dispatch will see it as not verified.",
+    "codeMatched": "Code matched",
+    "noCode": "Customer has no code",
+    "useCode": "Enter the code instead",
+    "noCodeWarning": "Dispatch will see this delivery as not verified.",
+    "resend": "Send the code again",
+    "resending": "Sending…",
+    "resent": "A new code was sent to the customer. The old one no longer works.",
+    "resendSoon": "The code was sent a moment ago. Try again in {{seconds}} s.",
+    "resendTooMany": "The code was already sent 3 times.",
+    "resendNoPhone": "There's no phone number for this customer, so there's no code.",
+    "resendFailed": "Couldn't send the code. Check your signal and try again."
   }
 }

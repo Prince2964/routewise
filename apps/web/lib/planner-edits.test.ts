@@ -37,6 +37,7 @@ function stop(id: string, demand = 2): RouteStop {
     failureReason: null,
     syncedLate: false,
     hasPhoto: false,
+    codeStatus: null,
   };
 }
 

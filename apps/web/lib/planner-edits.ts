@@ -84,6 +84,7 @@ export function applyMove(plan: PlanDetail, move: Move): PlanDetail {
       failureReason: null,
       syncedLate: false,
       hasPhoto: false,
+      codeStatus: null,
     };
     unserved = unserved.filter((x) => x.orderId !== move.orderId);
   }

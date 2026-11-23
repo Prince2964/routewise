@@ -590,6 +590,9 @@ RouteStatus = Literal["planned", "in_progress", "completed"]
 RouteStopStatus = Literal["pending", "arrived", "delivered", "failed", "skipped"]
 FailureReason = Literal["customer_not_available", "address_not_found", "refused", "other"]
 # FailureReason: why a delivery failed (#16); "other" needs a note.
+# CodeStatus: the customer's delivery code on a delivery (#16): matched; sent but not matched
+# (wrong, not entered, too many wrong tries); never sent (no phone, or the text failed).
+CodeStatus = Literal["verified", "unverified", "not_sent"]
 
 
 class RouteStopOut(ApiModel):
@@ -614,6 +617,7 @@ class RouteStopOut(ApiModel):
     synced_late: bool = False  # the phone sent it over an hour after it happened
     # A delivery photo (#16): GET /v1/stops/{id}/photo gives a short-lived link to it.
     has_photo: bool = False
+    code_status: CodeStatus | None = None  # deliveries only
 
 
 class PlanRouteOut(ApiModel):
@@ -794,8 +798,9 @@ class CompleteStopIn(ApiModel):
 
     - `failed`: `failureReason` (and a `note` for "other").
     - `delivered`: `photoKey` from this stop's photo upload, and `codCollectedPaise` when the
-      order has cash to collect (a different amount is recorded and flagged, never refused).
-      The customer code comes with #16 PR 8."""
+      order has cash to collect (a different amount is recorded and flagged, never refused),
+      and `customerCode` if the customer gave one. A wrong or missing code is recorded as
+      unverified, never refused."""
 
     client_action_id: uuid.UUID
     outcome: StopOutcome
@@ -803,6 +808,7 @@ class CompleteStopIn(ApiModel):
     note: str | None = Field(default=None, max_length=500)  # required for "other"
     photo_key: str | None = Field(default=None, max_length=200)
     cod_collected_paise: int | None = Field(default=None, ge=0, le=10_000_000_00)
+    customer_code: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
     arrived_at: datetime | None = None
     captured_at: datetime | None = None  # when the driver recorded it (phone clock)
     location: LatLng | None = None
@@ -818,6 +824,27 @@ class PhotoUpload(ApiModel):
     fields: dict[str, str]
     expires_at: datetime
     max_bytes: int
+
+
+class CodeCheckIn(ApiModel):
+    """POST /v1/driver/stops/{id}/check-code: the code the customer gave."""
+
+    code: str = Field(pattern=r"^[0-9]{4}$")
+
+
+class CodeCheck(ApiModel):
+    """`matched`; `wrong` (`attemptsLeft` more tries); `locked` (too many wrong tries: deliver
+    without it, recorded as unverified); `not_sent` (the customer has no code)."""
+
+    result: Literal["matched", "wrong", "locked", "not_sent"]
+    attempts_left: int
+
+
+class CodeSent(ApiModel):
+    """POST /v1/driver/stops/{id}/customer-code: a new code was texted to the customer."""
+
+    sent_at: datetime
+    sends_left: int
 
 
 class PodPhotoLink(ApiModel):

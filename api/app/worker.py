@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 from arq.connections import RedisSettings
 from arq.worker import Worker, func
 
+from app.auth.sms import ConsoleSmsSender, create_sms_sender
 from app.config import get_settings
 from app.deps import create_resources
 from app.jobs import JOBS
@@ -31,6 +32,8 @@ async def startup(ctx: dict[str, Any]) -> None:
     configure_logging(_settings.log_level, _settings.log_format)
     ctx["settings"] = _settings
     ctx["resources"] = create_resources(_settings)
+    ctx["sms_sender"] = create_sms_sender(_settings)  # customers' delivery codes (#16)
+    ctx["demo_sms_sender"] = ConsoleSmsSender()  # demo orgs never reach a real gateway
     # OR-Tools is CPU-bound: solve in separate processes (one per start, run in parallel) so
     # this worker's other jobs and heartbeats keep running.
     ctx["solver_pool"] = ProcessPoolExecutor(max_workers=_settings.optimize_starts)

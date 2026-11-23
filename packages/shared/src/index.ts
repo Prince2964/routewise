@@ -607,6 +607,8 @@ export type RouteStop = {
   syncedLate: boolean;
   /** A delivery photo (#16): the console opens it through /api/pod-photo/{stopId}. */
   hasPhoto: boolean;
+  /** The customer's delivery code (#16), on deliveries only. */
+  codeStatus: CodeStatus | null;
 };
 
 export type PlanRoute = {
@@ -693,8 +695,10 @@ export type RouteStarted = {
 /**
  * POST /v1/driver/stops/{id}/complete.
  * - "failed": `failureReason`; "other" needs a note (max 500 characters).
- * - "delivered": `photoKey` from this stop's `PhotoUpload`, and `codCollectedPaise` when the
- *   order has cash to collect (a different amount is recorded and flagged, not refused).
+ * - "delivered": `photoKey` from this stop's `PhotoUpload`, `codCollectedPaise` when the
+ *   order has cash to collect (a different amount is recorded and flagged, not refused), and
+ *   `customerCode` (4 digits) if the customer gave one (wrong or missing: recorded as unverified,
+ *   not refused).
  * 409 `route_not_started`, `stop_already_completed` (first outcome wins), `photo_missing`
  * (upload the photo again); 503 `storage_unavailable` (retry).
  */
@@ -705,10 +709,36 @@ export type CompleteStopRequest = {
   note?: string | null;
   photoKey?: string | null;
   codCollectedPaise?: Paise | null;
+  customerCode?: string | null;
   arrivedAt?: string | null;
   capturedAt?: string | null;
   location?: LatLng | null;
 };
+
+/**
+ * The customer's delivery code on a delivery: matched; sent but not matched (wrong, not entered,
+ * or too many wrong tries); or never sent (no phone, or the text failed).
+ */
+export type CodeStatus = "verified" | "unverified" | "not_sent";
+
+/** POST /v1/driver/stops/{id}/check-code: does the code the customer gave match? */
+export type CodeCheckRequest = { code: string };
+
+/**
+ * `matched`; `wrong` (`attemptsLeft` more tries); `locked` (too many wrong tries: deliver without
+ * it, recorded as unverified); `not_sent` (the customer has no code).
+ */
+export type CodeCheck = {
+  result: "matched" | "wrong" | "locked" | "not_sent";
+  attemptsLeft: number;
+};
+
+/**
+ * POST /v1/driver/stops/{id}/customer-code: a new code was texted to the customer. 429
+ * `code_sent_recently` (wait a minute) or `too_many_codes`; 409 `no_customer_phone`; 503
+ * `sms_unavailable`.
+ */
+export type CodeSent = { sentAt: string; sendsLeft: number };
 
 /** GET /v1/stops/{id}/photo (console): the delivery photo, viewable at `url` until `expiresAt`. */
 export type PodPhotoLink = { url: string; expiresAt: string };

@@ -388,11 +388,11 @@ def test_a_delivery_is_recorded(env, driver, started) -> None:
     assert body["status"] == "delivered" and body["failureReason"] is None
     pod = one(
         env,
-        "SELECT outcome, photo_key, cod_collected_paise, failure_reason, otp_verified "
+        "SELECT outcome, photo_key, cod_collected_paise, failure_reason, code_status "
         "FROM pod WHERE route_stop_id = %s",
         stop,
     )
-    assert pod == ("delivered", key, None, None, False)
+    assert pod == ("delivered", key, None, None, "unverified")  # a code was sent; none given
     (order_status,) = one(
         env,
         "SELECT o.status FROM orders o JOIN route_stops s ON s.order_id = o.id WHERE s.id = %s",

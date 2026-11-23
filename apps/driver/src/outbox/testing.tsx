@@ -31,6 +31,12 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
     keys: 0,
     /** Object storage is unreachable (uploads throw). */
     storageDown: false,
+    /** Customers' delivery codes (#16), by stop: every customer got "4242" unless set. */
+    codes: new Map<string, { code: string; attempts: number; sends: number }>(),
+  };
+  const codeOf = (stopId: string) => {
+    if (!state.codes.has(stopId)) state.codes.set(stopId, { code: "4242", attempts: 0, sends: 1 });
+    return state.codes.get(stopId)!;
   };
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -66,6 +72,22 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
     if (upload && method === "POST") {
       const key = `pod/org/${upload[1]}/${++state.keys}.jpg`;
       return json(200, { key, url: "http://s3.test/routewise-pod", fields: { key }, expiresAt: "2026-11-22T04:22:00Z", maxBytes: 1048576 });
+    }
+    const check = /^\/v1\/driver\/stops\/([^/]+)\/check-code$/.exec(path);
+    if (check && method === "POST") {
+      const c = codeOf(check[1]);
+      if (c.attempts >= 3) return json(200, { result: "locked", attemptsLeft: 0 });
+      if (body?.code === c.code) return json(200, { result: "matched", attemptsLeft: 3 - c.attempts });
+      c.attempts++;
+      return json(200, { result: c.attempts >= 3 ? "locked" : "wrong", attemptsLeft: 3 - c.attempts });
+    }
+    const resend = /^\/v1\/driver\/stops\/([^/]+)\/customer-code$/.exec(path);
+    if (resend && method === "POST") {
+      const c = codeOf(resend[1]);
+      c.sends++;
+      c.attempts = 0;
+      c.code = String(5000 + c.sends);
+      return json(200, { sentAt: "2026-11-22T04:30:00Z", sendsLeft: 3 - c.sends });
     }
     const complete = /^\/v1\/driver\/stops\/([^/]+)\/complete$/.exec(path);
     if (complete && method === "POST") {
@@ -104,7 +126,11 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
     state,
     photos,
     fetchImpl,
-    writes: () => state.calls.filter((c) => c.method === "POST" && !c.path.startsWith("/v1/auth")),
+    /** The outbox's writes (not sign-in, not the screen's code checks and resends). */
+    writes: () =>
+      state.calls.filter((c) => c.method === "POST" && !c.path.startsWith("/v1/auth") && !/-code$/.test(c.path)),
+    /** The Delivered screen's code checks and resends. */
+    codeCalls: () => state.calls.filter((c) => c.method === "POST" && /-code$/.test(c.path)),
   };
 }
 

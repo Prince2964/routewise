@@ -18,8 +18,12 @@ A delivery names the photo the phone uploaded (app/storage.py). The photo must b
 (by its key) and must be in the store as a JPEG within the size limit; otherwise 409
 `photo_missing` and the app uploads it again. Cash collected that differs from the amount due is
 recorded and flagged (`pod.cod_collected_paise` vs `orders.cod_amount_paise`), never refused.
+The customer's code is checked the same way: a wrong or missing one is recorded
+(`pod.code_status`, app/driver/codes.py), never refused. Starting a route asks for the codes to
+be texted (`Result.send_codes_for`), once the start is committed.
 
-`driver_actions` and the logs hold IDs and statuses only; the note stays in `pod`.
+`driver_actions` and the logs hold IDs and statuses only; the note stays in `pod`, and the
+customer's code is in none of them.
 """
 
 from __future__ import annotations
@@ -33,7 +37,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import Settings
 from app.db.models import DriverAction, Order, Plan, Pod, Route, RouteStop
+from app.driver import codes
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.plans.edits import org_tz
@@ -63,6 +69,9 @@ DONE_STOP_STATUSES = ("delivered", "failed", "skipped")
 class Result:
     status_code: int
     body: dict[str, Any]
+    # The route that just started: text its customers their codes once this is committed.
+    # Never stored, so a resend of the start doesn't text them again.
+    send_codes_for: uuid.UUID | None = None
 
 
 def clamp(at: datetime | None, lo: datetime, hi: datetime) -> datetime:
@@ -220,10 +229,11 @@ async def start_route(
             )
             .values(status="out_for_delivery")
         )
-        # #16 PR 8: generate and send the customers' delivery codes here.
         log.info("route started", route_id=str(route.id), synced_late=late)
-    # Already started (another action, or the console): nothing to do, same answer.
-    result = Result(200, _route_body(route, late))
+        result = Result(200, _route_body(route, late), send_codes_for=route.id)
+    else:
+        # Already started (another action, or the console): nothing to do, same answer.
+        result = Result(200, _route_body(route, late))
     return await _remember(
         s, org_id=org_id, user_id=user_id, client_action_id=body.client_action_id, kind=kind,
         happened_at=started_at, synced_late=late, result=result, route_id=route.id,
@@ -246,6 +256,7 @@ def _validate_outcome(body: CompleteStopIn) -> tuple[str | None, str | None]:
     for name, value in (
         ("photoKey", body.photo_key),
         ("codCollectedPaise", body.cod_collected_paise),
+        ("customerCode", body.customer_code),
     ):
         if value is not None:
             raise _invalid(name, "only for deliveries")
@@ -280,7 +291,7 @@ async def complete_stop(
     body: CompleteStopIn,
     now: datetime,
     photos: PhotoStore,
-    max_bytes: int,
+    settings: Settings,
 ) -> Result:
     kind = "complete_stop"
     replay = await _replay(s, org_id, body.client_action_id, kind, stop_id)
@@ -322,19 +333,24 @@ async def complete_stop(
     arrived_at = clamp(body.arrived_at, route.started_at, captured_at) if body.arrived_at else None
     late = is_late(captured_at, now)
     outcome = body.outcome
-    cod_due = cod_collected = None
+    cod_due = cod_collected = code_status = None
     if outcome == "delivered":
-        await _check_photo(photos, body.photo_key, max_bytes)
+        await _check_photo(photos, body.photo_key, settings.photo_max_bytes)
         cod_due = await s.scalar(
             select(Order.cod_amount_paise).where(Order.org_id == org_id, Order.id == stop.order_id)
         )
         cod_collected = body.cod_collected_paise
         if cod_due and cod_collected is None:
             raise _invalid("codCollectedPaise", "enter the cash collected")
+        code_status = await codes.code_status_on_delivery(
+            s, settings, org_id, stop.id, body.customer_code
+        )
+    await codes.forget(s, org_id, stop.id)
     s.add(
         Pod(
             org_id=org_id, route_stop_id=stop.id, outcome=outcome, failure_reason=reason,
             note=note, photo_key=body.photo_key, cod_collected_paise=cod_collected,
+            code_status=code_status,
             captured_at=captured_at, arrived_at=arrived_at, location=_point(body.location),
             synced_late=late, client_action_id=body.client_action_id,
         )
@@ -349,7 +365,7 @@ async def complete_stop(
     cash_differs = cod_collected is not None and cod_collected != (cod_due or 0)
     log.info(
         f"stop {outcome}", stop_id=str(stop.id), reason=reason, synced_late=late,
-        cash_differs=cash_differs,
+        cash_differs=cash_differs, code_status=code_status,
     )  # fmt: skip
     result = Result(200, _stop_body(stop, late))
     return await _remember(

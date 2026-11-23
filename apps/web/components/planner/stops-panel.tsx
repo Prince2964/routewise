@@ -5,7 +5,20 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import type { PlanRoute, RouteStop } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
-import { ArrowUpDown, Camera, Check, Clock, GripVertical, Lock, MoreVertical, TriangleAlert, X } from "lucide-react";
+import {
+  ArrowUpDown,
+  Camera,
+  Check,
+  Clock,
+  GripVertical,
+  Lock,
+  MoreVertical,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { Fragment } from "react";
 
 import { FloatingPanel } from "@/components/rw/floating-panel";
@@ -236,6 +249,29 @@ function Outcome({ stop, indent }: { stop: RouteStop; indent: string }) {
           <Camera aria-hidden className="size-3" />
           Photo
         </a>
+      ) : null}
+      {o.code ? (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded px-1.5 py-px font-semibold",
+            o.code.kind === "verified"
+              ? "text-status-on-time"
+              : o.code.kind === "unverified"
+                ? "bg-status-delayed-bg text-status-delayed"
+                : "text-muted-foreground",
+          )}
+          title={o.code.title}
+          data-testid="stop-code"
+        >
+          {o.code.kind === "verified" ? (
+            <ShieldCheck aria-hidden className="size-3" />
+          ) : o.code.kind === "unverified" ? (
+            <ShieldAlert aria-hidden className="size-3" />
+          ) : (
+            <ShieldOff aria-hidden className="size-3" />
+          )}
+          {o.code.label}
+        </span>
       ) : null}
       {o.syncedLate ? (
         <span

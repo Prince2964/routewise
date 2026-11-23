@@ -101,8 +101,8 @@ class Seed:
 
     def pod(self, org: uuid.UUID, stop: uuid.UUID) -> uuid.UUID:
         return self.one(
-            "INSERT INTO pod (org_id, route_stop_id, outcome, captured_at) "
-            "VALUES (%s, %s, 'delivered', now()) RETURNING id",
+            "INSERT INTO pod (org_id, route_stop_id, outcome, captured_at, code_status) "
+            "VALUES (%s, %s, 'delivered', now(), 'not_sent') RETURNING id",
             org, stop,
         )  # fmt: skip
 
@@ -159,6 +159,13 @@ class Seed:
             "INSERT INTO jobs (org_id, kind, plan_id, status) "
             "VALUES (%s, 'optimize_plan', %s, 'done') RETURNING id",
             org, plan,
+        )  # fmt: skip
+
+    def delivery_code(self, org: uuid.UUID, stop: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO delivery_codes (org_id, route_stop_id, code_hash) "
+            "VALUES (%s, %s, %s) RETURNING id",
+            org, stop, os.urandom(32),
         )  # fmt: skip
 
     def driver_action(self, org: uuid.UUID, route: uuid.UUID) -> uuid.UUID:

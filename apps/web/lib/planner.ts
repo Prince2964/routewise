@@ -1,5 +1,6 @@
 // Route Planner (#13) display maths: pure, so it's unit-tested without a map.
 import type {
+  CodeStatus,
   FailureReason,
   Job,
   PlanRoute,
@@ -253,11 +254,23 @@ export type StopOutcome = {
   syncedLate: boolean;
   /** The driver's delivery photo, opened through /api/pod-photo/{stopId} (#16). */
   photoUrl: string | null;
+  /** The customer's delivery code (#16), deliveries only. "unverified" needs a dispatcher's eye. */
+  code: { kind: CodeStatus; label: string; title: string } | null;
+};
+
+const CODE_LABELS: Record<CodeStatus, { label: string; title: string }> = {
+  verified: { label: "Code verified", title: "The customer gave the driver the right delivery code" },
+  unverified: {
+    label: "Code not verified",
+    title: "The customer's code was sent but not matched (wrong, not given, or too many wrong tries)",
+  },
+  not_sent: { label: "No code", title: "No delivery code reached this customer (no phone number, or the SMS failed)" },
 };
 
 /** What happened at a stop, or null while it's still to do. */
 export function stopOutcome(
-  stop: Pick<RouteStop, "id" | "status" | "completedAt" | "failureReason" | "syncedLate" | "hasPhoto">,
+  stop: Pick<RouteStop, "id" | "status" | "completedAt" | "failureReason" | "syncedLate" | "hasPhoto"> &
+    Partial<Pick<RouteStop, "codeStatus">>,
 ): StopOutcome | null {
   if (stop.status !== "delivered" && stop.status !== "failed" && stop.status !== "skipped") return null;
   const label = stop.status === "delivered" ? "Delivered" : stop.status === "failed" ? "Failed" : "Skipped";
@@ -268,6 +281,7 @@ export function stopOutcome(
     time: stop.completedAt ? timeIST(stop.completedAt) : null,
     syncedLate: stop.syncedLate,
     photoUrl: stop.hasPhoto ? `/api/pod-photo/${stop.id}` : null,
+    code: stop.status === "delivered" && stop.codeStatus ? { kind: stop.codeStatus, ...CODE_LABELS[stop.codeStatus] } : null,
   };
 }
 

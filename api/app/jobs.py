@@ -20,6 +20,7 @@ from sqlalchemy import delete, select
 from app.config import Settings
 from app.db.models import ImportJob, ImportRow
 from app.deps import Resources, set_org
+from app.driver.codes import send_route_codes
 from app.geocode.factory import make_geocoder
 from app.log import get_logger
 from app.orders.importer import run_import
@@ -33,7 +34,8 @@ def utc_now() -> datetime:
 
 
 # --------------------------------------------------------------------------- the jobs
-# Signature: (ctx, **kwargs). ctx carries "resources" and "settings" (and "now" in tests).
+# Signature: (ctx, **kwargs). ctx carries "resources", "settings", "sms_sender" and
+# "demo_sms_sender" (and "now" in tests).
 
 
 async def import_orders(ctx: dict[str, Any], *, org_id: str, job_id: str) -> None:
@@ -91,10 +93,20 @@ async def optimize_plan(
     )
 
 
+async def send_delivery_codes(ctx: dict[str, Any], *, org_id: str, route_id: str) -> None:
+    """Text each customer on a route that just started their delivery code (#16)."""
+    resources: Resources = ctx["resources"]
+    await send_route_codes(
+        resources.sessions, ctx["settings"], uuid.UUID(org_id), uuid.UUID(route_id),
+        sms=ctx["sms_sender"], demo_sms=ctx["demo_sms_sender"], now=ctx.get("now", utc_now)(),
+    )  # fmt: skip
+
+
 JOBS: dict[str, Callable[..., Awaitable[None]]] = {
     "import_orders": import_orders,
     "purge_import": purge_import,
     "optimize_plan": optimize_plan,
+    "send_delivery_codes": send_delivery_codes,
 }
 
 
@@ -135,9 +147,11 @@ class InlineQueue:
         self.deferred: list[tuple[str, dict]] = []
         self.ran: list[tuple[str, dict]] = []
 
-    def bind(self, resources: Resources, settings: Settings) -> None:
+    def bind(self, resources: Resources, settings: Settings, **extra: Any) -> None:
         self.ctx.setdefault("resources", resources)
         self.ctx.setdefault("settings", settings)
+        for k, v in extra.items():
+            self.ctx.setdefault(k, v)
 
     async def enqueue(self, name: str, *, defer_s: int | None = None, **kwargs: Any) -> None:
         if defer_s:

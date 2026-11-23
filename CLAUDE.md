@@ -184,6 +184,13 @@ Guidance for Claude Code when working in this repo.
     first outcome for a stop wins (409 `stop_already_completed`). Start locks the plan row
     (like driver changes and unpublish). Failure reasons: `FAILURE_REASONS`; "other" needs a
     note. `driver_actions` holds IDs and statuses only.
+  - **Customer code (#16):** `app/driver/codes.py`. Starting a route queues `send_delivery_codes`
+    (after the commit): a 4-digit code per stop with a customer phone, texted with
+    `SmsSender.send_delivery_code`. `delivery_codes` stores only an HMAC; the code is never in a
+    driver response, the database or a log (except the console sender). `check-code` allows 3
+    wrong tries; `customer-code` resends a new code (3 texts, 60 s apart). `complete` never
+    refuses over the code: `pod.code_status` is `verified`, `unverified` or `not_sent`, and the
+    row is deleted once the stop has an outcome.
   - **Delivery photos (#16):** `app/storage.py` (`PhotoStore`: `S3PhotoStore`, tests use
     `FakePhotoStore` via `env.photos`). The phone gets a presigned POST
     (`POST /v1/driver/stops/{id}/photo-upload`: one key `pod/{org}/{stop}/{random}.jpg`, JPEG,
