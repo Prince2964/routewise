@@ -288,6 +288,35 @@ test("a customer with no phone got no code, so none is asked for", async () => {
   expect(server.writes()[1].body).toMatchObject({ outcome: "delivered", customerCode: null });
 });
 
+test("no code was sent (route started before codes): nothing asked, and a code can be sent now", async () => {
+  const server = fakeServer(
+    route({ status: "in_progress", startedAt: "2026-11-22T03:00:00Z", stops: [1, 2, 3].map((n) => stop(n, { codeSent: false })) }),
+  );
+  await openDelivered(server, "stop-2");
+  expect(screen.queryByTestId("code-section")).toBeNull();
+  expect(screen.getByTestId("no-code-sent")).toHaveTextContent(/No delivery code was sent to this customer/);
+  await fireEvent.press(screen.getByTestId("take-photo"));
+  await fireEvent.press(screen.getByTestId("delivered-submit"));
+  await settle();
+  expect(server.writes()[1].body).toMatchObject({ outcome: "delivered", customerCode: null });
+  expect(server.codeCalls()).toEqual([]);
+});
+
+test("no code was sent: the driver sends one, then it's asked for", async () => {
+  const server = fakeServer(
+    route({ status: "in_progress", startedAt: "2026-11-22T03:00:00Z", stops: [1, 2, 3].map((n) => stop(n, { codeSent: false })) }),
+  );
+  await openDelivered(server, "stop-2");
+  await fireEvent.press(screen.getByTestId("send-code"));
+  expect(screen.queryByTestId("no-code-sent")).toBeNull();
+  expect(screen.getByTestId("code-note")).toHaveTextContent("A code was sent to the customer. Ask them for it.");
+  await fireEvent.press(screen.getByTestId("take-photo"));
+  await enterCode("5002");
+  await fireEvent.press(screen.getByTestId("delivered-submit"));
+  await settle();
+  expect(server.writes()[1].body).toMatchObject({ customerCode: "5002" });
+});
+
 test("the code screen reads in Hindi", async () => {
   const server = started();
   await openDelivered(server, "stop-2");

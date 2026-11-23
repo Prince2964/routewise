@@ -40,7 +40,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
-from app.db.models import Address, Depot, Driver, Order, Plan, Route, RouteStop, Vehicle
+from app.db.models import (
+    Address,
+    DeliveryCode,
+    Depot,
+    Driver,
+    Order,
+    Plan,
+    Route,
+    RouteStop,
+    Vehicle,
+)
 from app.driver import actions, codes
 from app.errors import AppError
 from app.log import get_logger
@@ -142,11 +152,26 @@ async def todays_route(
             cod_amount_paise=o.cod_amount_paise,
             notes=o.notes,
             completed_at=st.completed_at,
+            code_sent=bool(code_sent),
         )
-        for st, o, a, lat, lng in await s.execute(
-            select(RouteStop, Order, Address, func.ST_Y(g), func.ST_X(g))
+        for st, o, a, lat, lng, code_sent in await s.execute(
+            select(
+                RouteStop,
+                Order,
+                Address,
+                func.ST_Y(g),
+                func.ST_X(g),
+                DeliveryCode.sent_at.is_not(None),
+            )
             .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id))
             .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
+            .outerjoin(
+                DeliveryCode,
+                and_(
+                    DeliveryCode.org_id == RouteStop.org_id,
+                    DeliveryCode.route_stop_id == RouteStop.id,
+                ),
+            )
             .where(RouteStop.org_id == org_id, RouteStop.route_id == route.id)
             .order_by(RouteStop.sequence)
         )

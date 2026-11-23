@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import selectors
+import signal
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC
@@ -49,8 +50,10 @@ async def startup(ctx: dict[str, Any]) -> None:
     # Queued ones are kept: this worker will pick them up.
     async with ctx["resources"].sessions() as s, s.begin():
         stale = await fail_stale_jobs(s, _settings.optimize_stale_s, fail_queued=False)
+    # The job list says which code this worker runs: an old worker still running elsewhere
+    # would take jobs it doesn't know and drop them.
     log.info("worker startup", env=_settings.app_env, geocoder=_settings.geocoder,
-             stale_jobs_failed=stale)  # fmt: skip
+             stale_jobs_failed=stale, jobs=sorted(JOBS))  # fmt: skip
 
 
 async def _heartbeat(redis: Any) -> None:
@@ -83,9 +86,24 @@ class WorkerSettings:
     max_tries = 1  # an import that failed halfway is reported, not silently re-run
 
 
+class _Worker(Worker):
+    """arq's Worker, closable where there are no POSIX signals.
+
+    With `handle_signals=False` (Windows: no SIGUSR1, and asyncio has no signal handlers),
+    arq's `close()` reports the shutdown as SIGUSR1, which Windows doesn't have: Ctrl+C then
+    crashed with AttributeError. Report it as SIGINT instead; the rest of close() (wait for
+    running jobs, on_shutdown, close the pool) is arq's own."""
+
+    async def close(self) -> None:
+        if not self._handle_signals and not hasattr(signal, "SIGUSR1"):
+            self.handle_sig(signal.SIGINT)
+            self._handle_signals = True  # done: arq's close() mustn't signal again
+        await super().close()
+
+
 def main() -> None:
     async def run() -> None:
-        worker = Worker(
+        worker = _Worker(
             functions=WorkerSettings.functions,
             cron_jobs=WorkerSettings.cron_jobs,
             timezone=WorkerSettings.timezone,
@@ -107,7 +125,10 @@ def main() -> None:
         if sys.platform == "win32"
         else None
     )
-    asyncio.run(run(), loop_factory=factory)
+    try:
+        asyncio.run(run(), loop_factory=factory)
+    except KeyboardInterrupt:  # Ctrl+C: the worker has closed (finally above); no traceback
+        log.info("worker stopped")
 
 
 if __name__ == "__main__":

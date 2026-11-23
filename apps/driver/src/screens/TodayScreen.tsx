@@ -143,24 +143,42 @@ function Outbox() {
   const outbox = useOptionalOutbox();
   const { error, data } = useToday();
   if (!outbox) return null;
-  const waiting = outbox.actions.filter((a) => a.status === "queued").length;
+  const stuck = new Set(outbox.stuck.map((a) => a.id));
+  const waiting = outbox.actions.filter((a) => a.status === "queued" && !stuck.has(a.id)).length;
+  // Refused, or stuck (still retried): each says why, and can be sent again now.
+  const problems = outbox.actions.filter((a) => a.status === "needs_attention" || stuck.has(a.id));
   return (
     <>
-      {outbox.needsAttention.map((a) => (
+      {problems.map((a) => (
         <View key={a.id} style={[styles.banner, styles.attention]} testID={`attention-${a.id}`} accessibilityRole="alert">
           <View style={styles.bannerTitleRow}>
             <Ionicons name="alert-circle" size={22} color={colors.error} />
-            <Text style={[styles.bannerTitle, { color: colors.error }]}>{t("sync.attentionTitle")}</Text>
+            <Text style={[styles.bannerTitle, { color: colors.error }]}>
+              {stuck.has(a.id) ? t("sync.stuckTitle") : t("sync.attentionTitle")}
+            </Text>
           </View>
           <Text style={styles.bannerBody}>{attentionText(t, a, data?.route ?? null)}</Text>
-          <Pressable
-            testID={`discard-${a.id}`}
-            accessibilityRole="button"
-            onPress={() => void outbox.discard(a.id)}
-            style={styles.bannerButton}
-          >
-            <Text style={styles.bannerButtonText}>{t("sync.discard")}</Text>
-          </Pressable>
+          {stuck.has(a.id) ? <Text style={styles.bannerBody}>{t("sync.stuckHint")}</Text> : null}
+          <View style={styles.bannerActions}>
+            <Pressable
+              testID={`retry-${a.id}`}
+              accessibilityRole="button"
+              onPress={() => void outbox.retry(a.id)}
+              style={styles.bannerButton}
+            >
+              <Text style={styles.bannerButtonText}>{t("sync.retry")}</Text>
+            </Pressable>
+            {stuck.has(a.id) ? null : (
+              <Pressable
+                testID={`discard-${a.id}`}
+                accessibilityRole="button"
+                onPress={() => void outbox.discard(a.id)}
+                style={styles.bannerButton}
+              >
+                <Text style={styles.bannerButtonText}>{t("sync.discard")}</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
       ))}
       {waiting > 0 ? (
@@ -411,6 +429,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   bannerButtonText: { fontSize: 16, fontWeight: "600", color: colors.text },
+  bannerActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   syncText: { fontSize: 15, flexShrink: 1 },
   row: {
     flexDirection: "row",

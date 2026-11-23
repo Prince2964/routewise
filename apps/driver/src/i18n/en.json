@@ -142,6 +142,18 @@
       "unknown": "it was refused ({{code}})",
       "photo_lost": "the delivery photo is no longer on the phone; record the delivery again",
       "upload_refused": "the photo upload was refused"
+    },
+    "retry": "Try again",
+    "stuckTitle": "An update is stuck",
+    "stuckHint": "RouteWise keeps trying on its own. Tap Try again to send it now.",
+    "earlierRoute": "From an earlier route: {{why}}",
+    "stuckWhy": {
+      "internal_error": "the server had a problem",
+      "storage_unavailable": "the photo storage couldn't be reached",
+      "upload_failed": "the photo upload failed",
+      "photo_missing": "the photo didn't reach the server",
+      "unknown": "the server didn't answer properly",
+      "other": "the server had a problem ({{code}})"
     }
   },
   "status_lower": {
@@ -186,6 +198,9 @@
     "resendSoon": "The code was sent a moment ago. Try again in {{seconds}} s.",
     "resendTooMany": "The code was already sent 3 times.",
     "resendNoPhone": "There's no phone number for this customer, so there's no code.",
-    "resendFailed": "Couldn't send the code. Check your signal and try again."
+    "resendFailed": "Couldn't send the code. Check your signal and try again.",
+    "noCodeSent": "No delivery code was sent to this customer, so none is needed. Dispatch will see \"No code\".",
+    "sendCode": "Send the customer a code now",
+    "sentNow": "A code was sent to the customer. Ask them for it."
   }
 }

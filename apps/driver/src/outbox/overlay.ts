@@ -4,7 +4,7 @@
  */
 import type { CompleteStopRequest, DriverRoute, DriverStop, FailureReason, StopOutcome } from "@routewise/shared";
 
-import type { OutboxAction } from "./outbox";
+import { isStuck, type OutboxAction } from "./outbox";
 
 /** An action the server accepted, kept on screen until a fresh answer shows it. */
 export type Confirmed = {
@@ -56,8 +56,8 @@ export function overlay(
 
   const stops: DriverStop[] = route.stops.map((stop) => {
     const pending = mine.filter((a) => a.kind === "complete_stop" && a.stopId === stop.id);
-    const attention = pending.find((a) => a.status === "needs_attention");
-    const waiting = pending.find((a) => a.status === "queued");
+    const attention = pending.find((a) => a.status === "needs_attention" || isStuck(a));
+    const waiting = pending.find((a) => a.status === "queued" && !isStuck(a));
     if (attention) view.stopSync.set(stop.id, "needs_attention");
     else if (waiting) view.stopSync.set(stop.id, "waiting");
     const sent = ours.find((c) => c.kind === "complete_stop" && c.stopId === stop.id);

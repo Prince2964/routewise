@@ -4,11 +4,16 @@
  * - Every action gets a client UUID (`id`, sent as `clientActionId`) and is stored *before* the
  *   screen changes. The server keeps the first answer per ID, so a resend (after a crash, a lost
  *   reply) is always safe.
- * - Sent one at a time, in the order they happened.
- * - No network, a 5xx or a 429: retried with backoff (5 s, 10 s, 20 s, … up to 5 min). An
- *   expired login stops sending until the driver signs in again.
- * - Any other refusal marks the action "needs attention". That blocks only later actions for
- *   the same stop (or, for a refused Start, the whole route); other stops keep sending.
+ * - Sent one at a time. Order is kept where it matters: a stop's updates go in the order they
+ *   happened, and a route's stops only after its Start. Nothing else waits: an update that
+ *   can't go yet (backing off, or refused) holds up only its own stop (a Start: its route),
+ *   never other stops, another route, or a new day's route.
+ * - No network, a 5xx or a 429: retried with backoff (5 s, 10 s, 20 s, … up to 5 min). After
+ *   `STUCK_AFTER` failed tries for a reason other than no signal it's "stuck": still retried,
+ *   but shown with its reason and a "Try again" button (`retry`). An expired login stops
+ *   sending until the driver signs in again.
+ * - Any other refusal marks the action "needs attention": shown with its reason, "Try again"
+ *   (the cause may have been fixed) and "OK, remove it" (`discard`).
  * - Nothing runs while there's nothing to send: no polling, no timers.
  *
  * - A delivery carries a photo kept in the app's storage (`photo.uri`) until the server has the
@@ -67,6 +72,13 @@ export type SendResult =
   | { kind: "rejected"; code: string; serverStatus?: string | null };
 
 export const BACKOFF_FIRST_MS = 5_000;
+/** Failed tries (not for lack of signal) before an update shows as stuck. */
+export const STUCK_AFTER = 3;
+
+/** Still being retried, but failing for a reason the driver should see (not just no signal). */
+export function isStuck(a: OutboxAction): boolean {
+  return a.status === "queued" && a.attempts >= STUCK_AFTER && a.error !== "network";
+}
 export const BACKOFF_MAX_MS = 5 * 60_000;
 
 /** 5 s, 10 s, 20 s, 40 s, … capped at 5 min. */
@@ -140,6 +152,21 @@ export class Outbox {
     void this.flush();
   }
 
+  /** "Try again" on one update: stuck, or refused (the cause may have been fixed). */
+  async retry(id: string): Promise<void> {
+    if (!this.actions.some((a) => a.id === id)) return;
+    await this.opts.store.update(id, {
+      status: "queued",
+      attempts: 0,
+      nextAttemptAt: 0,
+      error: null,
+      serverStatus: null,
+    });
+    this.paused = false;
+    await this.reload();
+    await this.flush();
+  }
+
   /** Back online, back in the app, signed in again: send now, whatever the backoff said. */
   async retryNow(): Promise<void> {
     this.paused = false;
@@ -169,11 +196,9 @@ export class Outbox {
     const sent: { action: OutboxAction; body: unknown }[] = [];
     try {
       for (;;) {
-        const next = this.nextSendable();
-        if (!next) break;
-        const wait = next.nextAttemptAt - this.now();
-        if (wait > 0) {
-          this.schedule(wait);
+        const { next, wakeAt } = this.nextSendable();
+        if (!next) {
+          if (wakeAt !== null) this.schedule(Math.max(0, wakeAt - this.now()));
           break;
         }
         const result = await this.opts.send(next);
@@ -210,20 +235,26 @@ export class Outbox {
     }
   }
 
-  /** The first queued action not blocked by one that needs attention. */
-  private nextSendable(): OutboxAction | null {
-    const blocked = new Set<string>();
+  /**
+   * The first action that may go now: queued, due, and with nothing earlier still unsent for
+   * its stop (or, for a stop, its route's Start). Otherwise when to look again (the earliest
+   * backoff among the ones that would be next), or null.
+   */
+  private nextSendable(): { next: OutboxAction | null; wakeAt: number | null } {
+    const held = new Set<string>();
+    const now = this.now();
+    let wakeAt: number | null = null;
     for (const a of this.actions) {
-      if (a.status === "needs_attention") blocked.add(blockKey(a));
+      const own = blockKey(a);
+      const waitsOnEarlier =
+        held.has(own) || (a.kind === "complete_stop" && held.has(`route:${a.routeId}`));
+      if (!waitsOnEarlier && a.status === "queued") {
+        if (a.nextAttemptAt <= now) return { next: a, wakeAt: null };
+        wakeAt = wakeAt === null ? a.nextAttemptAt : Math.min(wakeAt, a.nextAttemptAt);
+      }
+      held.add(own); // later updates of this stop (or route) wait for this one
     }
-    return (
-      this.actions.find(
-        (a) =>
-          a.status === "queued" &&
-          !blocked.has(`route:${a.routeId}`) &&
-          !(a.stopId && blocked.has(`stop:${a.stopId}`)),
-      ) ?? null
-    );
+    return { next: null, wakeAt };
   }
 
   private schedule(ms: number): void {

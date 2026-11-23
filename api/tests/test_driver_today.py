@@ -352,6 +352,8 @@ def test_publish_driver_change_and_unpublish_move_the_route(planner) -> None:
 def test_the_response_has_no_delivery_code_field(env, people, driver) -> None:
     """#16: the customer's delivery code never reaches the driver app."""
     build(env, people.org_id, driver_of(env, people), day=today(env))
-    text = get(env, driver).text.lower()
-    assert "code" not in text.replace("pincode", "")
+    res = get(env, driver)
+    assert all(type(s["codeSent"]) is bool for s in res.json()["route"]["stops"])  # yes/no only
+    text = res.text.lower()
+    assert "code" not in text.replace("pincode", "").replace('"codesent":', "")
     assert "otp" not in text
