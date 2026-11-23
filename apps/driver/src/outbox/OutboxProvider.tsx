@@ -44,8 +44,17 @@ export type OutboxApi = {
   needsAttention: readonly OutboxAction[];
   startRoute(route: DriverRoute): Promise<void>;
   failStop(route: DriverRoute, stop: DriverStop, reason: FailureReason, note: string | null): Promise<void>;
-  /** Delivered: `photoUri` is a photo in the app's storage (capturePhoto); cash when due. */
-  deliverStop(route: DriverRoute, stop: DriverStop, photoUri: string, codCollectedPaise: number | null): Promise<void>;
+  /**
+   * Delivered: `photoUri` is a photo in the app's storage (capturePhoto); cash when due; the
+   * customer's code if they gave one (checked by the server when it syncs, never refused).
+   */
+  deliverStop(
+    route: DriverRoute,
+    stop: DriverStop,
+    photoUri: string,
+    codCollectedPaise: number | null,
+    customerCode?: string | null,
+  ): Promise<void>;
   discard(id: string): Promise<void>;
 };
 
@@ -193,7 +202,13 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
   );
 
   const deliverStop = useCallback(
-    async (r: DriverRoute, stop: DriverStop, photoUri: string, codCollectedPaise: number | null) => {
+    async (
+      r: DriverRoute,
+      stop: DriverStop,
+      photoUri: string,
+      codCollectedPaise: number | null,
+      customerCode: string | null = null,
+    ) => {
       const { uuid = Crypto.randomUUID, locate = currentLocation, now = () => new Date() } = ref.current.deps;
       const capturedAt = now().toISOString();
       const id = uuid();
@@ -201,6 +216,7 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
         clientActionId: id,
         outcome: "delivered",
         codCollectedPaise: stop.codAmountPaise > 0 ? codCollectedPaise : null,
+        customerCode,
         capturedAt,
         location: await locate(),
       };

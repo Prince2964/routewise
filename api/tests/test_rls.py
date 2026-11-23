@@ -92,6 +92,7 @@ def build_tenant(seed: Seed) -> Tenant:
         "plan_unserved": seed.plan_unserved(org, plan, order),
         "plan_events": seed.plan_event(org, plan),
         "driver_actions": seed.driver_action(org, route),
+        "delivery_codes": seed.delivery_code(org, stop),
     }
     assert set(keys) == set(TABLES), "add a row for every tenant table"
     return Tenant(org, keys, email)

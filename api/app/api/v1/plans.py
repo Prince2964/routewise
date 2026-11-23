@@ -280,8 +280,14 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
     g = cast(Address.location, Geometry)
     stop_rows = await s.execute(
         select(
-            RouteStop, Order, Address.raw_text, func.ST_Y(g), func.ST_X(g), Pod.synced_late,
+            RouteStop,
+            Order,
+            Address.raw_text,
+            func.ST_Y(g),
+            func.ST_X(g),
+            Pod.synced_late,
             Pod.photo_key.is_not(None),
+            Pod.code_status,
         )
         .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
         .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id))
@@ -294,7 +300,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
     stops: dict[uuid.UUID, list[RouteStopOut]] = {}
     loads: dict[uuid.UUID, int] = {}
     done: dict[uuid.UUID, int] = {}
-    for st, o, text_, lat, lng, synced_late, has_photo in stop_rows:
+    for st, o, text_, lat, lng, synced_late, has_photo, code_status in stop_rows:
         late = (
             max(0, st.planned_arrival_s - o.time_window_end_s)
             if st.planned_arrival_s is not None and o.time_window_end_s is not None
@@ -310,7 +316,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 demand=o.demand, late_s=late, lateness=_lateness(late, grace),
                 status=st.status, completed_at=st.completed_at,
                 failure_reason=st.failure_reason, synced_late=bool(synced_late),
-                has_photo=bool(has_photo),
+                has_photo=bool(has_photo), code_status=code_status,
             )
         )  # fmt: skip
         loads[st.route_id] = loads.get(st.route_id, 0) + o.demand

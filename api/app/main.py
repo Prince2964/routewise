@@ -51,7 +51,10 @@ def create_app(
         app.state.resources = resources
         queue = job_queue or ArqQueue(settings)
         if isinstance(queue, InlineQueue):
-            queue.bind(resources, settings)
+            queue.bind(
+                resources, settings, sms_sender=app.state.sms_sender,
+                demo_sms_sender=app.state.demo_sms_sender,
+            )  # fmt: skip
         app.state.jobs = queue
         app.state.ready_checks = (
             dict(ready_checks)

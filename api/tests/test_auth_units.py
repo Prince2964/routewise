@@ -172,5 +172,16 @@ def test_console_sender_logs_the_code(capsys) -> None:
     assert "+919876543210" not in out
 
 
+def test_console_sender_logs_a_delivery_code_with_a_masked_phone(capsys) -> None:
+    from app.log import configure_logging
+
+    configure_logging("INFO", "json")
+    sender = ConsoleSmsSender()
+    asyncio.run(sender.send_delivery_code("+919876543210", "0420", org_name="Acme", order_ref="A1"))
+    out = capsys.readouterr().out
+    assert '"code": "0420"' in out and "+91******3210" in out and '"order_ref": "A1"' in out
+    assert "+919876543210" not in out
+
+
 def test_create_sms_sender() -> None:
     assert isinstance(create_sms_sender(SETTINGS), ConsoleSmsSender)

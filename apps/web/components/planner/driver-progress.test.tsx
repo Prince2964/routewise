@@ -37,6 +37,7 @@ function stop(i: number, over: Partial<RouteStop> = {}): RouteStop {
     failureReason: null,
     syncedLate: false,
     hasPhoto: false,
+    codeStatus: null,
     ...over,
   };
 }
@@ -123,6 +124,7 @@ describe("display maths", () => {
       time: "14:05",
       syncedLate: false,
       photoUrl: null,
+      code: null,
     });
     expect(stopOutcome(suresh.stops[1])).toMatchObject({ reason: "Other reason", time: "14:40", syncedLate: true });
     expect(stopOutcome(stop(3, { status: "delivered", completedAt: "2026-11-22T06:00:00Z" }))).toMatchObject({
@@ -134,6 +136,13 @@ describe("display maths", () => {
       label: "Delivered",
       photoUrl: "/api/pod-photo/s-4",
     });
+    const coded = (codeStatus: "verified" | "unverified" | "not_sent" | null) =>
+      stopOutcome(stop(5, { status: "delivered", completedAt: "2026-11-22T06:00:00Z", codeStatus }))?.code;
+    expect(coded("verified")).toEqual({ kind: "verified", label: "Code verified", title: expect.any(String) });
+    expect(coded("unverified")).toMatchObject({ kind: "unverified", label: "Code not verified" });
+    expect(coded("not_sent")).toMatchObject({ kind: "not_sent", label: "No code" });
+    expect(coded(null)).toBeNull();
+    expect(stopOutcome(stop(6, { status: "failed", failureReason: "refused", completedAt: "2026-11-22T06:00:00Z" }))?.code).toBeNull();
     expect(timeIST("2026-11-21T18:45:00Z")).toBe("00:15");
   });
 
@@ -244,6 +253,29 @@ describe("the editor shows fresh driver progress", () => {
     rerender({ p: refreshed });
     expect(result.current.plan?.routesDetail[0].status).toBe("in_progress");
     expect(result.current.plan?.started).toBe(true);
+  });
+
+  it("a delivery says whether the customer's code was verified", () => {
+    const r = {
+      ...suresh,
+      stops: suresh.stops.map((x, i) =>
+        i === 0
+          ? { ...x, status: "delivered" as const, completedAt: "2026-11-22T09:30:00Z", codeStatus: "verified" as const }
+          : i === 1
+            ? { ...x, status: "delivered" as const, completedAt: "2026-11-22T09:40:00Z", codeStatus: "unverified" as const }
+            : x,
+      ),
+    };
+    render(
+      <DndContext>
+        <StopsPanel n={1} route={r} routes={numberRoutes([r])} editable={false} dropAt={null} onMove={() => {}} onClose={() => {}} />
+      </DndContext>,
+    );
+    const [first, second] = screen.getAllByTestId("stop-outcome");
+    expect(within(first).getByTestId("stop-code")).toHaveTextContent("Code verified");
+    const flag = within(second).getByTestId("stop-code");
+    expect(flag).toHaveTextContent("Code not verified");
+    expect(flag).toHaveAttribute("title", expect.stringMatching(/customer's code/));
   });
 
   it("a delivery shows ✓ Delivered and a link to its photo", () => {

@@ -164,8 +164,8 @@ def test_a_stop_with_proof_of_delivery_cannot_be_deleted(db, seed) -> None:
     route = seed.route(org, seed.plan(org, depot), seed.vehicle(org, depot))
     stop = seed.stop(org, route, seed.order(org, seed.address(org)), 1)
     db.execute(
-        "INSERT INTO pod (org_id, route_stop_id, outcome, captured_at, cod_collected_paise) "
-        "VALUES (%s, %s, 'delivered', now(), 49900)",
+        "INSERT INTO pod (org_id, route_stop_id, outcome, captured_at, cod_collected_paise, "
+        "code_status) VALUES (%s, %s, 'delivered', now(), 49900, 'verified')",
         (org, stop),
     )
     rejects(db, errors.ForeignKeyViolation, "DELETE FROM route_stops WHERE id = %s", stop)
@@ -178,11 +178,43 @@ def test_failed_pod_needs_a_reason_and_cod_cannot_be_negative(db, seed) -> None:
     stop = seed.stop(org, route, seed.order(org, seed.address(org)), 1)
     sql = (
         "INSERT INTO pod (org_id, route_stop_id, outcome, failure_reason, cod_collected_paise, "
-        "captured_at) VALUES (%s, %s, %s, %s, %s, now())"
+        "captured_at, code_status) VALUES (%s, %s, %s, %s, %s, now(), %s)"
     )
-    rejects(db, errors.CheckViolation, sql, org, stop, "failed", None, None)
-    rejects(db, errors.CheckViolation, sql, org, stop, "delivered", None, -100)
-    db.execute(sql, (org, stop, "failed", "customer_not_available", None))
+    rejects(db, errors.CheckViolation, sql, org, stop, "failed", None, None, None)
+    rejects(db, errors.CheckViolation, sql, org, stop, "delivered", None, -100, "verified")
+    db.execute(sql, (org, stop, "failed", "customer_not_available", None, None))
+
+
+def test_only_a_delivery_has_a_code_status(db, seed) -> None:
+    org = seed.org()
+    depot = seed.depot(org)
+    route = seed.route(org, seed.plan(org, depot), seed.vehicle(org, depot))
+    stop = seed.stop(org, route, seed.order(org, seed.address(org)), 1)
+    sql = (
+        "INSERT INTO pod (org_id, route_stop_id, outcome, failure_reason, captured_at, "
+        "code_status) VALUES (%s, %s, %s, %s, now(), %s)"
+    )
+    rejects(db, errors.CheckViolation, sql, org, stop, "delivered", None, None)
+    rejects(db, errors.CheckViolation, sql, org, stop, "delivered", None, "maybe")
+    rejects(db, errors.CheckViolation, sql, org, stop, "failed", "refused", "verified")
+    db.execute(sql, (org, stop, "delivered", None, "unverified"))
+
+
+def test_a_delivery_code_is_only_ever_a_hash(db, seed) -> None:
+    org = seed.org()
+    depot = seed.depot(org)
+    route = seed.route(org, seed.plan(org, depot), seed.vehicle(org, depot))
+    stop = seed.stop(org, route, seed.order(org, seed.address(org)), 1)
+    sql = "INSERT INTO delivery_codes (org_id, route_stop_id, code_hash) VALUES (%s, %s, %s)"
+    rejects(db, errors.CheckViolation, sql, org, stop, b"1234")  # not a 32-byte HMAC
+    db.execute(sql, (org, stop, b"x" * 32))
+    db.execute("DELETE FROM route_stops WHERE id = %s", (stop,))  # goes with its stop
+    assert (
+        db.execute(
+            "SELECT count(*) FROM delivery_codes WHERE route_stop_id = %s", (stop,)
+        ).fetchone()[0]
+        == 0
+    )
 
 
 # ------------------------------------------------------------------ users

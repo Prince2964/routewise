@@ -2,10 +2,13 @@
 
     GET  /v1/driver/today                  today's route with its stops in order, or `route: null`
     POST /v1/driver/routes/{id}/start      start my route (#16)
-    POST /v1/driver/stops/{id}/complete    record a stop's outcome (#16; failed only, for now)
+    POST /v1/driver/stops/{id}/complete    record a stop's outcome (#16)
+    POST /v1/driver/stops/{id}/photo-upload   a presigned upload for its photo
+    POST /v1/driver/stops/{id}/check-code     does the customer's code match? (3 wrong tries)
+    POST /v1/driver/stops/{id}/customer-code  text the customer a new code
 
-The two POSTs come from the app's outbox: idempotent by `clientActionId`, with phone times
-(see app/driver/actions.py).
+Start and complete come from the app's outbox: idempotent by `clientActionId`, with phone
+times (see app/driver/actions.py). The code endpoints are online only (app/driver/codes.py).
 
 A route is in a driver's app when its plan is `published`, the plan's date is today in the
 org's timezone and `routes.driver_id` is that driver (see app/plans/publish.py). A dispatcher
@@ -17,7 +20,8 @@ refresh on a slow network sends `If-None-Match` and gets an empty 304 when nothi
 driver is part of the tag, so one driver's ETag never earns another driver a 304, and
 `Cache-Control: private, no-cache` keeps shared caches from storing it.
 
-The customer's delivery code (#16) is never part of any response here.
+The customer's delivery code (#16) is never part of any response here: it goes to the customer
+by SMS when the route starts, and only its HMAC is stored.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ import uuid
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from geoalchemy2 import Geometry
 from sqlalchemy import and_, case, cast, func, select
@@ -37,10 +41,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
 from app.db.models import Address, Depot, Driver, Order, Plan, Route, RouteStop, Vehicle
-from app.driver import actions
+from app.driver import actions, codes
 from app.errors import AppError
+from app.log import get_logger
 from app.plans.edits import org_tz
 from app.schemas import (
+    CodeCheck,
+    CodeCheckIn,
+    CodeSent,
     CompleteStopIn,
     DriverDepot,
     DriverRoute,
@@ -54,6 +62,7 @@ from app.schemas import (
     VehicleSummary,
 )
 
+log = get_logger("app.driver")
 router = APIRouter(prefix="/driver", tags=["driver"])
 DriverUser = Annotated[AccessClaims, Depends(require_role("driver"))]
 
@@ -204,14 +213,32 @@ async def today(claims: DriverUser, session: TenantSession, request: Request, no
     summary="Start my route (idempotent by clientActionId)",
 )
 async def start_route(
-    route_id: uuid.UUID, body: StartRouteIn, claims: DriverUser, session: TenantSession, now: Now
+    route_id: uuid.UUID,
+    body: StartRouteIn,
+    claims: DriverUser,
+    session: TenantSession,
+    request: Request,
+    background: BackgroundTasks,
+    now: Now,
 ) -> JSONResponse:
     driver = await driver_of(session, claims)
     result = await actions.start_route(
         session, org_id=claims.org_id, user_id=claims.user_id, driver_id=driver.id,
         route_id=route_id, body=body, now=now,
     )  # fmt: skip
+    if result.send_codes_for is not None:
+        # Background tasks run after the response, so after the commit: the job finds the route.
+        background.add_task(_send_codes, request, claims.org_id, result.send_codes_for)
     return JSONResponse(result.body, status_code=result.status_code)
+
+
+async def _send_codes(request: Request, org_id: uuid.UUID, route_id: uuid.UUID) -> None:
+    try:
+        await request.app.state.jobs.enqueue(
+            "send_delivery_codes", org_id=str(org_id), route_id=str(route_id)
+        )
+    except Exception as exc:  # noqa: BLE001 - the route has started; resend covers each stop
+        log.error("delivery codes not queued", route_id=str(route_id), error=type(exc).__name__)
 
 
 @router.post(
@@ -235,7 +262,7 @@ async def complete_stop(
     result = await actions.complete_stop(
         session, org_id=claims.org_id, user_id=claims.user_id, driver_id=driver.id,
         stop_id=stop_id, body=body, now=now, photos=request.app.state.photo_store,
-        max_bytes=request.app.state.settings.photo_max_bytes,
+        settings=request.app.state.settings,
     )  # fmt: skip
     return JSONResponse(result.body, status_code=result.status_code)
 
@@ -255,4 +282,42 @@ async def photo_upload(
         session, request.app.state.photo_store, org_id=claims.org_id, driver_id=driver.id,
         stop_id=stop_id, max_bytes=settings.photo_max_bytes, ttl_s=settings.photo_upload_ttl_s,
         now=now,
+    )  # fmt: skip
+
+
+@router.post(
+    "/stops/{stop_id}/check-code",
+    response_model=CodeCheck,
+    summary="Check the customer's delivery code (3 wrong tries lock it)",
+    responses={409: {"description": "stop_already_completed"}},
+)
+async def check_code(
+    stop_id: uuid.UUID, body: CodeCheckIn, claims: DriverUser, session: TenantSession,
+    request: Request,
+) -> CodeCheck:  # fmt: skip
+    driver = await driver_of(session, claims)
+    return await codes.check_code(
+        session, request.app.state.settings, org_id=claims.org_id, driver_id=driver.id,
+        stop_id=stop_id, code=body.code,
+    )  # fmt: skip
+
+
+@router.post(
+    "/stops/{stop_id}/customer-code",
+    response_model=CodeSent,
+    summary="Text the customer a new delivery code",
+    responses={
+        409: {"description": "route_not_started, stop_already_completed, no_customer_phone"},
+        429: {"description": "code_sent_recently (wait a minute), too_many_codes"},
+        503: {"description": "sms_unavailable: the text couldn't be sent (retry)"},
+    },
+)
+async def resend_code(
+    stop_id: uuid.UUID, claims: DriverUser, session: TenantSession, request: Request, now: Now
+) -> CodeSent:
+    driver = await driver_of(session, claims)
+    return await codes.resend_code(
+        session, request.app.state.settings, sms=request.app.state.sms_sender,
+        demo_sms=request.app.state.demo_sms_sender, org_id=claims.org_id, driver_id=driver.id,
+        stop_id=stop_id, now=now,
     )  # fmt: skip
