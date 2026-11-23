@@ -67,7 +67,15 @@ services:
   s3:
     image: chrislusf/seaweedfs:3.97
     restart: unless-stopped
-    command: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data"]
+    # No preallocation and small volumes: by default each bucket volume takes 1 GB of disk up
+    # front, and a bucket gets several (14 GB for a handful of photos).
+    command:
+      - server
+      - -s3
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -dir=/data
+      - -master.volumePreallocate=false
+      - -master.volumeSizeLimitMB=256
     ports:
       - "${S3_PORT:-8333}:8333"
     volumes:
