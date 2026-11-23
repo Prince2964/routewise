@@ -288,6 +288,9 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
             Pod.synced_late,
             Pod.photo_key.is_not(None),
             Pod.code_status,
+            Pod.photo_deleted_at.is_not(None),
+            Pod.cod_collected_paise,
+            Pod.note,
         )
         .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
         .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id))
@@ -300,7 +303,9 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
     stops: dict[uuid.UUID, list[RouteStopOut]] = {}
     loads: dict[uuid.UUID, int] = {}
     done: dict[uuid.UUID, int] = {}
-    for st, o, text_, lat, lng, synced_late, has_photo, code_status in stop_rows:
+    for row in stop_rows:
+        st, o, text_, lat, lng, synced_late, has_photo, code_status = row[:8]
+        photo_deleted, cod_collected, note = row[8:]
         late = (
             max(0, st.planned_arrival_s - o.time_window_end_s)
             if st.planned_arrival_s is not None and o.time_window_end_s is not None
@@ -317,6 +322,8 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 status=st.status, completed_at=st.completed_at,
                 failure_reason=st.failure_reason, synced_late=bool(synced_late),
                 has_photo=bool(has_photo), code_status=code_status,
+                photo_deleted=bool(photo_deleted), cod_amount_paise=o.cod_amount_paise,
+                cod_collected_paise=cod_collected, note=note,
             )
         )  # fmt: skip
         loads[st.route_id] = loads.get(st.route_id, 0) + o.demand

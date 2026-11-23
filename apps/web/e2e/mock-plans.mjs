@@ -72,6 +72,7 @@ function makeRoutes(count, stopsEach, { straight = [] } = {}) {
         timeWindowEndS: windowed ? Math.floor(arrival / H) * H + 2 * H : null,
         demand: 1 + (i % 3), lateS: 0, lateness: null,
         status: "pending", completedAt: null, failureReason: null, syncedLate: false, hasPhoto: false, codeStatus: null,
+        photoDeleted: false, codAmountPaise: 0, codCollectedPaise: null, note: null,
       });
     }
     const pts = [[d.lat, d.lng], ...stops.map((s) => [s.location.lat, s.location.lng]), [d.lat, d.lng]];
@@ -339,7 +340,8 @@ function move(p, { orderId, toRouteId, toIndex }) {
     stop = { id: `pending-${orderId}`, sequence: 0, orderId, externalRef: waiting.externalRef,
       customerName: waiting.customerName, area: waiting.area, location: waiting.location,
       plannedArrivalS: null, plannedDepartureS: null, ...o, lateS: 0, lateness: null,
-      status: "pending", completedAt: null, failureReason: null, syncedLate: false, hasPhoto: false, codeStatus: null };
+      status: "pending", completedAt: null, failureReason: null, syncedLate: false, hasPhoto: false, codeStatus: null,
+        photoDeleted: false, codAmountPaise: 0, codCollectedPaise: null, note: null };
     p.unservedOrders = p.unservedOrders.filter((u) => u.orderId !== orderId);
   }
   if (to) {

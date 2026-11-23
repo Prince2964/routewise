@@ -618,6 +618,11 @@ class RouteStopOut(ApiModel):
     # A delivery photo (#16): GET /v1/stops/{id}/photo gives a short-lived link to it.
     has_photo: bool = False
     code_status: CodeStatus | None = None  # deliveries only
+    # Deleted after the org's retention period (#16); has_photo is false then.
+    photo_deleted: bool = False
+    cod_amount_paise: int = 0  # cash to collect
+    cod_collected_paise: int | None = None  # what the driver recorded (deliveries)
+    note: str | None = None  # the driver's note on a failed delivery
 
 
 class PlanRouteOut(ApiModel):

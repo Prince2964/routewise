@@ -254,8 +254,14 @@ export type StopOutcome = {
   syncedLate: boolean;
   /** The driver's delivery photo, opened through /api/pod-photo/{stopId} (#16). */
   photoUrl: string | null;
+  /** The photo was deleted after the org's retention period (no link then). */
+  photoDeleted: boolean;
   /** The customer's delivery code (#16), deliveries only. "unverified" needs a dispatcher's eye. */
   code: { kind: CodeStatus; label: string; title: string } | null;
+  /** Cash recorded on a delivery: "Cash ₹450 of ₹499" (`differs`) or "Cash ₹499". */
+  cash: { label: string; differs: boolean; title: string } | null;
+  /** The driver's note on a failed delivery. */
+  note: string | null;
 };
 
 const CODE_LABELS: Record<CodeStatus, { label: string; title: string }> = {
@@ -267,10 +273,22 @@ const CODE_LABELS: Record<CodeStatus, { label: string; title: string }> = {
   not_sent: { label: "No code", title: "No delivery code reached this customer (no phone number, or the SMS failed)" },
 };
 
+function cashOutcome(due: number, collected: number | null): StopOutcome["cash"] {
+  if (collected === null || (due === 0 && collected === 0)) return null;
+  if (collected === due) {
+    return { label: `Cash ${formatRupees(collected)}`, differs: false, title: `Collected ${formatRupees(collected)}, as due` };
+  }
+  return {
+    label: `Cash ${formatRupees(collected)} of ${formatRupees(due)}`,
+    differs: true,
+    title: `Collected ${formatRupees(collected)}; ${formatRupees(due)} was due`,
+  };
+}
+
 /** What happened at a stop, or null while it's still to do. */
 export function stopOutcome(
   stop: Pick<RouteStop, "id" | "status" | "completedAt" | "failureReason" | "syncedLate" | "hasPhoto"> &
-    Partial<Pick<RouteStop, "codeStatus">>,
+    Partial<Pick<RouteStop, "codeStatus" | "photoDeleted" | "codAmountPaise" | "codCollectedPaise" | "note">>,
 ): StopOutcome | null {
   if (stop.status !== "delivered" && stop.status !== "failed" && stop.status !== "skipped") return null;
   const label = stop.status === "delivered" ? "Delivered" : stop.status === "failed" ? "Failed" : "Skipped";
@@ -281,6 +299,9 @@ export function stopOutcome(
     time: stop.completedAt ? timeIST(stop.completedAt) : null,
     syncedLate: stop.syncedLate,
     photoUrl: stop.hasPhoto ? `/api/pod-photo/${stop.id}` : null,
+    photoDeleted: Boolean(stop.photoDeleted) && !stop.hasPhoto,
+    cash: stop.status === "delivered" ? cashOutcome(stop.codAmountPaise ?? 0, stop.codCollectedPaise ?? null) : null,
+    note: stop.status === "failed" ? (stop.note ?? null) : null,
     code: stop.status === "delivered" && stop.codeStatus ? { kind: stop.codeStatus, ...CODE_LABELS[stop.codeStatus] } : null,
   };
 }

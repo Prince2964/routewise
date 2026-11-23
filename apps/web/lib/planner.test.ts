@@ -43,6 +43,10 @@ function stop(i: number, window: [number, number] | null = null): RouteStop {
     syncedLate: false,
     hasPhoto: false,
     codeStatus: null,
+    photoDeleted: false,
+    codAmountPaise: 0,
+    codCollectedPaise: null,
+    note: null,
   };
 }
 

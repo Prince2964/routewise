@@ -10,17 +10,20 @@ import asyncio
 import selectors
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from datetime import UTC
 from typing import Any, ClassVar
 
 from arq.connections import RedisSettings
+from arq.cron import cron
 from arq.worker import Worker, func
 
 from app.auth.sms import ConsoleSmsSender, create_sms_sender
 from app.config import get_settings
 from app.deps import create_resources
-from app.jobs import JOBS
+from app.jobs import JOBS, purge_pod_photos
 from app.log import configure_logging, get_logger
 from app.plans.runner import fail_stale_jobs, write_worker_heartbeat
+from app.storage import create_photo_store
 
 log = get_logger("app.worker")
 HEARTBEAT_EVERY_S = 10
@@ -34,6 +37,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["resources"] = create_resources(_settings)
     ctx["sms_sender"] = create_sms_sender(_settings)  # customers' delivery codes (#16)
     ctx["demo_sms_sender"] = ConsoleSmsSender()  # demo orgs never reach a real gateway
+    ctx["photo_store"] = create_photo_store(_settings)  # photo retention (#16)
     # OR-Tools is CPU-bound: solve in separate processes (one per start, run in parallel) so
     # this worker's other jobs and heartbeats keep running.
     ctx["solver_pool"] = ProcessPoolExecutor(max_workers=_settings.optimize_starts)
@@ -67,6 +71,11 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     functions: ClassVar[list] = [func(job, name=name, timeout=3600) for name, job in JOBS.items()]
+    # Daily at 21:30 UTC (03:00 IST): delivery photos past retention, stale codes (#16).
+    cron_jobs: ClassVar[list] = [
+        cron(purge_pod_photos, hour={21}, minute={30}, run_at_startup=False, timeout=3600)
+    ]
+    timezone = UTC
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(str(_settings.redis_url))
@@ -78,6 +87,8 @@ def main() -> None:
     async def run() -> None:
         worker = Worker(
             functions=WorkerSettings.functions,
+            cron_jobs=WorkerSettings.cron_jobs,
+            timezone=WorkerSettings.timezone,
             on_startup=startup,
             on_shutdown=shutdown,
             redis_settings=WorkerSettings.redis_settings,

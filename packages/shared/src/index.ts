@@ -609,6 +609,13 @@ export type RouteStop = {
   hasPhoto: boolean;
   /** The customer's delivery code (#16), on deliveries only. */
   codeStatus: CodeStatus | null;
+  /** The photo was deleted after the org's retention period (90 days by default). */
+  photoDeleted: boolean;
+  /** Cash to collect, and what the driver recorded on delivery. */
+  codAmountPaise: Paise;
+  codCollectedPaise: Paise | null;
+  /** The driver's note on a failed delivery. */
+  note: string | null;
 };
 
 export type PlanRoute = {

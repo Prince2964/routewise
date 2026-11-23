@@ -38,6 +38,10 @@ function stop(i: number, over: Partial<RouteStop> = {}): RouteStop {
     syncedLate: false,
     hasPhoto: false,
     codeStatus: null,
+    photoDeleted: false,
+    codAmountPaise: 0,
+    codCollectedPaise: null,
+    note: null,
     ...over,
   };
 }
@@ -124,7 +128,10 @@ describe("display maths", () => {
       time: "14:05",
       syncedLate: false,
       photoUrl: null,
+      photoDeleted: false,
       code: null,
+      cash: null,
+      note: null,
     });
     expect(stopOutcome(suresh.stops[1])).toMatchObject({ reason: "Other reason", time: "14:40", syncedLate: true });
     expect(stopOutcome(stop(3, { status: "delivered", completedAt: "2026-11-22T06:00:00Z" }))).toMatchObject({
@@ -142,6 +149,18 @@ describe("display maths", () => {
     expect(coded("unverified")).toMatchObject({ kind: "unverified", label: "Code not verified" });
     expect(coded("not_sent")).toMatchObject({ kind: "not_sent", label: "No code" });
     expect(coded(null)).toBeNull();
+
+    const paid = (codAmountPaise: number, codCollectedPaise: number | null) =>
+      stopOutcome(stop(7, { status: "delivered", completedAt: "2026-11-22T06:00:00Z", codAmountPaise, codCollectedPaise }))?.cash;
+    expect(paid(49900, 49900)).toEqual({ label: "Cash ₹499", differs: false, title: "Collected ₹499, as due" });
+    expect(paid(49900, 45000)).toEqual({ label: "Cash ₹450 of ₹499", differs: true, title: "Collected ₹450; ₹499 was due" });
+    expect(paid(0, 10000)).toMatchObject({ label: "Cash ₹100 of ₹0", differs: true });
+    expect(paid(0, null)).toBeNull();
+    expect(paid(0, 0)).toBeNull();
+    const gone = stopOutcome(stop(8, { status: "delivered", completedAt: "2026-11-22T06:00:00Z", photoDeleted: true }));
+    expect(gone).toMatchObject({ photoUrl: null, photoDeleted: true });
+    const noted = stopOutcome(stop(9, { status: "failed", failureReason: "other", note: "Gate locked", completedAt: "2026-11-22T06:00:00Z" }));
+    expect(noted).toMatchObject({ reason: "Other reason", note: "Gate locked" });
     expect(stopOutcome(stop(6, { status: "failed", failureReason: "refused", completedAt: "2026-11-22T06:00:00Z" }))?.code).toBeNull();
     expect(timeIST("2026-11-21T18:45:00Z")).toBe("00:15");
   });
@@ -253,6 +272,43 @@ describe("the editor shows fresh driver progress", () => {
     rerender({ p: refreshed });
     expect(result.current.plan?.routesDetail[0].status).toBe("in_progress");
     expect(result.current.plan?.started).toBe(true);
+  });
+
+  it("a delivery shows the cash against what was due, an old one that its photo was deleted", () => {
+    const r = {
+      ...suresh,
+      stops: suresh.stops.map((x, i) =>
+        i === 0
+          ? { ...x, status: "delivered" as const, completedAt: "2026-11-22T09:30:00Z", codAmountPaise: 49900, codCollectedPaise: 45000 }
+          : i === 1
+            ? { ...x, status: "delivered" as const, completedAt: "2026-11-22T09:40:00Z", photoDeleted: true }
+            : x,
+      ),
+    };
+    render(
+      <DndContext>
+        <StopsPanel n={1} route={r} routes={numberRoutes([r])} editable={false} dropAt={null} onMove={() => {}} onClose={() => {}} />
+      </DndContext>,
+    );
+    const [first, second] = screen.getAllByTestId("stop-outcome");
+    const cash = within(first).getByTestId("stop-cash");
+    expect(cash).toHaveTextContent("Cash ₹450 of ₹499");
+    expect(cash).toHaveAttribute("title", "Collected ₹450; ₹499 was due");
+    expect(within(second).queryByTestId("stop-photo")).toBeNull();
+    expect(within(second).getByTestId("stop-photo-deleted")).toHaveTextContent("Photo deleted");
+  });
+
+  it("a failed delivery shows the driver's note", () => {
+    const r = {
+      ...suresh,
+      stops: suresh.stops.map((x, i) => (i === 1 ? { ...x, note: "Gate locked, guard absent" } : x)),
+    };
+    render(
+      <DndContext>
+        <StopsPanel n={1} route={r} routes={numberRoutes([r])} editable={false} dropAt={null} onMove={() => {}} onClose={() => {}} />
+      </DndContext>,
+    );
+    expect(within(screen.getAllByTestId("stop-outcome")[1]).getByTestId("stop-note")).toHaveTextContent("“Gate locked, guard absent”");
   });
 
   it("a delivery says whether the customer's code was verified", () => {

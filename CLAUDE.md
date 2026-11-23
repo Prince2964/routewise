@@ -71,6 +71,12 @@ Guidance for Claude Code when working in this repo.
     `deliver.ts` uploads it (presigned POST) before completing; `photo_missing` re-uploads. The
     photo is deleted when the action leaves the outbox (server accepted, or discarded). The
     console opens it via `/api/pod-photo/{stopId}` (a 5-minute link from `GET /v1/stops/{id}/photo`).
+  - **POD retention (#16):** `app/driver/retention.py`. Photos are deleted
+    `orgs.pod_photo_retention_days` (90) after the delivery: the object first, then
+    `pod.photo_key` is cleared and `photo_deleted_at` set (the rest of the POD stays). Delivery
+    codes older than 2 days go too. The worker runs it daily at 03:00 IST (arq cron); on demand:
+    `python -m app.cli purge-pod-photos [--as-of ...]`; per org: `set-photo-retention`. Orgs come
+    from `pod_cleanup_orgs()` (SECURITY DEFINER, IDs only); the rest runs under RLS.
   - **Tests:** jest-expo + React Native Testing Library 14, whose `render`, `fireEvent` and
     `act` are async (always `await` them). Screen tests use `src/today/testing.tsx` (real
     providers over a fake API). `pnpm --filter @routewise/driver test`; runs in CI.
