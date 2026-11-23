@@ -1,4 +1,4 @@
-"""Driver actions (#16): start a route, record a failed delivery. Both come from the app's
+"""Driver actions (#16): start a route, record a failed delivery or a delivery (photo, cash). Both come from the app's
 outbox: idempotent by clientActionId, with phone times (clamped), "synced late" after an hour,
 and the first outcome wins."""
 
@@ -255,7 +255,8 @@ def test_a_route_must_be_started_first(env, driver, route) -> None:
         ({}, "failureReason"),
         ({"failureReason": "other"}, "note"),
         ({"failureReason": "other", "note": "   "}, "note"),
-        ({"outcome": "delivered"}, "outcome"),
+        ({"failureReason": "refused", "photoKey": "pod/x.jpg"}, "photoKey"),
+        ({"failureReason": "refused", "codCollectedPaise": 100}, "codCollectedPaise"),
     ],
 )
 def test_reasons_are_checked(env, driver, started, body, field) -> None:
@@ -327,6 +328,179 @@ def test_a_failure_that_syncs_hours_later_is_kept_and_marked_late(env, driver, s
     assert datetime.fromisoformat(res.json()["completedAt"]) == datetime.fromisoformat(captured)
     (late,) = one(env, "SELECT synced_late FROM pod WHERE route_stop_id = %s", started.stops[2])
     assert late is True
+
+
+# ------------------------------------------------------------------ deliveries (PR 7)
+
+
+def upload_url(env: Env, access: str, stop: uuid.UUID):
+    return post(env, access, f"/v1/driver/stops/{stop}/photo-upload", {})
+
+
+def photo(env: Env, access: str, stop: uuid.UUID, **put) -> str:
+    """Ask for an upload and "upload" it to the fake store; the key to complete with."""
+    res = upload_url(env, access, stop)
+    assert res.status_code == 200, res.text
+    key = res.json()["key"]
+    env.photos.put(key, **put)
+    return key
+
+
+def deliver(env: Env, access: str, stop: uuid.UUID, **body):
+    return complete(env, access, stop, outcome="delivered", **body)
+
+
+def set_cod(env: Env, stop: uuid.UUID, paise: int) -> None:
+    env.db.execute(
+        "UPDATE orders SET cod_amount_paise = %s FROM route_stops s "
+        "WHERE s.id = %s AND orders.id = s.order_id",
+        (paise, stop),
+    )
+    env.db.commit()
+
+
+def test_a_photo_upload_is_for_one_key_of_my_stop(env, people, driver, route) -> None:
+    stop = route.stops[0]
+    res = upload_url(env, driver, stop)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["key"].startswith(f"pod/{people.org_id}/{stop}/") and body["key"].endswith(".jpg")
+    assert body["fields"]["key"] == body["key"] and body["maxBytes"] == 1024 * 1024
+    expires = datetime.fromisoformat(body["expiresAt"])
+    assert expires == env.clock() + timedelta(minutes=10)
+    assert upload_url(env, driver, stop).json()["key"] != body["key"]  # a new key each time
+
+    other = build(
+        env, people.org_id, uuid.UUID(add_driver(env, people.org_id, "Karan")), day=route_day(env)
+    )
+    res = upload_url(env, driver, other.stops[0])
+    assert res.status_code == 404 and error_code(res) == "not_found"
+
+
+def test_a_delivery_is_recorded(env, driver, started) -> None:
+    stop = started.stops[0]
+    set_cod(env, stop, 0)
+    key = photo(env, driver, stop)
+    res = deliver(env, driver, stop, photoKey=key, capturedAt=iso(env, -60),
+                  location={"lat": 28.53, "lng": 77.22})  # fmt: skip
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["status"] == "delivered" and body["failureReason"] is None
+    pod = one(
+        env,
+        "SELECT outcome, photo_key, cod_collected_paise, failure_reason, otp_verified "
+        "FROM pod WHERE route_stop_id = %s",
+        stop,
+    )
+    assert pod == ("delivered", key, None, None, False)
+    (order_status,) = one(
+        env,
+        "SELECT o.status FROM orders o JOIN route_stops s ON s.order_id = o.id WHERE s.id = %s",
+        stop,
+    )
+    assert order_status == "delivered"
+    res = upload_url(env, driver, stop)  # done: no more photos for it
+    assert res.status_code == 409 and error_code(res) == "stop_already_completed"
+
+
+@pytest.mark.parametrize(
+    "put",
+    [
+        None,  # never uploaded (or the upload failed)
+        {"size": 1024 * 1024 + 1},  # bigger than allowed
+        {"content_type": "image/png"},
+    ],
+)
+def test_a_delivery_needs_its_photo_in_the_store(env, driver, started, put) -> None:
+    stop = started.stops[0]
+    set_cod(env, stop, 0)
+    key = upload_url(env, driver, stop).json()["key"]
+    if put is not None:
+        env.photos.put(key, **put)
+    cid = str(uuid.uuid4())
+    res = deliver(env, driver, stop, clientActionId=cid, photoKey=key)
+    assert res.status_code == 409 and error_code(res) == "photo_missing"
+    assert res.json()["error"]["details"][0]["loc"] == ["body", "photoKey"]
+    (n,) = one(env, "SELECT count(*) FROM pod WHERE route_stop_id = %s", stop)
+    assert n == 0
+    # The app uploads again and resends the same action: now it goes through.
+    env.photos.put(key)
+    assert deliver(env, driver, stop, clientActionId=cid, photoKey=key).status_code == 200
+
+
+def test_the_photo_must_be_for_this_stop(env, driver, started) -> None:
+    other_stop = photo(env, driver, started.stops[1])
+    for key in (other_stop, "pod/../../etc/passwd.jpg", "anything.jpg"):
+        res = deliver(env, driver, started.stops[0], photoKey=key)
+        assert res.status_code == 422, res.text
+        assert res.json()["error"]["details"][0]["loc"] == ["body", "photoKey"]
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({}, "photoKey"),
+        ({"photoKey": "k", "failureReason": "refused"}, "failureReason"),
+        ({"photoKey": "k", "note": "left with guard"}, "note"),
+        ({"photoKey": "k", "codCollectedPaise": -1}, "codCollectedPaise"),
+    ],
+)
+def test_delivery_fields_are_checked(env, driver, started, body, field) -> None:
+    res = deliver(env, driver, started.stops[0], **body)
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["details"][0]["loc"][-1] == field
+
+
+def test_cash_due_must_be_entered_and_a_different_amount_is_kept(env, driver, started) -> None:
+    a, b = started.stops[0], started.stops[1]
+    set_cod(env, a, 1_250_00)
+    set_cod(env, b, 1_250_00)
+    res = deliver(env, driver, a, photoKey=photo(env, driver, a))
+    assert res.status_code == 422
+    assert res.json()["error"]["details"][0]["loc"] == ["body", "codCollectedPaise"]
+    res = deliver(env, driver, a, photoKey=photo(env, driver, a), codCollectedPaise=1_250_00)
+    assert res.status_code == 200, res.text
+    # Short by Rs 50: recorded as collected (the dispatcher sees the difference), not refused.
+    res = deliver(env, driver, b, photoKey=photo(env, driver, b), codCollectedPaise=1_200_00)
+    assert res.status_code == 200, res.text
+    rows = env.db.execute(
+        "SELECT s.id, p.cod_collected_paise, o.cod_amount_paise FROM pod p "
+        "JOIN route_stops s ON s.id = p.route_stop_id JOIN orders o ON o.id = s.order_id "
+        "WHERE s.id IN (%s, %s)",
+        (a, b),
+    ).fetchall()
+    env.db.commit()
+    assert {r[0]: r[1:] for r in rows} == {a: (1_250_00, 1_250_00), b: (1_200_00, 1_250_00)}
+
+
+def test_no_cash_due_needs_no_amount(env, driver, started) -> None:
+    stop = started.stops[0]
+    set_cod(env, stop, 0)
+    assert deliver(env, driver, stop, photoKey=photo(env, driver, stop)).status_code == 200
+
+
+def test_a_store_outage_is_retried_not_refused(env, driver, started) -> None:
+    stop = started.stops[0]
+    set_cod(env, stop, 0)
+    key = photo(env, driver, stop)
+    env.photos.down = True
+    res = deliver(env, driver, stop, photoKey=key)
+    assert res.status_code == 503 and error_code(res) == "storage_unavailable"
+    env.photos.down = False
+    assert deliver(env, driver, stop, photoKey=key).status_code == 200
+
+
+def test_a_delivery_resend_gets_the_first_answer(env, driver, started) -> None:
+    stop, cid = started.stops[0], str(uuid.uuid4())
+    set_cod(env, stop, 0)
+    key = photo(env, driver, stop)
+    first = deliver(env, driver, stop, clientActionId=cid, photoKey=key)
+    assert first.status_code == 200
+    env.photos.objects.clear()  # even if the photo were gone by now
+    again = deliver(env, driver, stop, clientActionId=cid, photoKey=key)
+    assert again.status_code == 200 and again.json() == first.json()
+    res = complete(env, driver, stop, failureReason="refused")  # another action
+    assert res.status_code == 409 and error_code(res) == "stop_already_completed"
 
 
 # ------------------------------------------------------------------ isolation, privacy

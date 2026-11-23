@@ -21,6 +21,7 @@ from app.jobs import ArqQueue, InlineQueue, JobQueue
 from app.log import configure_logging, get_logger
 from app.middleware import RequestContextMiddleware
 from app.schemas import ERROR_RESPONSES
+from app.storage import PhotoStore, create_photo_store
 
 log = get_logger("app")
 
@@ -33,12 +34,14 @@ def create_app(
     demo_sms_sender: SmsSender | None = None,
     clock: Callable[[], datetime] | None = None,
     job_queue: JobQueue | None = None,
+    photo_store: PhotoStore | None = None,
 ) -> FastAPI:
     """Build the app. `settings` defaults to the environment (validated here, so bad config
     fails at startup). For tests: `ready_checks` replaces the Postgres/Redis checks,
     `sms_sender` the SMS sender (and `demo_sms_sender` the one demo orgs use: always the console
     sender otherwise), `clock` the current time used by auth, and `job_queue` the
-    background job queue (an `InlineQueue` runs jobs in-process)."""
+    background job queue (an `InlineQueue` runs jobs in-process), and `photo_store` the object
+    store for delivery photos (`FakePhotoStore`)."""
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_format)
 
@@ -79,6 +82,7 @@ def create_app(
     # Demo orgs (invented phone numbers) never get real SMS, whatever SMS_SENDER is.
     app.state.demo_sms_sender = demo_sms_sender or ConsoleSmsSender()
     app.state.clock = clock or utc_now
+    app.state.photo_store = photo_store or create_photo_store(settings)
 
     install_error_handlers(app)
     app.include_router(health.router)

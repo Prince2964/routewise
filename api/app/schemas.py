@@ -788,16 +788,34 @@ class RouteStarted(ApiModel):
 
 
 class CompleteStopIn(ApiModel):
-    """POST /v1/driver/stops/{id}/complete. Only `failed` for now; `delivered` (photo, customer
-    code, cash) comes with #16 PR 7."""
+    """POST /v1/driver/stops/{id}/complete.
+
+    - `failed`: `failureReason` (and a `note` for "other").
+    - `delivered`: `photoKey` from this stop's photo upload, and `codCollectedPaise` when the
+      order has cash to collect (a different amount is recorded and flagged, never refused).
+      The customer code comes with #16 PR 8."""
 
     client_action_id: uuid.UUID
     outcome: StopOutcome
     failure_reason: FailureReason | None = None
     note: str | None = Field(default=None, max_length=500)  # required for "other"
+    photo_key: str | None = Field(default=None, max_length=200)
+    cod_collected_paise: int | None = Field(default=None, ge=0, le=10_000_000_00)
     arrived_at: datetime | None = None
     captured_at: datetime | None = None  # when the driver recorded it (phone clock)
     location: LatLng | None = None
+
+
+class PhotoUpload(ApiModel):
+    """POST /v1/driver/stops/{id}/photo-upload: send a multipart/form-data POST to `url` with
+    `fields` and then the JPEG as `file` (at most `maxBytes`, before `expiresAt`). Then
+    complete the stop with `photoKey: key`."""
+
+    key: str
+    url: str
+    fields: dict[str, str]
+    expires_at: datetime
+    max_bytes: int
 
 
 class StopCompleted(ApiModel):

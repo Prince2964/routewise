@@ -18,6 +18,7 @@ from app.auth.sms import FakeSmsSender
 from app.config import load_settings
 from app.jobs import InlineQueue
 from app.main import create_app
+from app.storage import FakePhotoStore
 from tests.conftest import sync_url
 
 PASSWORD = "correct-horse-battery"
@@ -87,6 +88,7 @@ class Env:
     settings: object
     jobs: InlineQueue | None = None
     demo_sms: FakeSmsSender | None = None  # what demo-org drivers' codes go through
+    photos: FakePhotoStore | None = None  # delivery photos (#16): `put` stands in for an upload
 
     def login(self, email: str, password: str = PASSWORD, **kw):
         return self.client.post("/v1/auth/login", json={"email": email, "password": password}, **kw)
@@ -129,13 +131,15 @@ def make_env(migrated_db, live_settings) -> Iterator[Callable[..., Env]]:
         sms, demo_sms, clock = FakeSmsSender(), FakeSmsSender(), Clock()
         jobs = job_queue or InlineQueue()  # background jobs run in-process
         jobs.ctx.setdefault("now", clock)
+        photos = FakePhotoStore()
         app = create_app(
-            settings, sms_sender=sms, demo_sms_sender=demo_sms, clock=clock, job_queue=jobs
-        )
+            settings, sms_sender=sms, demo_sms_sender=demo_sms, clock=clock, job_queue=jobs,
+            photo_store=photos,
+        )  # fmt: skip
         client = TestClient(app)
         client.__enter__()
         made.append(client)
-        return Env(client, sms, clock, conn, settings, jobs, demo_sms)
+        return Env(client, sms, clock, conn, settings, jobs, demo_sms, photos)
 
     yield make
     for c in made:

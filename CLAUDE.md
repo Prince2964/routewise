@@ -179,6 +179,15 @@ Guidance for Claude Code when working in this repo.
     first outcome for a stop wins (409 `stop_already_completed`). Start locks the plan row
     (like driver changes and unpublish). Failure reasons: `FAILURE_REASONS`; "other" needs a
     note. `driver_actions` holds IDs and statuses only.
+  - **Delivery photos (#16):** `app/storage.py` (`PhotoStore`: `S3PhotoStore`, tests use
+    `FakePhotoStore` via `env.photos`). The phone gets a presigned POST
+    (`POST /v1/driver/stops/{id}/photo-upload`: one key `pod/{org}/{stop}/{random}.jpg`, JPEG,
+    at most 1 MB, 10 minutes) and uploads straight to the store; "delivered" names the key, and
+    the API checks the object (missing, too big or not a JPEG: 409 `photo_missing`; store down:
+    503). Cash collected that differs from `orders.cod_amount_paise` is recorded, not refused.
+    Dev and CI use SeaweedFS (Compose `s3`; MinIO has no images any more); create the bucket
+    with `python -m app.cli storage-bootstrap`. Presigned URLs use `S3_PUBLIC_URL` (the phone
+    can't reach localhost).
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes
@@ -193,7 +202,8 @@ Guidance for Claude Code when working in this repo.
   module that makes network calls (to OSRM), through an injected `fetch` callable so tests can
   fake it. See "Solver" below.
 - `infra/docker-compose.yml`: Postgres 16 with PostGIS and TimescaleDB (`timescale/timescaledb-ha`,
-  pinned to the same tag as the `python (api)` CI job; change both together), Redis, OSRM. OSRM
+  pinned to the same tag as the `python (api)` CI job; change both together), Redis, OSRM,
+  SeaweedFS (`s3`, S3-compatible photo storage; same tag as CI). OSRM
   data lives in `infra/osrm/data` (git-ignored).
 
 ## Commands

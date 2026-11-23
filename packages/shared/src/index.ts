@@ -689,18 +689,36 @@ export type RouteStarted = {
 };
 
 /**
- * POST /v1/driver/stops/{id}/complete. Only "failed" for now ("delivered", with proof of
- * delivery, comes later). "other" needs a note (max 500 characters).
- * 409 `route_not_started`, `stop_already_completed` (first outcome wins).
+ * POST /v1/driver/stops/{id}/complete.
+ * - "failed": `failureReason`; "other" needs a note (max 500 characters).
+ * - "delivered": `photoKey` from this stop's `PhotoUpload`, and `codCollectedPaise` when the
+ *   order has cash to collect (a different amount is recorded and flagged, not refused).
+ * 409 `route_not_started`, `stop_already_completed` (first outcome wins), `photo_missing`
+ * (upload the photo again); 503 `storage_unavailable` (retry).
  */
 export type CompleteStopRequest = {
   clientActionId: string;
   outcome: StopOutcome;
   failureReason?: FailureReason | null;
   note?: string | null;
+  photoKey?: string | null;
+  codCollectedPaise?: Paise | null;
   arrivedAt?: string | null;
   capturedAt?: string | null;
   location?: LatLng | null;
+};
+
+/**
+ * POST /v1/driver/stops/{id}/photo-upload: a multipart/form-data POST to `url` with `fields`,
+ * then the JPEG as `file` (at most `maxBytes`, before `expiresAt`). Then complete the stop with
+ * `photoKey: key`.
+ */
+export type PhotoUpload = {
+  key: string;
+  url: string;
+  fields: Record<string, string>;
+  expiresAt: string;
+  maxBytes: number;
 };
 
 export type StopCompleted = {

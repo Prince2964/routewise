@@ -16,6 +16,7 @@
     python -m app.cli geocode-bakeoff --providers mappls,nominatim
 
     python -m app.cli db-bootstrap --admin-url postgresql://postgres:...@localhost:5432/postgres
+    python -m app.cli storage-bootstrap            (create the photo bucket; dev and CI)
 
 Passwords are prompted for (or read from stdin with --password-stdin). Drivers log in by OTP
 and get no password; creating a driver user also creates their driver profile.
@@ -53,6 +54,7 @@ from app.deps import create_resources
 from app.geocode import LatLng
 from app.geocode.assess import haversine_km
 from app.phone import normalize_phone
+from app.storage import S3PhotoStore
 
 
 class CliError(Exception):
@@ -249,6 +251,14 @@ async def _run(args: argparse.Namespace) -> str:
         except BootstrapError as exc:
             raise CliError(str(exc)) from None
         return "\n".join(f"ok: {line}" for line in lines)
+    if args.command == "storage-bootstrap":
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            created = S3PhotoStore(settings).ensure_bucket()
+        except (BotoCoreError, ClientError) as exc:  # unreachable store, bad keys
+            raise CliError(f"object storage at {settings.s3_endpoint_url}: {exc}") from None
+        return f"{'created' if created else 'ok'}: bucket {settings.s3_bucket}"
 
     # Admin commands work across orgs: connect as the owner role (bypasses RLS).
     resources = create_resources(
@@ -403,6 +413,9 @@ def _parser() -> argparse.ArgumentParser:
         "--admin-url",
         required=True,
         help="superuser URL, e.g. postgresql://routewise:routewise@localhost:5432/postgres",
+    )
+    sub.add_parser(
+        "storage-bootstrap", help="create the delivery-photo bucket if needed (dev and CI)"
     )
     return p
 
