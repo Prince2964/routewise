@@ -1,0 +1,164 @@
+"""Object storage for proof-of-delivery photos (#16), behind `PhotoStore`.
+
+The phone never sends a photo through the API. It asks for a presigned upload
+(`POST /v1/driver/stops/{id}/photo-upload`), sends the JPEG straight to the store, and then
+names the key when it completes the stop. The upload's policy allows one key, `image/jpeg`
+only, at most `photo_max_bytes`, for `photo_upload_ttl_s`; on complete the API checks the object
+again (`stat`), so a store that doesn't enforce policies still can't take anything else.
+
+Keys are `pod/{org_id}/{stop_id}/{random}.jpg`: IDs only, never personal data, and a key names
+the org and stop it belongs to (`photo_key_for`).
+
+Implementations: `S3PhotoStore` (any S3-compatible store: SeaweedFS in docker-compose and CI,
+S3 Mumbai in production) and `FakePhotoStore` (tests).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Protocol
+
+from app.config import Settings
+
+JPEG = "image/jpeg"
+_KEY = re.compile(r"^pod/(?P<org>[0-9a-f-]{36})/(?P<stop>[0-9a-f-]{36})/[0-9a-f]{32}\.jpg$")
+
+
+def new_photo_key(org_id: uuid.UUID, stop_id: uuid.UUID) -> str:
+    return f"pod/{org_id}/{stop_id}/{uuid.uuid4().hex}.jpg"
+
+
+def photo_key_for(key: str, org_id: uuid.UUID, stop_id: uuid.UUID) -> bool:
+    """Whether `key` is a photo key of this org's stop (made by `new_photo_key`)."""
+    m = _KEY.match(key)
+    return bool(m) and m["org"] == str(org_id) and m["stop"] == str(stop_id)
+
+
+@dataclass(frozen=True)
+class PresignedUpload:
+    """A multipart/form-data POST: send `fields` first, then the file as `file`."""
+
+    url: str
+    fields: dict[str, str]
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class StoredObject:
+    size: int
+    content_type: str | None
+
+
+class StorageUnavailable(Exception):
+    """The store couldn't be reached or refused our credentials (not: the object is missing)."""
+
+
+class PhotoStore(Protocol):
+    def presign_upload(
+        self, key: str, *, max_bytes: int, ttl_s: int, now: datetime
+    ) -> PresignedUpload: ...
+
+    async def stat(self, key: str) -> StoredObject | None:
+        """The object's size and type, or None if there's no such object."""
+        ...
+
+
+class S3PhotoStore:
+    def __init__(self, settings: Settings) -> None:
+        import boto3
+        from botocore.config import Config
+
+        self.bucket = settings.s3_bucket
+        cfg = Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "path"},  # SeaweedFS (no per-bucket hostnames)
+            connect_timeout=3,
+            read_timeout=5,
+            retries={"max_attempts": 2},
+        )
+
+        def client(endpoint: str | None):
+            return boto3.client(
+                "s3",
+                endpoint_url=endpoint,
+                region_name=settings.s3_region,
+                aws_access_key_id=settings.s3_access_key_id.get_secret_value(),
+                aws_secret_access_key=settings.s3_secret_access_key.get_secret_value(),
+                config=cfg,
+            )
+
+        self._client = client(settings.s3_endpoint_url)
+        # Presigning makes no network call; this one only puts the phone-facing host in URLs.
+        self._public = client(settings.s3_public_url) if settings.s3_public_url else self._client
+
+    def presign_upload(
+        self, key: str, *, max_bytes: int, ttl_s: int, now: datetime
+    ) -> PresignedUpload:
+        p = self._public.generate_presigned_post(
+            self.bucket,
+            key,
+            Fields={"Content-Type": JPEG},
+            Conditions=[{"Content-Type": JPEG}, ["content-length-range", 1, max_bytes]],
+            ExpiresIn=ttl_s,
+        )
+        return PresignedUpload(p["url"], dict(p["fields"]), now + timedelta(seconds=ttl_s))
+
+    def _head(self, key: str) -> StoredObject | None:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            h = self._client.head_object(Bucket=self.bucket, Key=key)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise StorageUnavailable(str(e)) from e
+        except BotoCoreError as e:
+            raise StorageUnavailable(str(e)) from e
+        return StoredObject(int(h["ContentLength"]), h.get("ContentType"))
+
+    async def stat(self, key: str) -> StoredObject | None:
+        return await asyncio.to_thread(self._head, key)
+
+    def ensure_bucket(self) -> bool:
+        """Create the bucket if it doesn't exist (dev and CI; `app.cli storage-bootstrap`).
+        True if it was created."""
+        from botocore.exceptions import ClientError
+
+        try:
+            self._client.head_bucket(Bucket=self.bucket)
+            return False
+        except ClientError:
+            self._client.create_bucket(Bucket=self.bucket)
+            return True
+
+
+@dataclass
+class FakePhotoStore:
+    """In memory, for tests: `put` stands in for the phone's upload."""
+
+    objects: dict[str, StoredObject] = field(default_factory=dict)
+    presigned: list[str] = field(default_factory=list)
+    down: bool = False
+
+    def presign_upload(
+        self, key: str, *, max_bytes: int, ttl_s: int, now: datetime
+    ) -> PresignedUpload:
+        self.presigned.append(key)
+        fields = {"key": key, "Content-Type": JPEG, "policy": f"max={max_bytes}"}
+        return PresignedUpload("http://fake-store/pod", fields, now + timedelta(seconds=ttl_s))
+
+    def put(self, key: str, size: int = 200_000, content_type: str | None = JPEG) -> None:
+        self.objects[key] = StoredObject(size, content_type)
+
+    async def stat(self, key: str) -> StoredObject | None:
+        if self.down:
+            raise StorageUnavailable("fake store is down")
+        return self.objects.get(key)
+
+
+def create_photo_store(settings: Settings) -> PhotoStore:
+    return S3PhotoStore(settings)

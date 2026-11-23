@@ -47,6 +47,7 @@ from app.schemas import (
     DriverStop,
     DriverToday,
     LatLng,
+    PhotoUpload,
     RouteStarted,
     StartRouteIn,
     StopCompleted,
@@ -217,14 +218,41 @@ async def start_route(
     "/stops/{stop_id}/complete",
     response_model=StopCompleted,
     summary="Record a stop's outcome (idempotent by clientActionId)",
-    responses={409: {"description": "route_not_started, stop_already_completed"}},
+    responses={
+        409: {"description": "route_not_started, stop_already_completed, photo_missing"},
+        503: {"description": "storage_unavailable: the photo store can't be reached (retry)"},
+    },
 )
 async def complete_stop(
-    stop_id: uuid.UUID, body: CompleteStopIn, claims: DriverUser, session: TenantSession, now: Now
+    stop_id: uuid.UUID,
+    body: CompleteStopIn,
+    claims: DriverUser,
+    session: TenantSession,
+    request: Request,
+    now: Now,
 ) -> JSONResponse:
     driver = await driver_of(session, claims)
     result = await actions.complete_stop(
         session, org_id=claims.org_id, user_id=claims.user_id, driver_id=driver.id,
-        stop_id=stop_id, body=body, now=now,
+        stop_id=stop_id, body=body, now=now, photos=request.app.state.photo_store,
+        max_bytes=request.app.state.settings.photo_max_bytes,
     )  # fmt: skip
     return JSONResponse(result.body, status_code=result.status_code)
+
+
+@router.post(
+    "/stops/{stop_id}/photo-upload",
+    response_model=PhotoUpload,
+    summary="A presigned upload for a delivery photo of my stop (JPEG, size-limited)",
+    responses={409: {"description": "stop_already_completed"}},
+)
+async def photo_upload(
+    stop_id: uuid.UUID, claims: DriverUser, session: TenantSession, request: Request, now: Now
+) -> PhotoUpload:
+    driver = await driver_of(session, claims)
+    settings = request.app.state.settings
+    return await actions.photo_upload(
+        session, request.app.state.photo_store, org_id=claims.org_id, driver_id=driver.id,
+        stop_id=stop_id, max_bytes=settings.photo_max_bytes, ttl_s=settings.photo_upload_ttl_s,
+        now=now,
+    )  # fmt: skip

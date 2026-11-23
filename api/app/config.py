@@ -27,6 +27,9 @@ AUTH_ROLE = "routewise_auth"  # NOLOGIN; owns the pre-org auth lookup functions
 # Local dev passwords (docker-compose); never valid in prod.
 DEFAULT_DB_PASSWORDS = {"routewise", OWNER_ROLE, APP_ROLE}
 DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-change-me"  # never valid in prod
+# The docker-compose object store's keys (infra/seaweedfs/s3.json); never valid in prod.
+DEV_S3_ACCESS_KEY = "routewise"
+DEV_S3_SECRET = "routewise-dev-secret"
 HOUR = 3600
 
 
@@ -136,6 +139,22 @@ class Settings(BaseSettings):
     # Staged rows (personal data) are deleted this long after upload if never imported.
     import_retention_s: int = Field(default=24 * HOUR, ge=60)
 
+    # --- object storage: proof-of-delivery photos (#16) ---
+    # Any S3-compatible store: SeaweedFS in docker-compose for dev and CI, S3 (Mumbai) in
+    # production (#20). The API presigns uploads (the phone sends the photo straight to the
+    # store) and checks the object before accepting a delivery.
+    s3_endpoint_url: str | None = "http://localhost:8333"  # None = AWS S3 for the region
+    # What the phone uses in presigned URLs, when it differs from s3_endpoint_url (a phone on
+    # the dev hotspot can't reach localhost: http://<your LAN IP>:8333).
+    s3_public_url: str | None = None
+    s3_region: str = "ap-south-1"
+    s3_bucket: str = "routewise-pod"
+    s3_access_key_id: SecretStr = SecretStr(DEV_S3_ACCESS_KEY)
+    s3_secret_access_key: SecretStr = SecretStr(DEV_S3_SECRET)
+    # A presigned photo upload is good for this long, and for one JPEG of at most this size.
+    photo_upload_ttl_s: int = Field(default=10 * 60, ge=60, le=HOUR)
+    photo_max_bytes: int = Field(default=1024 * 1024, ge=10_000, le=10 * 1024 * 1024)
+
     @field_validator("log_level", mode="before")
     @classmethod
     def _upper(cls, v: object) -> object:
@@ -161,7 +180,8 @@ class Settings(BaseSettings):
 
     @field_validator(
         "google_maps_api_key", "mappls_rest_key", "mappls_client_id", "mappls_client_secret",
-        "geocode_centroid_hint_km", "demo_login_phone", "demo_login_code", mode="before",
+        "geocode_centroid_hint_km", "demo_login_phone", "demo_login_code", "s3_endpoint_url",
+        "s3_public_url", mode="before",
     )  # fmt: skip
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:
@@ -217,6 +237,8 @@ class Settings(BaseSettings):
             raise ValueError("geocoder 'fake' is for tests; not allowed in prod")
         if self.demo_login_enabled and not self.play_review_build:
             raise ValueError("demo login is only allowed in prod with play_review_build")
+        if self.s3_secret_access_key.get_secret_value() == DEV_S3_SECRET:
+            raise ValueError("s3_secret_access_key must be set in prod")
         if self.sms_sender == "console":
             raise ValueError("sms_sender 'console' only logs OTPs; not allowed in prod")
         return self

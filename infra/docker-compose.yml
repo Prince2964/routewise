@@ -58,6 +58,22 @@ services:
     volumes:
       - ./osrm/data:/data
 
+  # S3-compatible object storage for delivery photos (#16). SeaweedFS: MinIO no longer
+  # publishes images. Dev-only keys in seaweedfs/s3.json (also used by CI); production uses S3
+  # Mumbai (#20). Same tag as the api job in .github/workflows/ci.yml. Create the bucket
+  # once: `python -m app.cli storage-bootstrap` in api/.
+  # Published on all interfaces: a phone on the dev hotspot uploads to it directly
+  # (S3_PUBLIC_URL=http://<LAN IP>:8333).
+  s3:
+    image: chrislusf/seaweedfs:3.97
+    restart: unless-stopped
+    command: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data"]
+    ports:
+      - "${S3_PORT:-8333}:8333"
+    volumes:
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - s3data:/data
+
   # The API in Docker, opt-in (developers usually run `python -m app` instead):
   #   docker compose --env-file .env -f infra/docker-compose.yml --profile api up -d --build
   api:
@@ -112,3 +128,4 @@ services:
 volumes:
   pgdata-ts:
   redisdata:
+  s3data:

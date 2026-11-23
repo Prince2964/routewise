@@ -1,0 +1,98 @@
+"""Object storage for delivery photos (#16): keys, presigned uploads, and (integration) a real
+S3-compatible store (SeaweedFS from docker-compose; a container in CI)."""
+
+import base64
+import json
+import os
+import uuid
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from app.config import load_settings
+from app.storage import JPEG, S3PhotoStore, new_photo_key, photo_key_for
+from tests.conftest import _reachable
+
+ORG, STOP = uuid.uuid4(), uuid.uuid4()
+NOW = datetime(2026, 11, 23, 12, tzinfo=UTC)
+
+
+def test_keys_name_their_org_and_stop_and_nothing_else() -> None:
+    key = new_photo_key(ORG, STOP)
+    assert key.startswith(f"pod/{ORG}/{STOP}/") and key.endswith(".jpg")
+    assert photo_key_for(key, ORG, STOP)
+    assert not photo_key_for(key, uuid.uuid4(), STOP)
+    assert not photo_key_for(key, ORG, uuid.uuid4())
+    for bad in (key + "x", key.replace(".jpg", ".png"), f"pod/{ORG}/{STOP}/../x.jpg", ""):
+        assert not photo_key_for(bad, ORG, STOP)
+
+
+def test_a_presigned_upload_allows_one_small_jpeg() -> None:
+    settings = load_settings(app_env="test", s3_public_url="http://10.0.0.5:8333")
+    up = S3PhotoStore(settings).presign_upload(
+        "pod/a.jpg", max_bytes=1024 * 1024, ttl_s=600, now=NOW
+    )
+    assert up.url == "http://10.0.0.5:8333/routewise-pod"  # the phone-facing host
+    policy = json.loads(base64.b64decode(up.fields["policy"]))
+    conditions = policy["conditions"]
+    assert {"key": "pod/a.jpg"} in conditions
+    assert {"Content-Type": JPEG} in conditions
+    assert ["content-length-range", 1, 1024 * 1024] in conditions
+    assert up.fields["Content-Type"] == JPEG
+    assert up.expires_at == datetime(2026, 11, 23, 12, 10, tzinfo=UTC)
+
+
+# ------------------------------------------------------------------ a real store
+
+
+@pytest.fixture(scope="module")
+def store() -> S3PhotoStore:
+    settings = load_settings(app_env="test")
+    if not _reachable(settings.s3_endpoint_url or "", 8333):
+        message = f"object storage not reachable at {settings.s3_endpoint_url}"
+        if os.environ.get("REQUIRE_INTEGRATION") == "1":
+            pytest.fail(message)
+        pytest.skip(message)
+    s = S3PhotoStore(settings)
+    s.ensure_bucket()
+    return s
+
+
+def _upload(store: S3PhotoStore, key: str, body: bytes, content_type: str = JPEG, *,
+            policy_key: str | None = None) -> int:  # fmt: skip
+    up = store.presign_upload(policy_key or key, max_bytes=1024 * 1024, ttl_s=600, now=NOW)
+    fields = {**up.fields, "Content-Type": content_type, "key": key}
+    res = httpx.post(up.url, data=fields, files={"file": ("p.jpg", body, content_type)})
+    return res.status_code
+
+
+@pytest.mark.integration
+def test_the_store_takes_the_photo_and_reports_it(store) -> None:
+    key = new_photo_key(ORG, STOP)
+    assert store_stat(store, key) is None
+    assert _upload(store, key, b"\xff\xd8" + b"x" * 5000) in (200, 201, 204)
+    found = store_stat(store, key)
+    assert found is not None and found.size == 5002 and found.content_type == JPEG
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("body", "content_type", "other_key"),
+    [
+        (b"x" * (1024 * 1024 + 1), JPEG, False),  # too big
+        (b"x" * 100, "image/png", False),  # not a JPEG
+        (b"x" * 100, JPEG, True),  # a key the policy wasn't signed for
+    ],
+)
+def test_the_store_refuses_anything_else(store, body, content_type, other_key) -> None:
+    key = new_photo_key(ORG, STOP)
+    signed_for = new_photo_key(ORG, STOP) if other_key else None
+    assert _upload(store, key, body, content_type, policy_key=signed_for) >= 300
+    assert store_stat(store, key) is None
+
+
+def store_stat(store: S3PhotoStore, key: str):
+    import asyncio
+
+    return asyncio.run(store.stat(key))

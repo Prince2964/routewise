@@ -81,6 +81,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Object storage for delivery photos (#16): the docker-compose `s3` service (keep the tag
+      # in sync). Not a `services:` container: SeaweedFS needs a command. It boots while pip runs.
+      - name: Start object storage (SeaweedFS)
+        run: >-
+          docker run -d --name s3 -p 8333:8333
+          -v "$GITHUB_WORKSPACE/infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro"
+          chrislusf/seaweedfs:3.97 server -s3 -s3.config=/etc/seaweedfs/s3.json -dir=/data
+
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -100,6 +108,14 @@ jobs:
 
       - name: Bootstrap the database (roles, extensions, grants)
         run: python -m app.cli db-bootstrap --admin-url "$TEST_ADMIN_DATABASE_URL"
+
+      - name: Create the photo bucket
+        run: |
+          for _ in $(seq 1 60); do
+            python -m app.cli storage-bootstrap && exit 0
+            sleep 2
+          done
+          docker logs s3; exit 1
 
       - name: Test
         run: pytest

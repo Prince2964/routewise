@@ -94,6 +94,17 @@ def test_prod_needs_a_real_jwt_secret(secret) -> None:
         )
 
 
+def test_prod_refuses_the_dev_object_storage_keys() -> None:
+    with pytest.raises(SettingsError, match="s3_secret_access_key"):
+        load_settings(
+            app_env="prod",
+            database_url=PROD_DB,
+            migration_database_url=PROD_OWNER_DB,
+            api_cors_origins="https://app.example",
+            jwt_secret=PROD_SECRET,
+        )
+
+
 def test_prod_refuses_the_console_sms_sender() -> None:
     """Until MSG91 exists there is no SMS sender valid in prod; staging can use console."""
     with pytest.raises(SettingsError, match="sms_sender"):
@@ -103,6 +114,7 @@ def test_prod_refuses_the_console_sms_sender() -> None:
             migration_database_url=PROD_OWNER_DB,
             api_cors_origins="https://app.example",
             jwt_secret=PROD_SECRET,
+            s3_secret_access_key="a-real-key-from-the-secret-store",
         )
     s = load_settings(app_env="staging", jwt_secret=PROD_SECRET)
     assert s.sms_sender == "console"
@@ -194,6 +206,6 @@ def test_prod_allows_demo_login_only_for_a_play_review_build() -> None:
         load_settings(**prod)
     # With the flag the demo rule passes (the next prod rule, the SMS sender, still applies).
     with pytest.raises(SettingsError, match="sms_sender"):
-        load_settings(**prod, play_review_build=True)
+        load_settings(**prod, play_review_build=True, s3_secret_access_key="a-real-key")
     assert load_settings(app_env="staging", demo_login_phone="+919876543210",
                          demo_login_code="246810").demo_login_enabled  # fmt: skip

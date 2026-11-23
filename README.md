@@ -75,9 +75,10 @@ orders of the Delhi NCR benchmark (pins come from the dataset, so nothing is geo
 for today. Names and phone numbers are invented.
 
 ```sh
-pnpm infra:up                 # Postgres, Redis, OSRM (run `pnpm osrm:prepare` once first)
+pnpm infra:up                 # Postgres, Redis, OSRM, S3 (run `pnpm osrm:prepare` once first)
 cd api
 alembic upgrade head
+python -m app.cli storage-bootstrap             # the delivery-photo bucket (once)
 python -m app.cli seed-demo --password-stdin    # type the admin password, then Enter
 python -m app                 # API, http://localhost:8000
 python -m app.worker          # optimizer jobs, in a second terminal

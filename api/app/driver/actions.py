@@ -14,6 +14,11 @@ The app sends these from an outbox, possibly long after they happened and possib
 Starting a route locks the plan row, the same lock a dispatcher's driver change or unpublish
 takes, so they can't interleave: after a start both are refused (app/plans/publish.py).
 
+A delivery names the photo the phone uploaded (app/storage.py). The photo must be this stop's
+(by its key) and must be in the store as a JPEG within the size limit; otherwise 409
+`photo_missing` and the app uploads it again. Cash collected that differs from the amount due is
+recorded and flagged (`pod.cod_collected_paise` vs `orders.cod_amount_paise`), never refused.
+
 `driver_actions` and the logs hold IDs and statuses only; the note stays in `pod`.
 """
 
@@ -32,7 +37,21 @@ from app.db.models import DriverAction, Order, Plan, Pod, Route, RouteStop
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.plans.edits import org_tz
-from app.schemas import CompleteStopIn, LatLng, RouteStarted, StartRouteIn, StopCompleted
+from app.schemas import (
+    CompleteStopIn,
+    LatLng,
+    PhotoUpload,
+    RouteStarted,
+    StartRouteIn,
+    StopCompleted,
+)
+from app.storage import (
+    JPEG,
+    PhotoStore,
+    StorageUnavailable,
+    new_photo_key,
+    photo_key_for,
+)
 
 log = get_logger("app.driver")
 
@@ -211,12 +230,25 @@ async def start_route(
     )  # fmt: skip
 
 
-def _validate_outcome(body: CompleteStopIn) -> tuple[str, str | None]:
+def _invalid(field: str, message: str) -> AppError:
+    return field_error(field, message, code="validation_error", status_code=422)
+
+
+def _validate_outcome(body: CompleteStopIn) -> tuple[str | None, str | None]:
+    """(failure reason, note) after checking the fields fit the outcome."""
     if body.outcome == "delivered":
-        raise field_error(
-            "outcome", "delivered (with proof of delivery) isn't supported yet",
-            code="not_supported", status_code=422,
-        )  # fmt: skip
+        for name, value in (("failureReason", body.failure_reason), ("note", body.note)):
+            if value is not None:
+                raise _invalid(name, "only for failed deliveries")
+        if body.photo_key is None:
+            raise _invalid("photoKey", "take a photo of the delivery")
+        return None, None
+    for name, value in (
+        ("photoKey", body.photo_key),
+        ("codCollectedPaise", body.cod_collected_paise),
+    ):
+        if value is not None:
+            raise _invalid(name, "only for deliveries")
     if body.failure_reason is None:
         raise field_error(
             "failureReason", "choose why the delivery failed", code="validation_error",
@@ -247,6 +279,8 @@ async def complete_stop(
     stop_id: uuid.UUID,
     body: CompleteStopIn,
     now: datetime,
+    photos: PhotoStore,
+    max_bytes: int,
 ) -> Result:
     kind = "complete_stop"
     replay = await _replay(s, org_id, body.client_action_id, kind, stop_id)
@@ -265,6 +299,8 @@ async def complete_stop(
     if found is None or found[1].driver_id != driver_id:
         raise AppError("stop not found", code="not_found", status_code=404)
     stop, route = found
+    if body.photo_key is not None and not photo_key_for(body.photo_key, org_id, stop.id):
+        raise _invalid("photoKey", "this photo isn't for this stop")
     if route.status != "in_progress" or route.started_at is None:
         raise AppError(
             "start the route before completing its stops", code="route_not_started",
@@ -285,24 +321,88 @@ async def complete_stop(
     captured_at = clamp(body.captured_at, route.started_at, now)
     arrived_at = clamp(body.arrived_at, route.started_at, captured_at) if body.arrived_at else None
     late = is_late(captured_at, now)
+    outcome = body.outcome
+    cod_due = cod_collected = None
+    if outcome == "delivered":
+        await _check_photo(photos, body.photo_key, max_bytes)
+        cod_due = await s.scalar(
+            select(Order.cod_amount_paise).where(Order.org_id == org_id, Order.id == stop.order_id)
+        )
+        cod_collected = body.cod_collected_paise
+        if cod_due and cod_collected is None:
+            raise _invalid("codCollectedPaise", "enter the cash collected")
     s.add(
         Pod(
-            org_id=org_id, route_stop_id=stop.id, outcome="failed", failure_reason=reason,
-            note=note, captured_at=captured_at, arrived_at=arrived_at,
-            location=_point(body.location), synced_late=late,
-            client_action_id=body.client_action_id,
+            org_id=org_id, route_stop_id=stop.id, outcome=outcome, failure_reason=reason,
+            note=note, photo_key=body.photo_key, cod_collected_paise=cod_collected,
+            captured_at=captured_at, arrived_at=arrived_at, location=_point(body.location),
+            synced_late=late, client_action_id=body.client_action_id,
         )
     )  # fmt: skip
-    stop.status, stop.completed_at, stop.failure_reason = "failed", captured_at, reason
+    stop.status, stop.completed_at, stop.failure_reason = outcome, captured_at, reason
     stop.arrived_at = arrived_at or stop.arrived_at
     await s.execute(
         update(Order)
         .where(Order.org_id == org_id, Order.id == stop.order_id)
-        .values(status="failed")
+        .values(status=outcome)
     )
-    log.info("stop failed", stop_id=str(stop.id), reason=reason, synced_late=late)
+    cash_differs = cod_collected is not None and cod_collected != (cod_due or 0)
+    log.info(
+        f"stop {outcome}", stop_id=str(stop.id), reason=reason, synced_late=late,
+        cash_differs=cash_differs,
+    )  # fmt: skip
     result = Result(200, _stop_body(stop, late))
     return await _remember(
         s, org_id=org_id, user_id=user_id, client_action_id=body.client_action_id, kind=kind,
         happened_at=captured_at, synced_late=late, result=result, route_stop_id=stop.id,
     )  # fmt: skip
+
+
+async def _check_photo(photos: PhotoStore, key: str | None, max_bytes: int) -> None:
+    assert key is not None  # _validate_outcome
+    try:
+        found = await photos.stat(key)
+    except StorageUnavailable as e:
+        log.warning("photo store unavailable", error=str(e)[:200])
+        raise AppError(
+            "can't check the photo right now; try again", code="storage_unavailable",
+            status_code=503,
+        ) from e  # fmt: skip
+    if found is None or found.size > max_bytes or found.content_type != JPEG:
+        raise field_error(
+            "photoKey", "the photo hasn't been uploaded; upload it again",
+            code="photo_missing", status_code=409,
+        )  # fmt: skip
+
+
+async def photo_upload(
+    s: AsyncSession,
+    photos: PhotoStore,
+    *,
+    org_id: uuid.UUID,
+    driver_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    max_bytes: int,
+    ttl_s: int,
+    now: datetime,
+) -> PhotoUpload:
+    """A presigned upload for a photo of this driver's stop (one key, JPEG, size-limited)."""
+    found = (
+        await s.execute(
+            select(RouteStop.status, Route.driver_id)
+            .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
+            .where(RouteStop.org_id == org_id, RouteStop.id == stop_id)
+        )
+    ).first()
+    if found is None or found.driver_id != driver_id:
+        raise AppError("stop not found", code="not_found", status_code=404)
+    if found.status in DONE_STOP_STATUSES:
+        raise AppError(
+            f"this stop was already recorded as {found.status}",
+            code="stop_already_completed", status_code=409,
+        )  # fmt: skip
+    key = new_photo_key(org_id, stop_id)
+    up = photos.presign_upload(key, max_bytes=max_bytes, ttl_s=ttl_s, now=now)
+    return PhotoUpload(
+        key=key, url=up.url, fields=up.fields, expires_at=up.expires_at, max_bytes=max_bytes
+    )

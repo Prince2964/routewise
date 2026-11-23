@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "routewise",
+      "credentials": [{ "accessKey": "routewise", "secretKey": "routewise-dev-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
