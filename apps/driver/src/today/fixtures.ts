@@ -22,6 +22,7 @@ export function stop(n: number, over: Partial<DriverStop> = {}): DriverStop {
     codAmountPaise: n === 1 ? 49900 : 0,
     notes: n === 1 ? "Ring twice" : null,
     completedAt: null,
+    codeSent: true,
     ...over,
   };
 }

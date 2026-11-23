@@ -34,7 +34,7 @@ import { useToday } from "../today/TodayProvider";
 import { deletePhoto, photoExists, uploadPhoto } from "../photos";
 import { sendDelivery } from "./deliver";
 import { deviceOutboxStore } from "./deviceStore";
-import { Outbox, type OutboxAction, type OutboxStore, type SendResult } from "./outbox";
+import { isStuck, Outbox, type OutboxAction, type OutboxStore, type SendResult } from "./outbox";
 import { overlay, reflected, type Confirmed, type RouteView } from "./overlay";
 
 export type OutboxApi = {
@@ -42,6 +42,8 @@ export type OutboxApi = {
   /** Not on the server yet (waiting or needing attention): sign-out is blocked while > 0. */
   unsent: number;
   needsAttention: readonly OutboxAction[];
+  /** Still being retried but failing (not just no signal): shown with a reason and Try again. */
+  stuck: readonly OutboxAction[];
   startRoute(route: DriverRoute): Promise<void>;
   failStop(route: DriverRoute, stop: DriverStop, reason: FailureReason, note: string | null): Promise<void>;
   /**
@@ -56,6 +58,8 @@ export type OutboxApi = {
     customerCode?: string | null,
   ): Promise<void>;
   discard(id: string): Promise<void>;
+  /** Send this one again now (stuck, or refused and maybe fixed since). */
+  retry(id: string): Promise<void>;
 };
 
 const OutboxContext = createContext<OutboxApi | null>(null);
@@ -229,6 +233,7 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
   );
 
   const discard = useCallback((id: string) => outbox.discard(id), [outbox]);
+  const retry = useCallback((id: string) => outbox.retry(id), [outbox]);
 
   const value = useMemo<OutboxApi & { confirmed: readonly Confirmed[] }>(
     () => ({
@@ -236,12 +241,14 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
       confirmed,
       unsent: actions.length,
       needsAttention: actions.filter((a) => a.status === "needs_attention"),
+      stuck: actions.filter(isStuck),
       startRoute,
       failStop,
       deliverStop,
       discard,
+      retry,
     }),
-    [actions, confirmed, startRoute, failStop, deliverStop, discard],
+    [actions, confirmed, startRoute, failStop, deliverStop, discard, retry],
   );
   return <OutboxContext.Provider value={value}>{children}</OutboxContext.Provider>;
 }

@@ -10,6 +10,8 @@
  * match", 3 tries, then it's locked). Without signal it's saved as typed and checked when it
  * syncs. The driver can resend it, or record the delivery without one ("Customer has no
  * code"); either way the delivery is never refused, only marked not verified for dispatch.
+ * When no code was sent (a route started before codes existed, or the text failed), nothing is
+ * asked: the delivery saves as "No code", and the driver may have a code sent now.
  */
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { TFunction } from "i18next";
@@ -74,6 +76,8 @@ export function DeliveredScreen({
   const [code, setCode] = useState("");
   const [codeState, setCodeState] = useState<CodeState>("open");
   const [codeNote, setCodeNote] = useState<string | null>(null);
+  // A code sent from this screen, for a customer who had none.
+  const [sentHere, setSentHere] = useState(false);
 
   // A photo that wasn't saved with a delivery is deleted when the screen closes.
   const pending = useRef<string | null>(null);
@@ -98,8 +102,10 @@ export function DeliveredScreen({
 
   const collected = due > 0 ? parseRupees(cash) : null;
   const differs = due > 0 && collected !== null && collected !== due;
-  // Only customers with a phone were sent a code.
-  const hasCode = Boolean(stop.customerPhone);
+  // Only customers with a phone can get a code, and only ask when one was sent (the server says
+  // so; a saved route from an older app version doesn't, so assume it was).
+  const hasPhone = Boolean(stop.customerPhone);
+  const hasCode = hasPhone && (stop.codeSent !== false || sentHere);
 
   /**
    * The code to save with the delivery, or "stop" when the driver must fix it first. With
@@ -149,7 +155,8 @@ export function DeliveredScreen({
       await api.request<CodeSent>(`/v1/driver/stops/${stopId}/customer-code`, { method: "POST", body: {} });
       setCode("");
       setCodeState("open");
-      setCodeNote(t("delivered.resent"));
+      setCodeNote(hasCode ? t("delivered.resent") : t("delivered.sentNow"));
+      setSentHere(true);
     } catch (err) {
       setProblem(resendProblem(t, err));
     } finally {
@@ -252,6 +259,21 @@ export function DeliveredScreen({
               {t("delivered.cashDiffers", { amount: formatRupees(due) })}
             </Text>
           ) : null}
+        </View>
+      ) : null}
+
+      {hasPhone && !hasCode ? (
+        <View style={styles.codeCard} testID="no-code-sent">
+          <Text style={styles.meta}>{t("delivered.noCodeSent")}</Text>
+          <Pressable
+            testID="send-code"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: busy !== null, busy: busy === "resending" }}
+            disabled={busy !== null}
+            onPress={() => void resendCode()}
+          >
+            <Text style={styles.link}>{busy === "resending" ? t("delivered.resending") : t("delivered.sendCode")}</Text>
+          </Pressable>
         </View>
       ) : null}
 

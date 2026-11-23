@@ -215,6 +215,53 @@ test("refused by the server: explained, and only that stop is held up", async ()
   expect(phone.store.rows).toEqual([]);
 });
 
+test("a server error on one stop: stuck with its reason and Try again; other stops still go", async () => {
+  const server = started();
+  const phone = newPhone();
+  server.state.brokenStops.add("stop-1");
+  await failOnPhone(server, phone, "stop-1", "refused");
+  await failOnPhone(server, phone, "stop-3", "customer_not_available");
+  expect(server.state.route.stops[2].status).toBe("failed"); // not held up by stop 1
+
+  await renderOnPhone(<TodayScreen onOpenStop={jest.fn()} />, server, { phone });
+  await settle(5_000 + 10_000); // retried with backoff: now stuck
+  const [banner] = screen.getAllByTestId(/^attention-/);
+  expect(banner).toHaveTextContent(/An update is stuck/);
+  expect(banner).toHaveTextContent(/Stop 1: the server had a problem/);
+  expect(banner).toHaveTextContent(/Tap Try again to send it now/);
+  expect(within(banner).queryByTestId(/^discard-/)).toBeNull(); // a delivery isn't thrown away
+  expect(screen.getByTestId("sync-1")).toHaveTextContent(/Not sent$/);
+  expect(screen.queryByTestId("unsent")).toBeNull(); // not counted as just "waiting"
+
+  server.state.brokenStops.clear();
+  await fireEvent.press(within(banner).getByTestId(/^retry-/));
+  await settle();
+  expect(screen.queryAllByTestId(/^attention-/)).toEqual([]);
+  expect(phone.store.rows).toEqual([]);
+  expect(server.state.route.stops[0].status).toBe("failed");
+});
+
+test("an update left from an earlier route says so and doesn't hold up today's", async () => {
+  const server = fakeServer(); // today's route, not started
+  const phone = newPhone();
+  await phone.store.add({
+    id: "old-action", userId: "u2", kind: "complete_stop", routeId: "route-yesterday", stopId: "old-stop",
+    body: { clientActionId: "old-action", outcome: "failed", failureReason: "refused" },
+    photo: null, status: "queued", attempts: 0, nextAttemptAt: 0, error: null, serverStatus: null, createdAt: 0,
+  });
+  await renderOnPhone(<TodayScreen onOpenStop={jest.fn()} />, server, { phone });
+  await settle();
+  const [banner] = screen.getAllByTestId(/^attention-/);
+  expect(banner).toHaveTextContent(/From an earlier route: it's no longer your stop/);
+
+  await fireEvent.press(screen.getByTestId("start-route"));
+  await settle();
+  expect(server.state.route.status).toBe("in_progress"); // today's Start went through
+  await fireEvent.press(within(banner).getByTestId(/^discard-/));
+  await settle();
+  expect(phone.store.rows).toEqual([]);
+});
+
 // ------------------------------------------------------------------ the stop screen
 
 test("Couldn't deliver waits for the route to start", async () => {

@@ -63,8 +63,10 @@ Guidance for Claude Code when working in this repo.
     `app/stop/[id].tsx`. No map in the app: Navigate opens Google Maps (`mapsUrl`).
   - **Outbox (#16):** `src/outbox/`. Driver actions (Start route, Couldn't deliver) are saved in
     SQLite first, shown via `useRouteView()` (the route with unsent actions applied), and sent
-    in order with a client UUID; network/5xx/429 retry with backoff, other refusals "need
-    attention" and block only that stop (or route). Sign-out is blocked while anything is
+    with a client UUID, in order per stop (a stop's updates after its route's Start); one that
+    can't go yet holds up only its own stop or route, never other stops or another route.
+    Network/5xx/429 retry with backoff; after 3 failures other than no signal it's "stuck"
+    (reason + Try again). Other refusals "need attention" (reason, Try again, remove). Sign-out is blocked while anything is
     unsent. Location (`src/location.ts`) waits at most 3 s and never blocks an action.
     Delivered (`DeliveredScreen`): the photo (`src/photos.ts`: camera, ~1280px JPEG under 1 MB,
     kept in the app's document directory, never the cache) is on the action (`photo`), and

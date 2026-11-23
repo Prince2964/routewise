@@ -310,3 +310,29 @@ def test_another_org_cant_check_my_codes(env, driver, started) -> None:
     stop = started.stops[0]
     res = check(env, theirs, stop, code_of(env, stop))
     assert res.status_code == 404
+
+
+@pytest.mark.integration
+def test_today_says_which_customers_got_a_code(env, driver, started) -> None:
+    stops = env.get("/v1/driver/today", driver).json()["route"]["stops"]
+    assert [s["codeSent"] for s in stops] == [True, True, True]
+    for s in stops:  # whether a code was sent, never the code
+        assert not {c for _, c, _ in env.sms.delivery_codes} & {str(v) for v in s.values()}
+
+
+@pytest.mark.integration
+def test_a_route_started_before_codes_existed_still_delivers(env, driver, started) -> None:
+    # As if started by the API before #16 PR 8: no codes anywhere.
+    env.db.execute("DELETE FROM delivery_codes WHERE route_stop_id = ANY(%s)", (started.stops,))
+    env.db.commit()
+    stops = env.get("/v1/driver/today", driver).json()["route"]["stops"]
+    assert [s["codeSent"] for s in stops] == [False, False, False]
+    a, b = started.stops[0], started.stops[1]
+    assert check(env, driver, a, "1234").json() == {"result": "not_sent", "attemptsLeft": 0}
+    delivered(env, driver, a, customerCode="1234")  # whatever the driver typed
+    delivered(env, driver, b)
+    assert code_status(env, a) == code_status(env, b) == "not_sent"  # "No code" in the console
+    # The driver can still have one sent now.
+    c = started.stops[2]
+    assert resend(env, driver, c).status_code == 200
+    assert check(env, driver, c, code_of(env, c)).json()["result"] == "matched"

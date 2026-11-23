@@ -31,6 +31,8 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
     keys: 0,
     /** Object storage is unreachable (uploads throw). */
     storageDown: false,
+    /** Stops whose updates get a 500 every time (until removed). */
+    brokenStops: new Set<string>(),
     /** Customers' delivery codes (#16), by stop: every customer got "4242" unless set. */
     codes: new Map<string, { code: string; attempts: number; sends: number }>(),
   };
@@ -91,6 +93,9 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
     }
     const complete = /^\/v1\/driver\/stops\/([^/]+)\/complete$/.exec(path);
     if (complete && method === "POST") {
+      if (state.brokenStops.has(complete[1])) {
+        return json(500, { error: { code: "internal_error", message: "x", requestId: null } });
+      }
       const stop = state.route.stops.find((s) => s.id === complete[1]);
       if (!stop) return json(404, { error: { code: "not_found", message: "x", requestId: null } });
       const outcome = body?.outcome === "delivered" ? "delivered" : "failed";

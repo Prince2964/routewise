@@ -748,6 +748,9 @@ class DriverStop(ApiModel):
     cod_amount_paise: int  # cash to collect (0: prepaid)
     notes: str | None
     completed_at: datetime | None
+    # A delivery code reached the customer (#16): ask for it. Never the code itself. False for
+    # a route started before codes existed, or a customer with no phone.
+    code_sent: bool = False
 
 
 class DriverRoute(ApiModel):

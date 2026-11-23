@@ -1,4 +1,4 @@
-import { backoffMs, Outbox, type NewAction, type OutboxAction, type SendResult } from "./outbox";
+import { backoffMs, isStuck, Outbox, STUCK_AFTER, type NewAction, type OutboxAction, type SendResult } from "./outbox";
 import { memoryOutboxStore, OUTBOX_MIGRATIONS, OUTBOX_SCHEMA, sqliteOutboxStore, type OutboxDb } from "./store";
 
 const USER = "u2";
@@ -101,17 +101,107 @@ test("no network: retried with backoff, then sent", async () => {
   expect(store.rows).toEqual([]);
 });
 
-test("a 5xx is retried; later actions wait their turn", async () => {
-  const { outbox, sentIds } = setup([{ kind: "retry", code: "internal_error" }, { kind: "ok", body: {} }]);
-  await outbox.load(USER);
+/** A server that answers per action: `failing` IDs get `answer`, everything else is accepted. */
+function serverFailing(failing: Set<string>, answer: SendResult = { kind: "retry", code: "internal_error" }) {
+  const store = memoryOutboxStore();
+  const sentIds: string[] = [];
+  const send = jest.fn(async (a: OutboxAction): Promise<SendResult> => {
+    sentIds.push(a.id);
+    return failing.has(a.id) ? answer : { kind: "ok", body: {} };
+  });
+  const outbox = new Outbox({ store, send });
+  return { store, sentIds, outbox };
+}
+
+test("a 5xx is retried; the same stop's later update waits, other stops don't", async () => {
   const a = failed("stop-1");
-  const b = failed("stop-2");
+  const sameStop = failed("stop-1");
+  const other = failed("stop-2");
+  const failing = new Set([a.id]);
+  const { outbox, sentIds, store } = serverFailing(failing);
+  await outbox.load(USER);
   await outbox.enqueue(a);
-  await outbox.enqueue(b);
+  await outbox.enqueue(sameStop);
+  await outbox.enqueue(other);
   await settle();
-  expect(sentIds).toEqual([a.id]);
+  expect(sentIds).toEqual([a.id, other.id]); // `other` didn't wait for `a`
+  expect(store.rows.map((r) => r.id)).toEqual([a.id, sameStop.id]);
+
+  failing.clear();
+  await settle(5_000); // a's backoff
+  expect(sentIds).toEqual([a.id, other.id, a.id, sameStop.id]);
+  expect(store.rows).toEqual([]);
+});
+
+test("an update stuck on an old route never holds up a new route", async () => {
+  const oldDelivery = failed("old-stop", "route-old");
+  const failing = new Set([oldDelivery.id]);
+  const { outbox, sentIds, store } = serverFailing(failing);
+  await outbox.load(USER);
+  await outbox.enqueue(oldDelivery);
+  await settle();
+  const start = started("route-new");
+  const first = failed("new-stop-1", "route-new");
+  await outbox.enqueue(start);
+  await outbox.enqueue(first);
+  await settle();
+  expect(sentIds).toEqual([oldDelivery.id, start.id, first.id]);
+  expect(store.rows.map((r) => r.id)).toEqual([oldDelivery.id]);
+});
+
+test("a stop's updates still wait for their route's Start", async () => {
+  const start = started("route-1");
+  const failing = new Set([start.id]);
+  const { outbox, sentIds } = serverFailing(failing);
+  await outbox.load(USER);
+  await outbox.enqueue(start);
+  await outbox.enqueue(failed("stop-1"));
+  await settle();
+  expect(sentIds).toEqual([start.id]);
+  failing.clear();
   await settle(5_000);
-  expect(sentIds).toEqual([a.id, a.id, b.id]);
+  expect(sentIds).toHaveLength(3);
+});
+
+test(`after ${STUCK_AFTER} server errors an update is stuck, and Try again sends it now`, async () => {
+  const a = failed("stop-1");
+  const failing = new Set([a.id]);
+  const { outbox, sentIds, store } = serverFailing(failing);
+  await outbox.load(USER);
+  await outbox.enqueue(a);
+  await settle(5_000 + 10_000);
+  expect(sentIds).toHaveLength(STUCK_AFTER);
+  expect(isStuck(store.rows[0])).toBe(true);
+  expect(store.rows[0]).toMatchObject({ status: "queued", error: "internal_error" });
+
+  failing.clear();
+  await outbox.retry(a.id); // without waiting for the 20 s backoff
+  expect(sentIds).toHaveLength(STUCK_AFTER + 1);
+  expect(store.rows).toEqual([]);
+});
+
+test("no signal is never 'stuck', however long it lasts", async () => {
+  const a = failed("stop-1");
+  const { outbox, store } = serverFailing(new Set([a.id]), { kind: "retry", code: "network" });
+  await outbox.load(USER);
+  await outbox.enqueue(a);
+  await settle(10 * 60_000);
+  expect(store.rows[0].attempts).toBeGreaterThan(STUCK_AFTER);
+  expect(isStuck(store.rows[0])).toBe(false);
+});
+
+test("Try again on a refused update sends it again", async () => {
+  const a = failed("stop-1");
+  const failing = new Set([a.id]);
+  const { outbox, sentIds, store } = serverFailing(failing, { kind: "rejected", code: "validation_error" });
+  await outbox.load(USER);
+  await outbox.enqueue(a);
+  await settle();
+  expect(store.rows[0].status).toBe("needs_attention");
+  failing.clear(); // e.g. the server was updated
+  await outbox.retry(a.id);
+  expect(sentIds).toEqual([a.id, a.id]);
+  expect(store.rows).toEqual([]);
 });
 
 test("refused: needs attention, and blocks only the same stop", async () => {

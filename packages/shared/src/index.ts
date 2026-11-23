@@ -157,6 +157,11 @@ export type DriverStop = {
   codAmountPaise: Paise;
   notes: string | null;
   completedAt: string | null;
+  /**
+   * A delivery code reached the customer (#16): ask for it. Never the code itself. False for a
+   * route started before codes existed, or a customer with no phone.
+   */
+  codeSent: boolean;
 };
 
 export type DriverRoute = {
