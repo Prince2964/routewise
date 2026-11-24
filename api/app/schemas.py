@@ -329,8 +329,10 @@ GeocodeStatus = Literal["pending", "ok", "low_confidence", "pincode_fallback", "
 GeocodeReason = Literal[
     "pincode_mismatch", "far_from_pincode", "low_confidence", "pincode_fallback", "not_found"
 ]
+# carried_over (#60): its route ended without a visit; a dispatcher replans it.
 OrderStatus = Literal[
-    "pending", "planned", "assigned", "out_for_delivery", "delivered", "failed", "cancelled"
+    "pending", "planned", "assigned", "out_for_delivery", "delivered", "failed", "cancelled",
+    "carried_over",
 ]  # fmt: skip
 
 
@@ -589,7 +591,10 @@ class PlanViolations(ApiModel):
 
 
 RouteStatus = Literal["planned", "in_progress", "completed"]
-RouteStopStatus = Literal["pending", "arrived", "delivered", "failed", "skipped"]
+# not_attempted (#60): the route ended before the driver got to it.
+RouteStopStatus = Literal[
+    "pending", "arrived", "delivered", "failed", "skipped", "not_attempted"
+]  # fmt: skip
 FailureReason = Literal["customer_not_available", "address_not_found", "refused", "other"]
 # FailureReason: why a delivery failed (#16); "other" needs a note.
 # CodeStatus: the customer's delivery code on a delivery (#16): matched; sent but not matched
@@ -649,6 +654,8 @@ class PlanRouteOut(ApiModel):
     status: RouteStatus = "planned"
     started_at: datetime | None = None
     done: int = 0  # stops delivered, failed or skipped
+    # The route ended before the driver got to these (#60): their orders need replanning.
+    not_attempted: int = 0
 
 
 class UnservedOut(ApiModel):
@@ -729,7 +736,11 @@ class DriverDepot(ApiModel):
 
 class DriverStop(ApiModel):
     """One stop, as the driver needs it at the door. Never carries the customer's delivery
-    code (#16): that is checked on the server only."""
+    code (#16): that is checked on the server only.
+
+    Once the route has ended (#60) the customer's details are left out (name, phone, address,
+    landmark, pin, notes are None): the driver no longer needs them, and the app keeps the
+    answer on the phone. Statuses and amounts stay for the end-of-day summary."""
 
     id: uuid.UUID  # route stop
     sequence: int
@@ -738,7 +749,7 @@ class DriverStop(ApiModel):
     external_ref: str
     customer_name: str | None
     customer_phone: str | None
-    address: str
+    address: str | None  # None only once the route has ended
     landmark: str | None
     pincode: str | None
     location: LatLng | None  # None: no pin; the app navigates by address
@@ -753,6 +764,8 @@ class DriverStop(ApiModel):
     # A delivery code reached the customer (#16): ask for it. Never the code itself. False for
     # a route started before codes existed, or a customer with no phone.
     code_sent: bool = False
+    # What the driver recorded as collected on a delivery (#60: cash to hand in).
+    cod_collected_paise: int | None = None
 
 
 class DriverRoute(ApiModel):
@@ -800,6 +813,28 @@ class RouteStarted(ApiModel):
     status: RouteStatus
     started_at: datetime | None
     # Reached the server over an hour after it happened (the phone was offline).
+    synced_late: bool
+
+
+class CompleteRouteIn(ApiModel):
+    """POST /v1/driver/routes/{id}/complete (#60): end my route. Stops not visited become
+    `not_attempted` and their orders `carried_over`, for the dispatcher to replan."""
+
+    client_action_id: uuid.UUID
+    # When the driver tapped End route (phone clock). Clamped to the route's start and now.
+    completed_at: datetime | None = None
+    location: LatLng | None = None
+
+
+class RouteCompleted(ApiModel):
+    route_id: uuid.UUID
+    status: RouteStatus
+    completed_at: datetime | None
+    delivered: int
+    failed: int
+    not_attempted: int
+    # The sum of the cash recorded on deliveries: what the driver hands in.
+    cash_collected_paise: int
     synced_late: bool
 
 

@@ -285,6 +285,15 @@ function ProgressLine({ route }: { route: NumberedRoute["route"] }) {
     <span className="mt-1.5 flex items-center gap-2 text-xs" data-testid="route-progress">
       <span className={cn("rounded-full px-2 py-0.5 font-semibold", PROGRESS_STYLE[p.state])}>{p.label}</span>
       {p.state !== "not_started" ? <span className="tabular-nums text-muted-foreground">{p.text}</span> : null}
+      {p.notAttempted ? (
+        <span
+          className="rounded-full bg-status-delayed-bg px-2 py-0.5 font-semibold text-status-delayed"
+          title="The route ended before the driver got to these stops: their orders need replanning"
+          data-testid="route-not-attempted"
+        >
+          {p.notAttempted}
+        </span>
+      ) : null}
     </span>
   );
 }

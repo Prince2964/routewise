@@ -1,5 +1,5 @@
-"""What the driver does on the road (#16): start a route, complete a stop. Called by
-app/api/v1/driver.py, each inside the request's transaction.
+"""What the driver does on the road (#16): start a route, complete a stop, end the route
+(#60). Called by app/api/v1/driver.py, each inside the request's transaction.
 
 The app sends these from an outbox, possibly long after they happened and possibly twice:
 - **Idempotent:** each action carries a client-generated `clientActionId`. The first answer is
@@ -22,6 +22,12 @@ The customer's code is checked the same way: a wrong or missing one is recorded
 (`pod.code_status`, app/driver/codes.py), never refused. Starting a route asks for the codes to
 be texted (`Result.send_codes_for`), once the start is committed.
 
+Ending a route (#60) marks the stops not visited `not_attempted` and their orders
+`carried_over` (a dispatcher replans them; no plan takes them on its own), and deletes the
+route's remaining delivery codes. Ending twice gives the same summary. An outcome that reaches
+the server after the end (the phone was offline) is still recorded on a `not_attempted` stop:
+it really happened.
+
 `driver_actions` and the logs hold IDs and statuses only; the note stays in `pod`, and the
 customer's code is in none of them.
 """
@@ -34,19 +40,21 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select, text, update
+from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.db.models import DriverAction, Order, Plan, Pod, Route, RouteStop
+from app.db.models import DeliveryCode, DriverAction, Order, Plan, Pod, Route, RouteStop
 from app.driver import codes
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.plans.edits import org_tz
 from app.schemas import (
+    CompleteRouteIn,
     CompleteStopIn,
     LatLng,
     PhotoUpload,
+    RouteCompleted,
     RouteStarted,
     StartRouteIn,
     StopCompleted,
@@ -63,6 +71,10 @@ log = get_logger("app.driver")
 
 LATE_AFTER = timedelta(hours=1)
 DONE_STOP_STATUSES = ("delivered", "failed", "skipped")
+# Stops still to visit when a route ends (#60): they become not_attempted.
+OPEN_STOP_STATUSES = ("pending", "arrived")
+# Orders still on the road when their route ends: they become carried_over.
+ON_ROUTE_ORDER_STATUSES = ("assigned", "out_for_delivery")
 
 
 @dataclass(frozen=True)
@@ -164,21 +176,10 @@ def _route_body(route: Route, synced_late: bool) -> dict[str, Any]:
     return out.model_dump(mode="json", by_alias=True)
 
 
-async def start_route(
-    s: AsyncSession,
-    *,
-    org_id: uuid.UUID,
-    user_id: uuid.UUID,
-    driver_id: uuid.UUID,
-    route_id: uuid.UUID,
-    body: StartRouteIn,
-    now: datetime,
-) -> Result:
-    kind = "start_route"
-    replay = await _replay(s, org_id, body.client_action_id, kind, route_id)
-    if replay is not None:
-        return replay
-
+async def _my_route_locked(
+    s: AsyncSession, org_id: uuid.UUID, driver_id: uuid.UUID, route_id: uuid.UUID
+) -> tuple[Plan, Route]:
+    """The driver's route and its plan, both locked, in a published plan."""
     not_yours = AppError("route not found", code="not_found", status_code=404)
     found = await s.scalar(
         select(Route.plan_id).where(Route.org_id == org_id, Route.id == route_id)
@@ -198,6 +199,25 @@ async def start_route(
         raise AppError(
             "this route was withdrawn by dispatch", code="route_withdrawn", status_code=409
         )
+    return plan, route
+
+
+async def start_route(
+    s: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    driver_id: uuid.UUID,
+    route_id: uuid.UUID,
+    body: StartRouteIn,
+    now: datetime,
+) -> Result:
+    kind = "start_route"
+    replay = await _replay(s, org_id, body.client_action_id, kind, route_id)
+    if replay is not None:
+        return replay
+
+    plan, route = await _my_route_locked(s, org_id, driver_id, route_id)
 
     tz = await org_tz(s, org_id)
     today = now.astimezone(tz).date()
@@ -237,6 +257,109 @@ async def start_route(
     return await _remember(
         s, org_id=org_id, user_id=user_id, client_action_id=body.client_action_id, kind=kind,
         happened_at=started_at, synced_late=late, result=result, route_id=route.id,
+    )  # fmt: skip
+
+
+async def _completed_body(
+    s: AsyncSession, org_id: uuid.UUID, route: Route, synced_late: bool
+) -> dict[str, Any]:
+    rows = await s.execute(
+        select(RouteStop.status, func.count())
+        .where(RouteStop.org_id == org_id, RouteStop.route_id == route.id)
+        .group_by(RouteStop.status)
+    )
+    counts: dict[str, int] = {status: n for status, n in rows}
+    cash = await s.scalar(
+        select(func.coalesce(func.sum(Pod.cod_collected_paise), 0))
+        .join(RouteStop, and_(RouteStop.org_id == Pod.org_id, RouteStop.id == Pod.route_stop_id))
+        .where(Pod.org_id == org_id, RouteStop.route_id == route.id, Pod.outcome == "delivered")
+    )
+    out = RouteCompleted(
+        route_id=route.id, status=route.status, completed_at=_utc(route.completed_at),
+        delivered=counts.get("delivered", 0), failed=counts.get("failed", 0),
+        not_attempted=counts.get("not_attempted", 0), cash_collected_paise=int(cash or 0),
+        synced_late=synced_late,
+    )  # fmt: skip
+    return out.model_dump(mode="json", by_alias=True)
+
+
+async def complete_route(
+    s: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    driver_id: uuid.UUID,
+    route_id: uuid.UUID,
+    body: CompleteRouteIn,
+    now: datetime,
+) -> Result:
+    """End of the day (#60). Stops not visited become not_attempted, their orders
+    carried_over; the route's delivery codes are deleted. Ending a route that has already
+    ended changes nothing and answers the same summary."""
+    kind = "complete_route"
+    replay = await _replay(s, org_id, body.client_action_id, kind, route_id)
+    if replay is not None:
+        return replay
+    _, route = await _my_route_locked(s, org_id, driver_id, route_id)
+    if route.started_at is None:
+        raise AppError(
+            "start the route before ending it", code="route_not_started", status_code=409
+        )
+
+    if route.status == "completed":
+        completed_at = route.completed_at or now
+    else:
+        completed_at = clamp(body.completed_at, route.started_at, now)
+        open_stops = select(RouteStop.id).where(
+            RouteStop.org_id == org_id,
+            RouteStop.route_id == route.id,
+            RouteStop.status.in_(OPEN_STOP_STATUSES),
+        )
+        await s.execute(
+            update(Order)
+            .where(
+                Order.org_id == org_id,
+                Order.status.in_(ON_ROUTE_ORDER_STATUSES),
+                Order.id.in_(
+                    select(RouteStop.order_id).where(
+                        RouteStop.org_id == org_id,
+                        RouteStop.route_id == route.id,
+                        RouteStop.status.in_(OPEN_STOP_STATUSES),
+                    )
+                ),
+            )
+            .values(status="carried_over")
+        )
+        left = (
+            await s.execute(
+                update(RouteStop)
+                .where(RouteStop.org_id == org_id, RouteStop.id.in_(open_stops))
+                .values(status="not_attempted")
+                .execution_options(synchronize_session=False)
+            )
+        ).rowcount
+        # No customer will be asked for a code any more.
+        await s.execute(
+            delete(DeliveryCode).where(
+                DeliveryCode.org_id == org_id,
+                DeliveryCode.route_stop_id.in_(
+                    select(RouteStop.id).where(
+                        RouteStop.org_id == org_id, RouteStop.route_id == route.id
+                    )
+                ),
+            )
+        )
+        route.status, route.completed_at = "completed", completed_at
+        await s.flush()
+        log.info(
+            "route completed", route_id=str(route.id), not_attempted=left,
+            synced_late=is_late(completed_at, now),
+        )  # fmt: skip
+    late = is_late(completed_at, now)
+    result = Result(200, await _completed_body(s, org_id, route, late))
+    return await _remember(
+        s, org_id=org_id, user_id=user_id, client_action_id=body.client_action_id, kind=kind,
+        happened_at=completed_at, synced_late=late, result=result, route_id=route.id,
     )  # fmt: skip
 
 
@@ -312,7 +435,8 @@ async def complete_stop(
     stop, route = found
     if body.photo_key is not None and not photo_key_for(body.photo_key, org_id, stop.id):
         raise _invalid("photoKey", "this photo isn't for this stop")
-    if route.status != "in_progress" or route.started_at is None:
+    # A completed route still takes a late outcome for a stop it never saw (not_attempted).
+    if route.status not in ("in_progress", "completed") or route.started_at is None:
         raise AppError(
             "start the route before completing its stops", code="route_not_started",
             status_code=409,

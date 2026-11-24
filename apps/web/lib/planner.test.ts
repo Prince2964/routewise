@@ -71,6 +71,7 @@ function route(id: string, over: Partial<PlanRoute> = {}): PlanRoute {
     status: "planned",
     startedAt: null,
     done: 0,
+    notAttempted: 0,
     ...over,
   };
 }

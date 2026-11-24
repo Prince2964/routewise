@@ -303,6 +303,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
     stops: dict[uuid.UUID, list[RouteStopOut]] = {}
     loads: dict[uuid.UUID, int] = {}
     done: dict[uuid.UUID, int] = {}
+    not_attempted: dict[uuid.UUID, int] = {}
     for row in stop_rows:
         st, o, text_, lat, lng, synced_late, has_photo, code_status = row[:8]
         photo_deleted, cod_collected, note = row[8:]
@@ -329,6 +330,8 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
         loads[st.route_id] = loads.get(st.route_id, 0) + o.demand
         if st.status in DONE_STOP_STATUSES:
             done[st.route_id] = done.get(st.route_id, 0) + 1
+        elif st.status == "not_attempted":
+            not_attempted[st.route_id] = not_attempted.get(st.route_id, 0) + 1
     routes = []
     path_json = func.ST_AsGeoJSON(cast(Route.path, Geometry))
     for r, v, d, path in await s.execute(
@@ -352,6 +355,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 over_capacity=max(0, loads.get(r.id, 0) - v.capacity),
                 over_shift_s=max(0, (r.planned_end_s or 0) - v.shift_end_s), locked=r.locked,
                 status=r.status, started_at=r.started_at, done=done.get(r.id, 0),
+                not_attempted=not_attempted.get(r.id, 0),
             )
         )  # fmt: skip
     unserved = [

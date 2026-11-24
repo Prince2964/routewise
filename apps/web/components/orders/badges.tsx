@@ -55,6 +55,8 @@ const ORDER: Record<OrderStatus, { label: string; className: string }> = {
   delivered: { label: "Delivered", className: "bg-status-on-time-bg text-status-on-time" },
   failed: { label: "Failed", className: "bg-status-failed-bg text-status-failed" },
   cancelled: { label: "Cancelled", className: "bg-status-completed-bg text-status-completed" },
+  // #60: its route ended without a visit; a dispatcher replans it.
+  carried_over: { label: "Needs replanning", className: "bg-status-delayed-bg text-status-delayed" },
 };
 
 export function OrderStatusBadge({ status }: { status: OrderStatus }) {

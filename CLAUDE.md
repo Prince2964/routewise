@@ -192,6 +192,13 @@ Guidance for Claude Code when working in this repo.
     first outcome for a stop wins (409 `stop_already_completed`). Start locks the plan row
     (like driver changes and unpublish). Failure reasons: `FAILURE_REASONS`; "other" needs a
     note. `driver_actions` holds IDs and statuses only.
+  - **End of route (#60):** `POST /v1/driver/routes/{id}/complete` (`actions.complete_route`,
+    idempotent the same way). Stops not visited become `not_attempted` and their orders
+    `carried_over` (never `pending`: plans pick up pending orders on their own; a dispatcher
+    replans carried-over ones), the route's delivery codes are deleted, and the console shows
+    `notAttempted` per route. An outcome that syncs after the end is still recorded.
+    `/v1/driver/today` keeps returning an ended route without the customers' details (name,
+    phone, address, landmark, pincode, location, notes).
   - **Customer code (#16):** `app/driver/codes.py`. Starting a route queues `send_delivery_codes`
     (after the commit): a 4-digit code per stop with a customer phone, texted with
     `SmsSender.send_delivery_code`. `delivery_codes` stores only an HMAC; the code is never in a

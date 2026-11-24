@@ -14,6 +14,7 @@ const LOOK: Record<RouteStopStatus, Look> = {
   delivered: { fg: colors.success, bg: colors.successBg, icon: "checkmark-circle" },
   failed: { fg: colors.error, bg: colors.errorBg, icon: "close-circle" },
   skipped: { fg: colors.neutral, bg: colors.neutralBg, icon: "play-skip-forward" },
+  not_attempted: { fg: colors.warning, bg: colors.warningBg, icon: "time-outline" },
 };
 
 export function StatusChip({ status }: { status: RouteStopStatus }) {

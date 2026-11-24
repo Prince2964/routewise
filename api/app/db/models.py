@@ -56,8 +56,11 @@ PINCODE_SOURCES = ("geonames", "indiapost", "test")
 IMPORT_STATUSES = ("staged", "validated", "queued", "importing", "geocoding", "done", "failed")
 IMPORT_ROW_STATUSES = ("valid", "warning", "error", "skipped")
 # pending: in no route; planned: on a draft plan's route; assigned: on a published route (#14).
+# carried_over (#60): its route ended without a visit. It needs replanning by a dispatcher, so
+# no plan picks it up on its own (plans only take `pending` orders).
 ORDER_STATUSES = (
     "pending", "planned", "assigned", "out_for_delivery", "delivered", "failed", "cancelled",
+    "carried_over",
 )  # fmt: skip
 PLAN_STATUSES = ("draft", "optimizing", "ready", "published", "failed")
 JOB_KINDS = ("optimize_plan",)
@@ -69,12 +72,13 @@ ACTIVE_JOB_STATUSES = ("queued", "running")
 UNSERVED_REASONS = ("no_location", "too_large", "outside_shifts", "no_room", "removed")
 MATRIX_SOURCES = ("osrm", "haversine")
 ROUTE_STATUSES = ("planned", "in_progress", "completed")  # = RouteStatus in packages/shared
-ROUTE_STOP_STATUSES = ("pending", "arrived", "delivered", "failed", "skipped")
+# not_attempted (#60): the route ended before the driver got to it.
+ROUTE_STOP_STATUSES = ("pending", "arrived", "delivered", "failed", "skipped", "not_attempted")
 POD_OUTCOMES = ("delivered", "failed")
 # Why a delivery failed (#16): codes on the wire, translated labels in the app. "other" needs a
 # note. = FailureReason in packages/shared.
 FAILURE_REASONS = ("customer_not_available", "address_not_found", "refused", "other")
-DRIVER_ACTION_KINDS = ("start_route", "complete_stop")
+DRIVER_ACTION_KINDS = ("start_route", "complete_stop", "complete_route")
 # The customer's delivery code on a delivery (#16): matched; sent but not matched (wrong, not
 # entered, or too many wrong tries); or never sent (no phone, or sending failed).
 CODE_STATUSES = ("verified", "unverified", "not_sent")
