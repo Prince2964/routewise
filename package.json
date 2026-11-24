@@ -9,6 +9,8 @@
     "typecheck": "turbo run typecheck",
     "infra:up": "docker compose --env-file .env -f infra/docker-compose.yml up -d",
     "infra:down": "docker compose --env-file .env -f infra/docker-compose.yml down",
+    "dev:up": "pwsh -NoProfile -File infra/dev/up.ps1",
+    "dev:down": "pwsh -NoProfile -File infra/dev/down.ps1",
     "osrm:prepare": "pwsh -NoProfile -File infra/osrm/prepare.ps1"
   },
   "devDependencies": {

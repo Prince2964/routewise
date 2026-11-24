@@ -17,6 +17,10 @@ RUN rm -rf api/build api/*.egg-info && pip install --no-deps ./api
 
 FROM python:3.12-slim
 ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The commit in /health and the startup lines (app.build_info): the image has no git.
+#   docker build --build-arg GIT_COMMIT=$(git rev-parse --short=7 HEAD) ...
+ARG GIT_COMMIT=unknown
+ENV GIT_COMMIT=$GIT_COMMIT
 RUN useradd --system --uid 10001 --no-create-home routewise
 COPY --from=build /venv /venv
 WORKDIR /srv

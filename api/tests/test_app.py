@@ -4,13 +4,15 @@ from fastapi import APIRouter
 
 from app import __version__
 from app.api import v1
+from app.build_info import COMMIT
 from app.config import load_settings
 
 
 def test_health(client) -> None:
     res = client.get("/health")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "version": __version__}
+    assert res.json() == {"status": "ok", "version": __version__, "commit": COMMIT}
+    assert COMMIT  # this checkout's commit, or "unknown" without git
 
 
 def test_health_touches_no_dependencies(make_client) -> None:

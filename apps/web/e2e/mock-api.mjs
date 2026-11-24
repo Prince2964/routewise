@@ -59,7 +59,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : {};
 
-  if (url.pathname === "/health") return send(res, 200, { status: "ok" });
+  if (url.pathname === "/health") return send(res, 200, { status: "ok", version: "0.1.0", commit: "mock" });
 
   if (req.method === "POST" && url.pathname === "/v1/auth/login") {
     if (body.email === "limited@sharma.test") {

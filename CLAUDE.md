@@ -231,6 +231,11 @@ Guidance for Claude Code when working in this repo.
 - `pnpm dev` / `pnpm build` / `pnpm typecheck` run through Turborepo
 - `pnpm --filter @routewise/web <script>` targets one workspace
 - `pnpm infra:up` / `pnpm infra:down` start and stop the Docker services
+- `pnpm dev:up` / `pnpm dev:down` (`infra/dev/`, PowerShell 7): the whole dev stack, fresh: stops
+  this repo's running API/worker/web first, then infra, migrations, worker, API on 0.0.0.0, web
+  (logs in `.dev/logs/`), checks they run this checkout's commit, and `seed-demo --publish
+  --if-no-plan`. `/health` and the startup lines carry `commit` (`app/build_info.py`;
+  `GIT_COMMIT` in images).
 - In `api/` or `optimizer/`: `pip install -e ".[dev]"`, then `pytest` and `ruff check .`
 - In `optimizer/`: `python -m routewise_optimizer.bench` runs the Delhi NCR benchmark (solver vs
   nearest neighbour) on the committed dataset and saved OSRM matrix. Results go in

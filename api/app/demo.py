@@ -8,7 +8,8 @@ running it again updates the same rows and replaces that date's demo orders and 
 
 `--publish` (#15) also optimizes and publishes the day's plan, like a dispatcher would, so the
 driver app has routes: it replaces every earlier demo plan (published ones too) and makes sure
-`FEATURED_DRIVER_PHONE` has a route.
+`FEATURED_DRIVER_PHONE` has a route. `--if-no-plan` does nothing when that day already has a
+published demo plan, so routes a driver is part-way through survive (`pnpm dev:up` uses it).
 """
 
 from __future__ import annotations
@@ -86,6 +87,16 @@ class DemoResult:
 
 def _key(stop_id: str) -> str:
     return hashlib.sha256(f"demo|{stop_id}".encode()).hexdigest()
+
+
+async def published_plan_on(s: AsyncSession, day: date) -> uuid.UUID | None:
+    """The demo org's published plan for `day`, if it has one (`seed-demo --if-no-plan`)."""
+    return await s.scalar(
+        select(Plan.id)
+        .join(Org, Org.id == Plan.org_id)
+        .where(Org.slug == SLUG, Plan.plan_date == day, Plan.status == "published")
+        .limit(1)
+    )
 
 
 async def seed_demo(
