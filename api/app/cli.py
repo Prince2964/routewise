@@ -9,7 +9,7 @@
     python -m app.cli load-pincodes [data/pincodes.csv.gz]
     python -m app.cli aggregate-pincodes --source geonames IN.txt -o data/pincodes.csv.gz
     python -m app.cli purge-geocode-cache          (expired shared-cache rows; owner role)
-    python -m app.cli seed-demo [--date 2026-11-19] [--password-stdin] [--publish]
+    python -m app.cli seed-demo [--date 2026-11-19] [--password-stdin] [--publish] [--if-no-plan]
     python -m app.cli set-cost-per-km --org acme --rupees 9.5
     python -m app.cli set-cost-per-van-day --org acme --rupees 1800
     python -m app.cli geocode-bakeoff --prepare-truth
@@ -202,6 +202,8 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
 
     day = date.fromisoformat(args.date) if args.date else _today_ist()
     async with resources.sessions() as session, session.begin():
+        if args.if_no_plan and await demo.published_plan_on(session, day) is not None:
+            return f"{demo.SLUG} already has a published plan for {day}; left as it is"
         exists = await session.scalar(select(Org).where(Org.slug == demo.SLUG))
         password = _password(args) if (args.password_stdin or exists is None) else None
         try:
@@ -394,6 +396,10 @@ def _parser() -> argparse.ArgumentParser:
     demo_p.add_argument(
         "--publish", action="store_true",
         help="also optimize and publish today's plan (replaces earlier demo plans, published too)",
+    )  # fmt: skip
+    demo_p.add_argument(
+        "--if-no-plan", action="store_true",
+        help="do nothing if the day already has a published demo plan (keeps started routes)",
     )  # fmt: skip
 
     cost = sub.add_parser("set-cost-per-km", help="the org's running cost per km (Rs saved)")

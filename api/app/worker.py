@@ -19,6 +19,7 @@ from arq.cron import cron
 from arq.worker import Worker, func
 
 from app.auth.sms import ConsoleSmsSender, create_sms_sender
+from app.build_info import COMMIT
 from app.config import get_settings
 from app.deps import create_resources
 from app.jobs import JOBS, purge_pod_photos
@@ -52,7 +53,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         stale = await fail_stale_jobs(s, _settings.optimize_stale_s, fail_queued=False)
     # The job list says which code this worker runs: an old worker still running elsewhere
     # would take jobs it doesn't know and drop them.
-    log.info("worker startup", env=_settings.app_env, geocoder=_settings.geocoder,
+    log.info("worker startup", env=_settings.app_env, commit=COMMIT, geocoder=_settings.geocoder,
              stale_jobs_failed=stale, jobs=sorted(JOBS))  # fmt: skip
 
 

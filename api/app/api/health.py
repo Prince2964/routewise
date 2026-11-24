@@ -1,7 +1,7 @@
 """Liveness and readiness probes. Unversioned: load balancers and orchestrators call them.
 
-- GET /health: the process is up. Touches no dependencies, so a database outage doesn't get
-  healthy containers restarted.
+- GET /health: the process is up, and the commit it was started from. Touches no dependencies,
+  so a database outage doesn't get healthy containers restarted.
 - GET /ready: Postgres and Redis answer, checked concurrently with a per-check timeout.
   200 when all pass, 503 otherwise.
 """
@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app import __version__
+from app.build_info import COMMIT
 from app.deps import Resources
 from app.log import get_logger
 from app.schemas import CheckResult, HealthResponse, ReadyResponse
@@ -97,7 +98,7 @@ async def run_checks(checks: Mapping[str, Check], timeout_s: float) -> ReadyResp
 
 @router.get("/health", response_model=HealthResponse, summary="Liveness")
 async def health() -> HealthResponse:
-    return HealthResponse(status="ok", version=__version__)
+    return HealthResponse(status="ok", version=__version__, commit=COMMIT)
 
 
 @router.get(

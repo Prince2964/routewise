@@ -14,6 +14,7 @@ from app.api import health
 from app.api.v1 import build_router
 from app.auth.deps import utc_now
 from app.auth.sms import ConsoleSmsSender, SmsSender, create_sms_sender
+from app.build_info import COMMIT
 from app.config import Settings, get_settings
 from app.deps import create_resources
 from app.errors import install_error_handlers
@@ -61,7 +62,7 @@ def create_app(
             if ready_checks is not None
             else health.default_checks(resources, strict_role=settings.app_env == "prod")
         )
-        log.info("startup", env=settings.app_env, version=__version__)
+        log.info("startup", env=settings.app_env, version=__version__, commit=COMMIT)
         try:
             yield
         finally:

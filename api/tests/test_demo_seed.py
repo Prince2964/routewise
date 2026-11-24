@@ -169,6 +169,18 @@ def test_publish_gives_suresh_a_published_route_for_today(
     assert plans == [("published", 1)]
     assert orders == 200
 
+    # --if-no-plan (pnpm dev:up): today is published, so it's left alone, started routes too.
+    assert cli.main(["seed-demo", "--publish", "--if-no-plan"]) == 0
+    assert "already has a published plan" in capsys.readouterr().out
+    assert suresh_today(env, access)["route"]["id"] == again["id"]
+
+
+def test_if_no_plan_seeds_a_day_without_one(env, monkeypatch, capsys) -> None:
+    assert seed(monkeypatch, "--password-stdin", "--if-no-plan") == 0
+    out = capsys.readouterr().out
+    # Seeded (how many orders depends on what other tests left published today).
+    assert "orders for 2026-11-19" in out and "already" not in out
+
 
 def test_publish_needs_today(env, monkeypatch, capsys, quick_solver) -> None:
     assert seed(monkeypatch, "--password-stdin", "--publish") == 1  # DAY is in the past

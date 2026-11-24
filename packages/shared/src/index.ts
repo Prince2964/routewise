@@ -38,6 +38,8 @@ export type Route = {
 export type HealthResponse = {
   status: "ok";
   version: string;
+  /** The git commit the API process was started from ("unknown" when it can't tell). */
+  commit: string;
 };
 
 export type CheckResult = {

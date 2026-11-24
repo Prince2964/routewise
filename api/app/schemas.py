@@ -20,6 +20,8 @@ class ApiModel(BaseModel):
 class HealthResponse(ApiModel):
     status: Literal["ok"]
     version: str
+    # The git commit this process was started from (app.build_info): an old process shows here.
+    commit: str
 
 
 class CheckResult(ApiModel):

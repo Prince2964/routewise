@@ -126,7 +126,8 @@ jobs:
         run: docker rm -f s3
 
       - name: Build Docker image
-        run: docker build -f Dockerfile -t routewise-api:ci ..  # context: repo root (needs ../optimizer)
+        # context: repo root (needs ../optimizer)
+        run: docker build -f Dockerfile --build-arg GIT_COMMIT="${GITHUB_SHA::7}" -t routewise-api:ci ..
 
       - name: Smoke-test the image
         run: |
@@ -140,7 +141,8 @@ jobs:
           done
           docker logs api
           [ "$status" = healthy ] || { echo "container is $status"; exit 1; }
-          curl -fsS http://localhost:8000/health
+          # The image says which commit it was built from.
+          curl -fsS http://localhost:8000/health | grep -F "\"commit\":\"${GITHUB_SHA::7}\""
           curl -fsS http://localhost:8000/ready
           curl -fsS -o /dev/null http://localhost:8000/docs
 
@@ -282,7 +284,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Build API image
-        run: docker build -f api/Dockerfile -t routewise-api:ci .
+        run: docker build -f api/Dockerfile --build-arg GIT_COMMIT="${GITHUB_SHA::7}" -t routewise-api:ci .
 
       - name: Set up the database and seed an org admin (from the image, as a deploy would)
         run: |

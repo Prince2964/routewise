@@ -87,6 +87,19 @@ cd .. && pnpm dev             # web, http://localhost:3000, in a third terminal
 
 Sign in as `demo-admin@demo-logistics.test`, open **Route Planner** and press **Optimize**.
 
+**All of it in one command** (Windows or PowerShell 7): `pnpm dev:up` stops any API, worker or
+web process of this repo that is still running (also ones started by hand: an old one keeps
+serving old code), starts Docker and the services, migrates, starts the worker, the API (on
+0.0.0.0, for a phone on the LAN) and the web app with logs in `.dev/logs/`, checks that the API
+and the worker run this checkout's commit, and publishes today's demo plan unless today
+already has one (`seed-demo --publish --if-no-plan`, so a route you're testing survives). It
+warns when `EXPO_PUBLIC_API_URL` or `S3_PUBLIC_URL` don't point at this machine's LAN address.
+`pnpm dev:down` stops it all (`-KeepInfra` leaves Docker running); the data stays.
+
+Which code is running: `GET /health` and the API's `startup` and worker's `worker startup` log
+lines carry `commit` (`78f5d21`, `-dirty` with uncommitted changes; images get it from the
+`GIT_COMMIT` build arg).
+
 For the driver app, `python -m app.cli seed-demo --publish` also optimizes and publishes
 today's plan, the way a dispatcher would (no worker needed; about 30 s with OSRM). Every van's
 default driver gets its route, and Suresh Yadav (`9000021002`) always has one. It replaces all
