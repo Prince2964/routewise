@@ -162,3 +162,32 @@ emulator: Android Studio > Device Manager > a Pixel 4 with Android 10 (API 29), 
   `$env:REACT_NATIVE_PACKAGER_HOSTNAME="<IP>"; pnpm --filter @routewise/driver dev`.
 - **"Project is incompatible with this version of Expo Go"?** Update Expo Go from the Play
   Store; this app is on SDK 58.
+
+## Development build (EAS, #17)
+
+Expo Go can't run background location, so GPS tracking (#17) needs a **development build**:
+our own copy of the app with the extra native modules, installed once. JavaScript still comes
+from Metro on your PC, so code changes reload as with Expo Go. Expo Go keeps working for
+everything else (`pnpm --filter @routewise/driver dev` starts it in Expo Go mode).
+
+One-time setup (free Expo account; the free tier has a monthly build quota and a slower queue):
+
+1. In `apps/driver`: `npx eas-cli@latest login`
+2. `npx eas-cli init`: links the app to your Expo account and writes `extra.eas.projectId` into
+   `app.json` (commit it).
+3. `npx eas-cli build --platform android --profile development`. Answer **Yes** to generating
+   an Android keystore (EAS keeps it).
+4. On the phone, open the build's link (or scan its QR code), download the `.apk`, allow your
+   browser to install unknown apps, and install **RouteWise Driver (dev)**
+   (`com.routewise.driver.dev`, so it sits next to any release build).
+
+Every day:
+
+- `pnpm --filter @routewise/driver dev:client`, then open RouteWise Driver (dev) on the phone
+  (same Wi-Fi; it lists the dev server, or scan the QR code from the terminal).
+- **Rebuild only when native code changes:** a new native module (e.g. `expo-task-manager`)
+  or a change to `app.json` plugins or permissions. JavaScript changes never need a rebuild.
+
+`eas.json` profiles: `development` (dev client, APK, `APP_VARIANT=development`), `preview`
+(a release-mode APK for testers), `production` (Play Store, later). No local Android SDK is
+needed; `npx expo run:android` also works if you have Android Studio.
