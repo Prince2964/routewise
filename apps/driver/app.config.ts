@@ -1,7 +1,8 @@
 /**
- * app.json plus the git commit this bundle was started from (and its time), read when Metro
- * starts. In dev the app compares them with the API's /health and warns when the API runs older
- * code (src/devApiCheck.ts). Never fails the build: no git means no warning.
+ * app.json plus, read when Metro starts: the git commit this bundle was started from, and the
+ * latest commit that changed the API's code (`api/`, `optimizer/`) with its time. In dev the
+ * app compares the latter with the API's /health and warns when the running API is older
+ * (src/devApiCheck.ts). An app-only change never warns. No git means no warning.
  */
 import { execSync } from "node:child_process";
 import type { ConfigContext, ExpoConfig } from "expo/config";
@@ -31,5 +32,7 @@ export default ({ config }: ConfigContext): ExpoConfig =>
       ...config.extra,
       gitCommit: git("rev-parse --short=7 HEAD"),
       gitCommitTime: git("log -1 --format=%cI"),
+      apiChangeCommit: git("log -1 --format=%h --abbrev=7 -- ../../api ../../optimizer"),
+      apiChangeTime: git("log -1 --format=%cI -- ../../api ../../optimizer"),
     },
   }) as ExpoConfig;

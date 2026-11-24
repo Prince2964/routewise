@@ -11,8 +11,9 @@ Guidance for Claude Code when working in this repo.
   `api/migrations/`): pull `main`, run `pnpm dev:up` yourself, and check that
   `http://localhost:8000/health` reports the merged commit **before** giving the user test
   steps. An API left running across a merge served old code in three phone tests (#16 codes,
-  a stuck update, #60 cash). In dev, the driver app also warns ("the API runs older code")
-  when `/health`'s `commitTime` is older than the app's commit (`src/devApiCheck.ts`).
+  a stuck update, #60 cash). In dev, the driver app also warns when `/health`'s
+  `commitTime` is older than the latest commit that changed `api/` or `optimizer/`
+  (`src/devApiCheck.ts`); app-only commits never warn.
 
 ## Structure
 
