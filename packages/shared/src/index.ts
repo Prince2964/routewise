@@ -670,6 +670,38 @@ export type PlanRoute = {
   notAttempted: number;
 };
 
+/** What the driver did at a stop: the progress fields of `RouteStop` (#17). */
+export type StopProgress = Pick<
+  RouteStop,
+  | "id"
+  | "status"
+  | "completedAt"
+  | "failureReason"
+  | "syncedLate"
+  | "hasPhoto"
+  | "codeStatus"
+  | "photoDeleted"
+  | "codCollectedPaise"
+  | "note"
+>;
+
+export type RouteProgress = Pick<PlanRoute, "id" | "status" | "startedAt" | "done" | "notAttempted"> & {
+  stops: StopProgress[];
+};
+
+/**
+ * GET /v1/plans/{id}/progress (#17): only what changes while drivers work, with an ETag. The
+ * planner polls it instead of reloading the plan; a different `version` means the plan itself
+ * changed (reload it).
+ */
+export type PlanProgress = {
+  planId: string;
+  version: number;
+  status: PlanStatus;
+  started: boolean;
+  routes: RouteProgress[];
+};
+
 export type UnservedOrder = {
   orderId: string;
   externalRef: string;

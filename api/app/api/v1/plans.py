@@ -12,6 +12,7 @@
     PUT    /v1/plans/{id}/routes/{rid}/driver   pick a route's driver
     GET    /v1/plans/{id}/events        who changed the plan, how and when
     GET    /v1/jobs/{id}                status, stage, progress, result or error
+    GET    /v1/plans/{id}/progress      drivers' progress only (#17), with an ETag
 
 Edits and undo send the plan `version` they saw; a stale one gets 409 `plan_changed` (see
 app/plans/edits.py).
@@ -23,17 +24,20 @@ plan was created), unless it's published. One active job per plan is enforced by
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from datetime import date, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from geoalchemy2 import Geometry
 from sqlalchemy import and_, cast, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.driver import matches as if_none_match
 from app.auth.deps import TenantSession, require_role
 from app.auth.tokens import AccessClaims
 from app.db.models import (
@@ -70,6 +74,7 @@ from app.schemas import (
     PlanDetail,
     PlanEditIn,
     PlanEventOut,
+    PlanProgress,
     PlanRouteOut,
     PlanSavings,
     PlanSummary,
@@ -80,7 +85,9 @@ from app.schemas import (
     PodPhotoLink,
     PublishIn,
     RouteDriverIn,
+    RouteProgress,
     RouteStopOut,
+    StopProgress,
     UnservedOut,
     UserRef,
     VehicleSummary,
@@ -260,6 +267,72 @@ async def stop_photo(
     now = request.app.state.clock()
     url = request.app.state.photo_store.presign_get(key, ttl_s=PHOTO_LINK_TTL_S)
     return PodPhotoLink(url=url, expires_at=now + timedelta(seconds=PHOTO_LINK_TTL_S))
+
+
+@router.get(
+    "/plans/{plan_id}/progress",
+    response_model=PlanProgress,
+    summary="Drivers' progress on a plan (small; poll it instead of the whole plan)",
+    responses={304: {"description": "Not modified (If-None-Match matched the ETag)"}},
+)
+async def plan_progress(
+    plan_id: uuid.UUID, claims: Console, session: TenantSession, request: Request
+) -> Response:
+    plan = await _plan(session, claims.org_id, plan_id)
+    body = (await _progress(session, plan)).model_dump(mode="json", by_alias=True)
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    etag = f'"{digest[:32]}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if if_none_match(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(body, headers=headers)
+
+
+async def _progress(s: AsyncSession, plan: Plan) -> PlanProgress:
+    org = plan.org_id
+    rows = await s.execute(
+        select(
+            RouteStop,
+            Pod.synced_late,
+            Pod.photo_key.is_not(None),
+            Pod.code_status,
+            Pod.photo_deleted_at.is_not(None),
+            Pod.cod_collected_paise,
+            Pod.note,
+        )
+        .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
+        .outerjoin(Pod, and_(Pod.org_id == RouteStop.org_id, Pod.route_stop_id == RouteStop.id))
+        .where(RouteStop.org_id == org, Route.plan_id == plan.id)
+        .order_by(RouteStop.route_id, RouteStop.sequence)
+    )
+    stops: dict[uuid.UUID, list[StopProgress]] = {}
+    for st, synced_late, has_photo, code_status, photo_deleted, cod_collected, note in rows:
+        stops.setdefault(st.route_id, []).append(
+            StopProgress(
+                id=st.id, status=st.status, completed_at=st.completed_at,
+                failure_reason=st.failure_reason, synced_late=bool(synced_late),
+                has_photo=bool(has_photo), code_status=code_status,
+                photo_deleted=bool(photo_deleted), cod_collected_paise=cod_collected, note=note,
+            )
+        )  # fmt: skip
+    routes = []
+    for r in await s.scalars(
+        select(Route).where(Route.org_id == org, Route.plan_id == plan.id).order_by(Route.id)
+    ):
+        mine = stops.get(r.id, [])
+        routes.append(
+            RouteProgress(
+                id=r.id, status=r.status, started_at=r.started_at,
+                done=sum(1 for x in mine if x.status in DONE_STOP_STATUSES),
+                not_attempted=sum(1 for x in mine if x.status == "not_attempted"),
+                stops=mine,
+            )
+        )  # fmt: skip
+    return PlanProgress(
+        plan_id=plan.id, version=plan.version, status=plan.status,
+        started=plan.status == "published" and bool(await publish.started(s, plan)),
+        routes=routes,
+    )  # fmt: skip
 
 
 @router.get("/plans/{plan_id}", response_model=PlanDetail)

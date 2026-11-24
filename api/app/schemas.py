@@ -660,6 +660,42 @@ class PlanRouteOut(ApiModel):
     not_attempted: int = 0
 
 
+class StopProgress(ApiModel):
+    """What the driver did at a stop (the progress fields of RouteStopOut)."""
+
+    id: uuid.UUID
+    status: RouteStopStatus
+    completed_at: datetime | None
+    failure_reason: FailureReason | None
+    synced_late: bool
+    has_photo: bool
+    code_status: CodeStatus | None
+    photo_deleted: bool
+    cod_collected_paise: int | None
+    note: str | None
+
+
+class RouteProgress(ApiModel):
+    id: uuid.UUID
+    status: RouteStatus
+    started_at: datetime | None
+    done: int
+    not_attempted: int
+    stops: list[StopProgress]  # in route order
+
+
+class PlanProgress(ApiModel):
+    """GET /v1/plans/{id}/progress (#17): only what changes while drivers work, for the planner
+    to poll instead of reloading the whole plan. When `version` differs from the plan on screen,
+    the plan itself changed: reload it."""
+
+    plan_id: uuid.UUID
+    version: int
+    status: PlanStatus
+    started: bool
+    routes: list[RouteProgress]
+
+
 class UnservedOut(ApiModel):
     order_id: uuid.UUID
     external_ref: str
