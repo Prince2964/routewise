@@ -28,6 +28,7 @@ function route(id: string, distanceM: number, registrationNumber: string): PlanR
     status: "planned",
     startedAt: null,
     done: 0,
+    notAttempted: 0,
   };
 }
 
@@ -89,5 +90,35 @@ describe("RouteList km (#14: never '116 k...')", () => {
     });
     // The registration is the part that truncates.
     expect(screen.getByText("HR-55AB-1234-LONG-REGISTRATION-NUMBER").className).toMatch(/\btruncate\b/);
+  });
+});
+
+describe("RouteList driver progress (#60)", () => {
+  it("shows how many stops an ended route never got to", () => {
+    const ended: PlanRoute = {
+      ...route("r-1", 20_000, "DL-1LC-4501"),
+      status: "completed",
+      done: 1,
+      notAttempted: 2,
+      stops: [{}, {}, {}] as PlanRoute["stops"],
+    };
+    const routes = [ended, route("r-2", 10_000, "DL-1LC-4502")];
+    render(
+      <DndContext>
+        <RouteList
+          plan={{ ...planWith(routes), status: "published" } as PlanDetail}
+          routes={numberRoutes(routes)}
+          sort="number"
+          onSort={() => {}}
+          selectedId={null}
+          onSelect={() => {}}
+          ordersForDate={0}
+          busy={false}
+        />
+      </DndContext>,
+    );
+    const row = screen.getByTestId("route-row-1");
+    expect(within(row).getByTestId("route-not-attempted")).toHaveTextContent("2 not attempted");
+    expect(within(screen.getByTestId("route-row-2")).queryByTestId("route-not-attempted")).toBeNull();
   });
 });

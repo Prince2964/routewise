@@ -87,7 +87,7 @@ function makeRoutes(count, stopsEach, { straight = [] } = {}) {
       plannedStartS: start, plannedEndS: end,
       load: stops.reduce((n, s) => n + s.demand, 0), stops,
       shiftEndS: 19 * H, overCapacity: 0, overShiftS: 0, locked: false,
-      status: "planned", startedAt: null, done: 0,
+      status: "planned", startedAt: null, done: 0, notAttempted: 0,
     });
   }
   return routes;

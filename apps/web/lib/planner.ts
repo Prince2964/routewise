@@ -222,15 +222,27 @@ export type RouteProgress = {
   total: number;
   /** "2 of 19 done" (failed and skipped stops count as done). */
   text: string;
+  /** The route ended before the driver got to these (#60): "3 not attempted", or null. */
+  notAttempted: string | null;
 };
 
-export function routeProgress(route: Pick<PlanRoute, "status" | "done" | "stops">): RouteProgress {
+export function routeProgress(
+  route: Pick<PlanRoute, "status" | "done" | "stops"> & Partial<Pick<PlanRoute, "notAttempted">>,
+): RouteProgress {
   const total = route.stops.length;
   const done = route.done;
+  const left = route.notAttempted ?? 0;
   const finished = route.status === "completed" || (route.status === "in_progress" && total > 0 && done >= total);
   const state = finished ? "done" : route.status === "in_progress" ? "on_the_road" : "not_started";
   const label = state === "done" ? "Done" : state === "on_the_road" ? "On the road" : "Not started";
-  return { state, label, done, total, text: `${done} of ${total} done` };
+  return {
+    state,
+    label,
+    done,
+    total,
+    text: `${done} of ${total} done`,
+    notAttempted: left > 0 ? `${left} not attempted` : null,
+  };
 }
 
 /** "14:05" in India time, for a completed stop. */
@@ -244,8 +256,8 @@ export function timeIST(iso: string): string {
 }
 
 export type StopOutcome = {
-  kind: "delivered" | "failed" | "skipped";
-  /** "Delivered", "Failed", "Skipped". */
+  kind: "delivered" | "failed" | "skipped" | "not_attempted";
+  /** "Delivered", "Failed", "Skipped", "Not attempted" (#60: the route ended first). */
   label: string;
   /** "Customer refused" (failed only). */
   reason: string | null;
@@ -285,13 +297,20 @@ function cashOutcome(due: number, collected: number | null): StopOutcome["cash"]
   };
 }
 
+const OUTCOME_LABELS: Record<StopOutcome["kind"], string> = {
+  delivered: "Delivered",
+  failed: "Failed",
+  skipped: "Skipped",
+  not_attempted: "Not attempted",
+};
+
 /** What happened at a stop, or null while it's still to do. */
 export function stopOutcome(
   stop: Pick<RouteStop, "id" | "status" | "completedAt" | "failureReason" | "syncedLate" | "hasPhoto"> &
     Partial<Pick<RouteStop, "codeStatus" | "photoDeleted" | "codAmountPaise" | "codCollectedPaise" | "note">>,
 ): StopOutcome | null {
-  if (stop.status !== "delivered" && stop.status !== "failed" && stop.status !== "skipped") return null;
-  const label = stop.status === "delivered" ? "Delivered" : stop.status === "failed" ? "Failed" : "Skipped";
+  if (stop.status === "pending" || stop.status === "arrived") return null;
+  const label = OUTCOME_LABELS[stop.status];
   return {
     kind: stop.status,
     label,

@@ -130,9 +130,14 @@ export type DriverMeResponse = {
   defaultVehicle: { id: string; name: string | null; registrationNumber: string | null } | null;
 };
 
-export type RouteStopStatus = "pending" | "arrived" | "delivered" | "failed" | "skipped";
+/** not_attempted (#60): the route ended before the driver got to it. */
+export type RouteStopStatus = "pending" | "arrived" | "delivered" | "failed" | "skipped" | "not_attempted";
 
-/** One stop as the driver needs it. Never carries the customer's delivery code (#16). */
+/**
+ * One stop as the driver needs it. Never carries the customer's delivery code (#16). Once the
+ * route has ended (#60), the customer's details (name, phone, address, landmark, pincode,
+ * location, notes) are null: statuses and amounts stay, for the end-of-day summary.
+ */
 export type DriverStop = {
   /** The route stop's id. */
   id: string;
@@ -143,7 +148,8 @@ export type DriverStop = {
   customerName: string | null;
   /** E.164 */
   customerPhone: string | null;
-  address: string;
+  /** null only once the route has ended. */
+  address: string | null;
   landmark: string | null;
   pincode: string | null;
   /** null: no pin; navigate by address. */
@@ -164,6 +170,8 @@ export type DriverStop = {
    * route started before codes existed, or a customer with no phone.
    */
   codeSent: boolean;
+  /** Cash the driver recorded on a delivery (#60: cash to hand in). */
+  codCollectedPaise?: Paise | null;
 };
 
 export type DriverRoute = {
@@ -300,7 +308,10 @@ export type GeocodeStatus =
   | "failed"
   | "manual";
 
-/** pending: on no route; planned: on a draft plan's route; assigned: on a published route. */
+/**
+ * pending: on no route; planned: on a draft plan's route; assigned: on a published route;
+ * carried_over (#60): its route ended without a visit, waiting for a dispatcher to replan it.
+ */
 export type OrderStatus =
   | "pending"
   | "planned"
@@ -308,7 +319,8 @@ export type OrderStatus =
   | "out_for_delivery"
   | "delivered"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "carried_over";
 
 export type OrderAddress = {
   id: string;
@@ -652,6 +664,8 @@ export type PlanRoute = {
   startedAt: string | null;
   /** Stops delivered, failed or skipped. */
   done: number;
+  /** The route ended before the driver got to these (#60): their orders need replanning. */
+  notAttempted: number;
 };
 
 export type UnservedOrder = {
@@ -768,6 +782,30 @@ export type PhotoUpload = {
   fields: Record<string, string>;
   expiresAt: string;
   maxBytes: number;
+};
+
+/**
+ * POST /v1/driver/routes/{id}/complete (#60): end my route. Stops not visited become
+ * `not_attempted` and their orders `carried_over` (the dispatcher replans them). Ending an ended
+ * route answers the same summary. 409 `route_not_started`.
+ */
+export type CompleteRouteRequest = {
+  clientActionId: string;
+  /** When the driver tapped End route (phone clock). Clamped to the route's start and now. */
+  completedAt?: string | null;
+  location?: LatLng | null;
+};
+
+export type RouteCompleted = {
+  routeId: string;
+  status: RouteStatus;
+  completedAt: string | null;
+  delivered: number;
+  failed: number;
+  notAttempted: number;
+  /** The cash recorded on deliveries: what the driver hands in. */
+  cashCollectedPaise: Paise;
+  syncedLate: boolean;
 };
 
 export type StopCompleted = {

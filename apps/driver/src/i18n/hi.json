@@ -67,7 +67,8 @@
     "arrived": "पहुँच गए",
     "delivered": "डिलीवर हुआ",
     "failed": "नहीं हुआ",
-    "skipped": "छोड़ा गया"
+    "skipped": "छोड़ा गया",
+    "not_attempted": "नहीं पहुँचे"
   },
   "stop": {
     "title": "स्टॉप {{n}}",

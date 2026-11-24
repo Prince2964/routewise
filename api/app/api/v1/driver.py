@@ -2,12 +2,13 @@
 
     GET  /v1/driver/today                  today's route with its stops in order, or `route: null`
     POST /v1/driver/routes/{id}/start      start my route (#16)
+    POST /v1/driver/routes/{id}/complete   end my route (#60)
     POST /v1/driver/stops/{id}/complete    record a stop's outcome (#16)
     POST /v1/driver/stops/{id}/photo-upload   a presigned upload for its photo
     POST /v1/driver/stops/{id}/check-code     does the customer's code match? (3 wrong tries)
     POST /v1/driver/stops/{id}/customer-code  text the customer a new code
 
-Start and complete come from the app's outbox: idempotent by `clientActionId`, with phone
+Start, complete and end come from the app's outbox: idempotent by `clientActionId`, with phone
 times (see app/driver/actions.py). The code endpoints are online only (app/driver/codes.py).
 
 A route is in a driver's app when its plan is `published`, the plan's date is today in the
@@ -19,6 +20,10 @@ The response carries an ETag (over the driver, the route and everything but `ser
 refresh on a slow network sends `If-None-Match` and gets an empty 304 when nothing changed. The
 driver is part of the tag, so one driver's ETag never earns another driver a 304, and
 `Cache-Control: private, no-cache` keeps shared caches from storing it.
+
+Once the route has ended (#60), `today` still returns it, for the end-of-day summary, but
+without the customers' names, phones, addresses, landmarks, pins and notes: statuses and
+amounts only.
 
 The customer's delivery code (#16) is never part of any response here: it goes to the customer
 by SMS when the route starts, and only its HMAC is stored.
@@ -47,6 +52,7 @@ from app.db.models import (
     Driver,
     Order,
     Plan,
+    Pod,
     Route,
     RouteStop,
     Vehicle,
@@ -59,6 +65,7 @@ from app.schemas import (
     CodeCheck,
     CodeCheckIn,
     CodeSent,
+    CompleteRouteIn,
     CompleteStopIn,
     DriverDepot,
     DriverRoute,
@@ -66,6 +73,7 @@ from app.schemas import (
     DriverToday,
     LatLng,
     PhotoUpload,
+    RouteCompleted,
     RouteStarted,
     StartRouteIn,
     StopCompleted,
@@ -131,6 +139,8 @@ async def todays_route(
     ).one()
 
     g = cast(Address.location, Geometry)
+    # Ended (#60): the customers' details are no longer needed on the phone.
+    ended = route.status == "completed"
     stops = [
         DriverStop(
             id=st.id,
@@ -138,23 +148,24 @@ async def todays_route(
             status=st.status,
             order_id=o.id,
             external_ref=o.external_ref,
-            customer_name=o.customer_name,
-            customer_phone=o.customer_phone,
-            address=a.raw_text,
-            landmark=a.landmark,
-            pincode=a.pincode,
-            location=_point(lat, lng),
+            customer_name=None if ended else o.customer_name,
+            customer_phone=None if ended else o.customer_phone,
+            address=None if ended else a.raw_text,
+            landmark=None if ended else a.landmark,
+            pincode=None if ended else a.pincode,
+            location=None if ended else _point(lat, lng),
             time_window_start_s=o.time_window_start_s,
             time_window_end_s=o.time_window_end_s,
             planned_arrival_s=st.planned_arrival_s,
             planned_departure_s=st.planned_departure_s,
             demand=o.demand,
             cod_amount_paise=o.cod_amount_paise,
-            notes=o.notes,
+            notes=None if ended else o.notes,
             completed_at=st.completed_at,
             code_sent=bool(code_sent),
+            cod_collected_paise=cod_collected,
         )
-        for st, o, a, lat, lng, code_sent in await s.execute(
+        for st, o, a, lat, lng, code_sent, cod_collected in await s.execute(
             select(
                 RouteStop,
                 Order,
@@ -162,6 +173,7 @@ async def todays_route(
                 func.ST_Y(g),
                 func.ST_X(g),
                 DeliveryCode.sent_at.is_not(None),
+                Pod.cod_collected_paise,
             )
             .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id))
             .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
@@ -172,6 +184,7 @@ async def todays_route(
                     DeliveryCode.route_stop_id == RouteStop.id,
                 ),
             )
+            .outerjoin(Pod, and_(Pod.org_id == RouteStop.org_id, Pod.route_stop_id == RouteStop.id))
             .where(RouteStop.org_id == org_id, RouteStop.route_id == route.id)
             .order_by(RouteStop.sequence)
         )
@@ -264,6 +277,27 @@ async def _send_codes(request: Request, org_id: uuid.UUID, route_id: uuid.UUID) 
         )
     except Exception as exc:  # noqa: BLE001 - the route has started; resend covers each stop
         log.error("delivery codes not queued", route_id=str(route_id), error=type(exc).__name__)
+
+
+@router.post(
+    "/routes/{route_id}/complete",
+    response_model=RouteCompleted,
+    summary="End my route (idempotent by clientActionId)",
+    responses={409: {"description": "route_not_started, route_withdrawn"}},
+)
+async def complete_route(
+    route_id: uuid.UUID,
+    body: CompleteRouteIn,
+    claims: DriverUser,
+    session: TenantSession,
+    now: Now,
+) -> JSONResponse:
+    driver = await driver_of(session, claims)
+    result = await actions.complete_route(
+        session, org_id=claims.org_id, user_id=claims.user_id, driver_id=driver.id,
+        route_id=route_id, body=body, now=now,
+    )  # fmt: skip
+    return JSONResponse(result.body, status_code=result.status_code)
 
 
 @router.post(

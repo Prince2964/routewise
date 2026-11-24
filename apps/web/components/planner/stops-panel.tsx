@@ -231,7 +231,9 @@ function Outcome({ stop, indent }: { stop: RouteStop; indent: string }) {
             ? "bg-status-on-time-bg text-status-on-time"
             : o.kind === "failed"
               ? "bg-status-failed-bg text-status-failed"
-              : "bg-status-completed-bg text-status-completed",
+              : o.kind === "not_attempted"
+                ? "bg-status-delayed-bg text-status-delayed"
+                : "bg-status-completed-bg text-status-completed",
         )}
       >
         <Icon aria-hidden className="size-3" />

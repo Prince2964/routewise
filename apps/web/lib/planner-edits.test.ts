@@ -67,6 +67,7 @@ function route(id: string, orders: string[], capacity = 10): PlanRoute {
     status: "planned",
     startedAt: null,
     done: 0,
+    notAttempted: 0,
   };
 }
 

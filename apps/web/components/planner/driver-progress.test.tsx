@@ -67,6 +67,7 @@ function route(id: string, over: Partial<PlanRoute> = {}): PlanRoute {
     status: "planned",
     startedAt: null,
     done: 0,
+    notAttempted: 0,
     ...over,
   };
 }
@@ -117,6 +118,19 @@ describe("display maths", () => {
     const finished = { ...suresh, done: 19 };
     expect(routeProgress(finished)).toMatchObject({ state: "done", label: "Done", text: "19 of 19 done" });
     expect(routeProgress({ ...route("b"), status: "completed", done: 3 }).label).toBe("Done");
+  });
+
+  it("an ended route counts the stops it never got to (#60)", () => {
+    const ended = { ...suresh, status: "completed" as const, notAttempted: 17 };
+    expect(routeProgress(ended)).toMatchObject({ state: "done", text: "2 of 19 done", notAttempted: "17 not attempted" });
+    expect(routeProgress(suresh).notAttempted).toBeNull();
+    expect(stopOutcome(stop(3, { status: "not_attempted" }))).toMatchObject({
+      kind: "not_attempted",
+      label: "Not attempted",
+      reason: null,
+      cash: null,
+      code: null,
+    });
   });
 
   it("stop outcome: label, reason, India time, synced late", () => {

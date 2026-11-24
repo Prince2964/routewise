@@ -67,7 +67,8 @@
     "arrived": "Arrived",
     "delivered": "Delivered",
     "failed": "Failed",
-    "skipped": "Skipped"
+    "skipped": "Skipped",
+    "not_attempted": "Not attempted"
   },
   "stop": {
     "title": "Stop {{n}}",
