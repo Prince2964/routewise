@@ -236,6 +236,6 @@
     "cashUnknown": "Can't work out the cash yet: this phone doesn't have the amounts from the server. Connect to the internet and tap Check again."
   },
   "dev": {
-    "apiBehind": "Dev: the API runs older code ({{api}}) than this app ({{app}}). Run pnpm dev:up."
+    "apiBehind": "Dev: the API runs {{api}}, from before the latest API change ({{app}}). Run pnpm dev:up."
   }
 }

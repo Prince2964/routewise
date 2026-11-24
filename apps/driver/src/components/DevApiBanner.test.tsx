@@ -17,7 +17,7 @@ test("dev: warns when the API runs an older commit", async () => {
   const fetchImpl = health("7424f03", "2026-11-24T09:00:00+05:30");
   await render(<DevApiBanner dev build={build} baseUrl="http://api.test/" fetchImpl={fetchImpl} />);
   expect(await screen.findByTestId("dev-api-behind")).toHaveTextContent(
-    /Dev: the API runs older code \(7424f03\) than this app \(23b68e6\)\. Run pnpm dev:up\.$/,
+    /Dev: the API runs 7424f03, from before the latest API change \(23b68e6\)\. Run pnpm dev:up\.$/,
   );
   expect(fetchImpl).toHaveBeenCalledWith("http://api.test/health");
 });
