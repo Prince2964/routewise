@@ -22,6 +22,8 @@ class HealthResponse(ApiModel):
     version: str
     # The git commit this process was started from (app.build_info): an old process shows here.
     commit: str
+    # When that commit was made (ISO 8601), or None when it can't tell.
+    commit_time: str | None = None
 
 
 class CheckResult(ApiModel):

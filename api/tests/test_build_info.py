@@ -4,7 +4,7 @@ runs, so a process started before a merge shows up (#16)."""
 import subprocess
 from collections.abc import Sequence
 
-from app.build_info import COMMIT, UNKNOWN, read_commit
+from app.build_info import COMMIT, UNKNOWN, read_commit, read_commit_time
 from tests.test_logging import log_lines
 
 
@@ -54,3 +54,15 @@ def test_the_api_startup_line_names_the_commit(make_client, capsys) -> None:
     make_client()  # runs the lifespan
     startup = [x for x in log_lines(capsys.readouterr().out) if x["event"] == "startup"]
     assert startup and startup[0]["commit"] == COMMIT
+
+
+def test_the_commit_time_comes_from_the_image_or_git() -> None:
+    def git(args: Sequence[str]) -> str:
+        assert list(args) == ["log", "-1", "--format=%cI"]
+        return "2026-11-24T18:02:11+05:30"
+
+    assert read_commit_time({"GIT_COMMIT_TIME": "2026-11-20T10:00:00Z"}, git) == (
+        "2026-11-20T10:00:00Z"
+    )
+    assert read_commit_time({}, git) == "2026-11-24T18:02:11+05:30"
+    assert read_commit_time({}, fake_git(fail=FileNotFoundError("git"))) is None

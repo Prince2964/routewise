@@ -40,6 +40,8 @@ export type HealthResponse = {
   version: string;
   /** The git commit the API process was started from ("unknown" when it can't tell). */
   commit: string;
+  /** When that commit was made (ISO 8601), or null. The driver app warns in dev when it's older. */
+  commitTime?: string | null;
 };
 
 export type CheckResult = {

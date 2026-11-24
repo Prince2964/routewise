@@ -4,14 +4,19 @@ from fastapi import APIRouter
 
 from app import __version__
 from app.api import v1
-from app.build_info import COMMIT
+from app.build_info import COMMIT, COMMIT_TIME
 from app.config import load_settings
 
 
 def test_health(client) -> None:
     res = client.get("/health")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "version": __version__, "commit": COMMIT}
+    assert res.json() == {
+        "status": "ok",
+        "version": __version__,
+        "commit": COMMIT,
+        "commitTime": COMMIT_TIME,
+    }
     assert COMMIT  # this checkout's commit, or "unknown" without git
 
 

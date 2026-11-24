@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import type { DriverRoute, DriverStop } from "@routewise/shared";
 
 import { useAuth } from "../auth/AuthProvider";
+import { DevApiBanner } from "../components/DevApiBanner";
 import { LanguageSwitch } from "../components/LanguageSwitch";
 import type { StopSync } from "../outbox/overlay";
 import { useOptionalOutbox, useRouteView } from "../outbox/OutboxProvider";
@@ -81,6 +82,7 @@ export function TodayScreen({
       }
       ListHeaderComponent={
         <View style={styles.header}>
+          <DevApiBanner />
           <Withdrawn />
           <SyncStatus />
           <Outbox />
