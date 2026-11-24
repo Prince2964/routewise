@@ -73,6 +73,12 @@ Guidance for Claude Code when working in this repo.
     `deliver.ts` uploads it (presigned POST) before completing; `photo_missing` re-uploads. The
     photo is deleted when the action leaves the outbox (server accepted, or discarded). The
     console opens it via `/api/pod-photo/{stopId}` (a 5-minute link from `GET /v1/stops/{id}/photo`).
+  - **End of day (#60):** `EndOfDayScreen` (`app/summary.tsx`, `daySummary()` in `model.ts`):
+    counts, cash to hand in, amounts that differ. End route is an outbox action
+    (`complete_route`, waits for everything earlier on its route) and is only offered while
+    nothing is unsent; stops left are confirmed first. Once the server has it,
+    `TodayProvider.routeEnded()` deletes the saved route and strips customer details on
+    screen; `cache.save` never stores an ended route with them.
   - **POD retention (#16):** `app/driver/retention.py`. Photos are deleted
     `orgs.pod_photo_retention_days` (90) after the delivery: the object first, then
     `pod.photo_key` is cleared and `photo_deleted_at` set (the rest of the POD stays). Delivery

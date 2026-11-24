@@ -16,15 +16,17 @@
  *   (the cause may have been fixed) and "OK, remove it" (`discard`).
  * - Nothing runs while there's nothing to send: no polling, no timers.
  *
+ * - End route (#60) waits for everything earlier on its route (its stops and its Start).
+ *
  * - A delivery carries a photo kept in the app's storage (`photo.uri`) until the server has the
  *   delivery; `photo.key` is set once it's uploaded (see deliver.ts).
  *
  * Pure TypeScript over a `OutboxStore` (SQLite on the phone, memory in tests) and a `send`
  * function, so it can be tested with fake timers.
  */
-import type { CompleteStopRequest, StartRouteRequest } from "@routewise/shared";
+import type { CompleteRouteRequest, CompleteStopRequest, StartRouteRequest } from "@routewise/shared";
 
-export type ActionKind = "start_route" | "complete_stop";
+export type ActionKind = "start_route" | "complete_stop" | "complete_route";
 
 /** A delivery photo on the phone; `key` once it's in object storage. */
 export type LocalPhoto = { uri: string; key: string | null };
@@ -38,7 +40,7 @@ export type OutboxAction = {
   kind: ActionKind;
   routeId: string;
   stopId: string | null;
-  body: StartRouteRequest | CompleteStopRequest;
+  body: StartRouteRequest | CompleteStopRequest | CompleteRouteRequest;
   photo: LocalPhoto | null;
   status: "queued" | "needs_attention";
   attempts: number;
@@ -99,7 +101,9 @@ export type OutboxOptions = {
 };
 
 function blockKey(a: Pick<OutboxAction, "kind" | "routeId" | "stopId">): string {
-  return a.kind === "start_route" ? `route:${a.routeId}` : `stop:${a.stopId}`;
+  if (a.kind === "start_route") return `route:${a.routeId}`;
+  if (a.kind === "complete_route") return `end:${a.routeId}`;
+  return `stop:${a.stopId}`;
 }
 
 export class Outbox {
@@ -237,22 +241,26 @@ export class Outbox {
 
   /**
    * The first action that may go now: queued, due, and with nothing earlier still unsent for
-   * its stop (or, for a stop, its route's Start). Otherwise when to look again (the earliest
-   * backoff among the ones that would be next), or null.
+   * its stop (or, for a stop, its route's Start; for an End, anything on its route). Otherwise
+   * when to look again (the earliest backoff among the ones that would be next), or null.
    */
   private nextSendable(): { next: OutboxAction | null; wakeAt: number | null } {
     const held = new Set<string>();
+    const busyRoutes = new Set<string>();
     const now = this.now();
     let wakeAt: number | null = null;
     for (const a of this.actions) {
       const own = blockKey(a);
       const waitsOnEarlier =
-        held.has(own) || (a.kind === "complete_stop" && held.has(`route:${a.routeId}`));
+        held.has(own) ||
+        (a.kind === "complete_stop" && held.has(`route:${a.routeId}`)) ||
+        (a.kind === "complete_route" && busyRoutes.has(a.routeId));
       if (!waitsOnEarlier && a.status === "queued") {
         if (a.nextAttemptAt <= now) return { next: a, wakeAt: null };
         wakeAt = wakeAt === null ? a.nextAttemptAt : Math.min(wakeAt, a.nextAttemptAt);
       }
       held.add(own); // later updates of this stop (or route) wait for this one
+      busyRoutes.add(a.routeId);
     }
     return { next: null, wakeAt };
   }

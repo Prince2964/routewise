@@ -9,7 +9,10 @@ export default function TodayRoute() {
   return (
     <>
       <Stack.Screen options={{ title: t("today.title") }} />
-      <TodayScreen onOpenStop={(id) => router.push({ pathname: "/stop/[id]", params: { id } })} />
+      <TodayScreen
+        onOpenStop={(id) => router.push({ pathname: "/stop/[id]", params: { id } })}
+        onOpenSummary={() => router.push("/summary")}
+      />
     </>
   );
 }

@@ -70,17 +70,20 @@ export function StopScreen({
         <StatusChip status={stop.status} />
       </View>
 
-      <Pressable
-        testID="navigate"
-        accessibilityRole="button"
-        onPress={() => void open(mapsUrl(stop), t("stop.cantOpenMaps"))}
-        style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-      >
-        <Ionicons name="navigate" size={24} color={colors.onBrand} />
-        <Text style={styles.primaryText}>{t("stop.navigate")}</Text>
-      </Pressable>
+      {/* An ended route has no address or pin on the phone any more (#60). */}
+      {stop.address || stop.location ? (
+        <Pressable
+          testID="navigate"
+          accessibilityRole="button"
+          onPress={() => void open(mapsUrl(stop), t("stop.cantOpenMaps"))}
+          style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
+        >
+          <Ionicons name="navigate" size={24} color={colors.onBrand} />
+          <Text style={styles.primaryText}>{t("stop.navigate")}</Text>
+        </Pressable>
+      ) : null}
 
-      {stop.customerPhone ? (
+      {route.status === "completed" ? null : stop.customerPhone ? (
         <Pressable
           testID="call"
           accessibilityRole="button"
@@ -179,7 +182,9 @@ export function StopScreen({
       </View>
 
       <View style={styles.card}>
-        <Field label={t("stop.address")} value={[stop.address, stop.pincode].filter(Boolean).join(", ")} />
+        {stop.address ? (
+          <Field label={t("stop.address")} value={[stop.address, stop.pincode].filter(Boolean).join(", ")} />
+        ) : null}
         {stop.landmark ? <Field label={t("stop.landmark")} value={stop.landmark} /> : null}
         {window ? <Field label={t("stop.window")} value={window} /> : null}
         {stop.plannedArrivalS !== null ? (

@@ -30,6 +30,7 @@ function Screens() {
         <Stack.Screen name="index" />
         <Stack.Screen name="stop/[id]/index" />
         <Stack.Screen name="stop/[id]/failed" />
+        <Stack.Screen name="summary" />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />

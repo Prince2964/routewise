@@ -70,6 +70,35 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
       }
       return json(200, { routeId: start[1], status: "in_progress", startedAt: state.route.startedAt, syncedLate: false });
     }
+    const end = /^\/v1\/driver\/routes\/([^/]+)\/complete$/.exec(path);
+    if (end && method === "POST") {
+      // #60: open stops become not_attempted, and the route loses its customers' details.
+      if (state.route.status === "planned") {
+        return json(409, { error: { code: "route_not_started", message: "x", requestId: null } });
+      }
+      if (state.route.status !== "completed") {
+        state.route.status = "completed";
+        state.route.completedAt = String(body?.completedAt ?? new Date().toISOString());
+        state.route.stops = state.route.stops.map((st) => ({
+          ...st,
+          status: st.status === "pending" || st.status === "arrived" ? "not_attempted" : st.status,
+          customerName: null,
+          customerPhone: null,
+          address: null,
+          landmark: null,
+          pincode: null,
+          location: null,
+          notes: null,
+        }));
+        state.version++;
+      }
+      const n = (x: string) => state.route.stops.filter((st) => st.status === x).length;
+      return json(200, {
+        routeId: end[1], status: "completed", completedAt: state.route.completedAt,
+        delivered: n("delivered"), failed: n("failed"), notAttempted: n("not_attempted"),
+        cashCollectedPaise: 0, syncedLate: false,
+      });
+    }
     const upload = /^\/v1\/driver\/stops\/([^/]+)\/photo-upload$/.exec(path);
     if (upload && method === "POST") {
       const key = `pod/org/${upload[1]}/${++state.keys}.jpg`;
@@ -104,6 +133,7 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
       }
       stop.status = outcome;
       stop.completedAt = String(body?.capturedAt);
+      if (outcome === "delivered") stop.codCollectedPaise = (body?.codCollectedPaise as number | null) ?? null;
       state.version++;
       return json(200, { stopId: stop.id, status: outcome, completedAt: stop.completedAt, failureReason: body?.failureReason ?? null, syncedLate: false });
     }

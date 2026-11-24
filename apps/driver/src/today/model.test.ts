@@ -1,7 +1,9 @@
 import i18n from "../i18n";
 import { route, stop, today } from "./fixtures";
 import {
+  daySummary,
   formatClock,
+  isDone,
   formatRupees,
   formatWindow,
   mapsUrl,
@@ -96,5 +98,26 @@ describe("withdrawn", () => {
   });
   test("a new day is not a withdrawal", () => {
     expect(withdrawnRoute(today(mine, "2026-11-21"), today(null, "2026-11-22"))).toBeNull();
+  });
+});
+
+describe("daySummary (#60)", () => {
+  test("counts, cash to hand in, and amounts that differ from what was due", () => {
+    const r = route({ status: "in_progress" }, 5);
+    r.stops[0] = { ...r.stops[0], status: "delivered", codAmountPaise: 49900, codCollectedPaise: 45000 };
+    r.stops[1] = { ...r.stops[1], status: "delivered", codAmountPaise: 20000, codCollectedPaise: 20000 };
+    r.stops[2] = { ...r.stops[2], status: "delivered", codAmountPaise: 0, codCollectedPaise: null };
+    r.stops[3] = { ...r.stops[3], status: "failed" };
+    const s = daySummary(r);
+    expect(s).toMatchObject({ delivered: 3, failed: 1, notAttempted: 1, cashPaise: 65000 });
+    expect(s.cashMismatches.map((m) => [m.stop.sequence, m.duePaise, m.collectedPaise])).toEqual([[1, 49900, 45000]]);
+  });
+
+  test("after the end, not attempted stops are counted, and they're done", () => {
+    const r = route({ status: "completed" }, 2);
+    r.stops[1] = { ...r.stops[1], status: "not_attempted" };
+    expect(daySummary(r)).toMatchObject({ delivered: 0, failed: 0, notAttempted: 2, cashPaise: 0 });
+    expect(isDone(r.stops[1])).toBe(true);
+    expect(nextStop({ ...r, stops: [r.stops[1]] })).toBeNull();
   });
 });

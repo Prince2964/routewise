@@ -149,6 +149,29 @@ test("an update stuck on an old route never holds up a new route", async () => {
   expect(store.rows.map((r) => r.id)).toEqual([oldDelivery.id]);
 });
 
+function ended(routeId = "route-1"): NewAction {
+  const id = `cid-${++n}`;
+  return { id, userId: USER, kind: "complete_route", routeId, stopId: null, body: { clientActionId: id } };
+}
+
+test("End route waits for everything earlier on its route, not other routes (#60)", async () => {
+  const stop = failed("stop-1");
+  const other = failed("old-stop", "route-old");
+  const failing = new Set([stop.id, other.id]);
+  const { outbox, sentIds, store } = serverFailing(failing);
+  await outbox.load(USER);
+  await outbox.enqueue(other);
+  await outbox.enqueue(stop);
+  const end = ended();
+  await outbox.enqueue(end);
+  await settle();
+  expect(sentIds).toEqual([other.id, stop.id]); // the End waits for stop-1, not route-old
+  failing.delete(stop.id);
+  await settle(5_000);
+  expect(sentIds.slice(-2)).toEqual([stop.id, end.id]);
+  expect(store.rows.map((r) => r.id)).toEqual([other.id]);
+});
+
 test("a stop's updates still wait for their route's Start", async () => {
   const start = started("route-1");
   const failing = new Set([start.id]);
