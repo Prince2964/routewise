@@ -21,6 +21,9 @@ ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 #   docker build --build-arg GIT_COMMIT=$(git rev-parse --short=7 HEAD) ...
 ARG GIT_COMMIT=unknown
 ENV GIT_COMMIT=$GIT_COMMIT
+# Optional: --build-arg GIT_COMMIT_TIME=$(git log -1 --format=%cI)
+ARG GIT_COMMIT_TIME=
+ENV GIT_COMMIT_TIME=$GIT_COMMIT_TIME
 RUN useradd --system --uid 10001 --no-create-home routewise
 COPY --from=build /venv /venv
 WORKDIR /srv

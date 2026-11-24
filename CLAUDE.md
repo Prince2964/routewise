@@ -7,6 +7,12 @@ Guidance for Claude Code when working in this repo.
 - Always read [docs/ROADMAP.md](docs/ROADMAP.md) and the GitHub issue before starting work.
 - Respect GitHub 'blocked by' links when choosing the next issue.
 - Always write and run tests.
+- **After every merge that changes the API, the worker or migrations** (`api/`, `optimizer/`,
+  `api/migrations/`): pull `main`, run `pnpm dev:up` yourself, and check that
+  `http://localhost:8000/health` reports the merged commit **before** giving the user test
+  steps. An API left running across a merge served old code in three phone tests (#16 codes,
+  a stuck update, #60 cash). In dev, the driver app also warns ("the API runs older code")
+  when `/health`'s `commitTime` is older than the app's commit (`src/devApiCheck.ts`).
 
 ## Structure
 

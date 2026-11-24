@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app import __version__
-from app.build_info import COMMIT
+from app.build_info import COMMIT, COMMIT_TIME
 from app.deps import Resources
 from app.log import get_logger
 from app.schemas import CheckResult, HealthResponse, ReadyResponse
@@ -98,7 +98,7 @@ async def run_checks(checks: Mapping[str, Check], timeout_s: float) -> ReadyResp
 
 @router.get("/health", response_model=HealthResponse, summary="Liveness")
 async def health() -> HealthResponse:
-    return HealthResponse(status="ok", version=__version__, commit=COMMIT)
+    return HealthResponse(status="ok", version=__version__, commit=COMMIT, commit_time=COMMIT_TIME)
 
 
 @router.get(
