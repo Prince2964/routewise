@@ -173,8 +173,9 @@ everything else (`pnpm --filter @routewise/driver dev` starts it in Expo Go mode
 One-time setup (free Expo account; the free tier has a monthly build quota and a slower queue):
 
 1. In `apps/driver`: `npx eas-cli@latest login`
-2. `npx eas-cli init`: links the app to your Expo account and writes `extra.eas.projectId` into
-   `app.json` (commit it).
+2. `npx eas-cli init`: links the app to your Expo account. Already done for this repo (`owner`
+   and `extra.eas.projectId` in `app.json`). If you run it again, keep only those two: it also
+   copies the resolved config (`gitCommit`, `router`) into `app.json`, which must stay computed.
 3. `npx eas-cli build --platform android --profile development`. Answer **Yes** to generating
    an Android keystore (EAS keeps it).
 4. On the phone, open the build's link (or scan its QR code), download the `.apk`, allow your
