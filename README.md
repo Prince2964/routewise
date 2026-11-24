@@ -94,7 +94,9 @@ serving old code), starts Docker and the services, migrates, starts the worker, 
 and the worker run this checkout's commit, and publishes today's demo plan unless today
 already has one (`seed-demo --publish --if-no-plan`, so a route you're testing survives). It
 warns when `EXPO_PUBLIC_API_URL` or `S3_PUBLIC_URL` don't point at this machine's LAN address.
-`pnpm dev:down` stops it all (`-KeepInfra` leaves Docker running); the data stays.
+Then start Expo for the phone with `pnpm --filter @routewise/driver dev`. `pnpm dev:down` stops it
+all (`-KeepInfra` leaves Docker running); the data stays. The logs in `.dev/` (git-ignored)
+contain OTPs and delivery codes from the console SMS sender: don't share them.
 
 Which code is running: `GET /health` and the API's `startup` and worker's `worker startup` log
 lines carry `commit` (`78f5d21`, `-dirty` with uncommitted changes; images get it from the

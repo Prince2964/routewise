@@ -157,7 +157,7 @@ Write-Host "  API      http://localhost:$ApiPort  (commit $commit)"
 foreach ($ip in $lan) { Write-Host "           http://${ip}:$ApiPort  (phone)" }
 if (-not $NoWeb) { Write-Host '  Console  http://localhost:3000' }
 Write-Host '  Logs     .dev/logs/  (api, worker, web)'
-Write-Host '  Phone    pnpm --filter @routewise/driver start'
+Write-Host '  Phone    pnpm --filter @routewise/driver dev'
 Write-Host '  Stop     pnpm dev:down'
 $warnings = Get-PhoneEnvWarnings -RootEnv $Env_ `
   -DriverEnv (Read-DotEnv (Join-Path $RepoRoot 'apps/driver/.env')) -LanAddresses $lan
