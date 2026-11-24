@@ -26,19 +26,27 @@ export type DaySummary = {
   failed: number;
   /** Not visited: still to do (before End route), or not attempted (after). */
   notAttempted: number;
-  /** Cash to hand in: the sum of what was recorded on deliveries. */
-  cashPaise: Paise;
+  /**
+   * Cash to hand in: the sum of what was recorded on deliveries. null when it can't be known
+   * yet: a delivery with cash due has no amount on the phone (a route saved before the server
+   * sent `codCollectedPaise`). Never a wrong 0.
+   */
+  cashPaise: Paise | null;
   cashMismatches: CashMismatch[];
 };
 
 /** The end-of-day summary (#60). */
 export function daySummary(route: DriverRoute): DaySummary {
-  const out: DaySummary = { delivered: 0, failed: 0, notAttempted: 0, cashPaise: 0, cashMismatches: [] };
+  const out: DaySummary = { delivered: 0, failed: 0, notAttempted: 0, cashPaise: null, cashMismatches: [] };
+  let cash = 0;
+  let unknown = false;
   for (const stop of route.stops) {
     if (stop.status === "delivered") {
       out.delivered += 1;
       const collected = stop.codCollectedPaise ?? null;
-      if (collected !== null) out.cashPaise += collected;
+      // Cash was due, so an amount was recorded: missing here means "not known on the phone".
+      if (collected === null && stop.codAmountPaise > 0) unknown = true;
+      if (collected !== null) cash += collected;
       if (collected !== null && collected !== stop.codAmountPaise) {
         out.cashMismatches.push({ stop, duePaise: stop.codAmountPaise, collectedPaise: collected });
       }
@@ -48,6 +56,7 @@ export function daySummary(route: DriverRoute): DaySummary {
       out.notAttempted += 1;
     }
   }
+  out.cashPaise = unknown ? null : cash;
   return out;
 }
 

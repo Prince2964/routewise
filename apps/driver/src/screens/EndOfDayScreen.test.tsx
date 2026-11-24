@@ -167,3 +167,76 @@ test("Today: End of day while on the road; an ended route without addresses, and
   expect(within(third).queryByText(/Saket/)).toBeNull();
   expect(screen.getByTestId("progress")).toHaveTextContent("3 of 3 done");
 });
+
+// ------------------------------------------------------------------ cash (#60 phone test)
+
+/** Two ₹900 cash stops and a prepaid one; on the road. */
+function cashRoute(): DriverRoute {
+  const r = route({ status: "in_progress", startedAt: "2026-11-22T03:00:00Z" }, 3);
+  r.stops[0] = { ...r.stops[0], codAmountPaise: 90000 };
+  r.stops[1] = { ...r.stops[1], codAmountPaise: 90000 };
+  r.stops[2] = { ...r.stops[2], codAmountPaise: 0 };
+  return r;
+}
+
+test("cash from a delivery already synced and one still waiting to send both count", async () => {
+  const r = cashRoute();
+  r.stops[0] = { ...r.stops[0], status: "delivered", codCollectedPaise: 90000 }; // on the server
+  const server = fakeServer(r);
+  await renderOnPhone(
+    <>
+      <EndOfDayScreen onBack={jest.fn()} />
+      <Grab />
+    </>,
+    server,
+  );
+  server.state.mode = "offline";
+  server.photos.onPhone.add("file:///pod/2.jpg");
+  const shown = grabbed!.today.data!.route!;
+  await act(() => grabbed!.outbox.deliverStop(shown, shown.stops[1], "file:///pod/2.jpg", 90000));
+  await settle();
+
+  expect(screen.getByTestId("count-delivered")).toHaveTextContent(/2\s*Delivered/);
+  expect(screen.getByTestId("cash-total")).toHaveTextContent(/Cash to hand in\s*₹1,800$/);
+  expect(screen.queryByTestId("cash-mismatches")).toBeNull();
+});
+
+test("a route saved before the server sent the cash never shows ₹0: it says so and refreshes", async () => {
+  // What the phone had from the old API: delivered cash stops with no codCollectedPaise at all.
+  const r = cashRoute();
+  r.stops[0] = { ...r.stops[0], status: "delivered" };
+  r.stops[1] = { ...r.stops[1], status: "delivered" };
+  const server = fakeServer(r);
+  server.state.mode = "offline";
+  const phone = newPhone();
+  await phone.cache.save("u2", { date: "2026-11-22", timezone: "Asia/Kolkata", serverTime: "2026-11-22T04:00:00Z", route: r }, '"old"');
+  await renderOnPhone(<EndOfDayScreen onBack={jest.fn()} />, server, { phone });
+
+  expect(screen.getByTestId("cash-unknown")).toHaveTextContent(/Can't work out the cash yet/);
+  expect(screen.queryByText(/No cash collected|₹0/)).toBeNull();
+
+  // Back online, the server has the amounts: Check again shows them.
+  server.state.mode = "online";
+  server.state.route.stops[0].codCollectedPaise = 90000;
+  server.state.route.stops[1].codCollectedPaise = 90000;
+  server.state.version++;
+  await fireEvent.press(screen.getByTestId("cash-check-again"));
+  await settle();
+  expect(screen.queryByTestId("cash-unknown")).toBeNull();
+  expect(screen.getByTestId("cash-total")).toHaveTextContent(/₹1,800$/);
+});
+
+test("opening the summary with unknown cash asks the server for a fresh route", async () => {
+  const r = cashRoute();
+  r.stops[0] = { ...r.stops[0], status: "delivered" }; // no amount on the phone
+  const server = fakeServer(r);
+  await renderOnPhone(<EndOfDayScreen onBack={jest.fn()} />, server);
+  expect(screen.getByTestId("cash-unknown")).toBeTruthy();
+  server.state.route.stops[0].codCollectedPaise = 90000;
+  server.state.version++;
+  await settle(AUTO_REFRESH_MIN_GAP_MS);
+  await fireEvent.press(screen.getByTestId("cash-check-again"));
+  await settle();
+  expect(screen.getByTestId("cash-total")).toHaveTextContent(/₹900$/);
+  expect(server.state.calls.filter((c) => c.path === "/v1/driver/today").length).toBeGreaterThanOrEqual(2);
+});

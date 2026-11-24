@@ -121,3 +121,21 @@ describe("daySummary (#60)", () => {
     expect(nextStop({ ...r, stops: [r.stops[1]] })).toBeNull();
   });
 });
+
+describe("daySummary: cash it can't know (#60 retest)", () => {
+  test("a cash delivery with no amount on the phone makes the cash unknown, never 0", () => {
+    const r = route({ status: "in_progress" }, 3);
+    // Saved before the server sent codCollectedPaise: the field isn't there at all.
+    r.stops[0] = { ...r.stops[0], status: "delivered", codAmountPaise: 90000 };
+    delete (r.stops[0] as { codCollectedPaise?: unknown }).codCollectedPaise;
+    r.stops[1] = { ...r.stops[1], status: "delivered", codAmountPaise: 90000, codCollectedPaise: 90000 };
+    expect(daySummary(r).cashPaise).toBeNull();
+  });
+
+  test("prepaid deliveries without the field are still known: nothing to collect", () => {
+    const r = route({ status: "in_progress" }, 2);
+    r.stops[0] = { ...r.stops[0], status: "delivered", codAmountPaise: 0 };
+    r.stops[1] = { ...r.stops[1], status: "delivered", codAmountPaise: 90000, codCollectedPaise: 90000 };
+    expect(daySummary(r).cashPaise).toBe(90000);
+  });
+});
