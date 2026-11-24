@@ -107,3 +107,20 @@ test("the SQLite store: creates its table once, binds parameters", async () => {
   expect(calls[1].params).toEqual(["u2", "2026-11-22", "{}", '"v1"', "x"]);
   expect(calls[2].params).toEqual(["u2"]);
 });
+
+test("an ended route is saved without the customers' details, and forget deletes it (#60)", async () => {
+  const { cache, store } = setup();
+  const ended = route({ status: "completed", completedAt: "2026-11-22T12:00:00Z" });
+  ended.stops[0] = { ...ended.stops[0], status: "delivered", codCollectedPaise: 49900 };
+  await cache.save("u2", today(ended), '"v9"');
+  const raw = store.rows.get("u2")!.body;
+  for (const text of ["Customer 1", "+91900003", "Saket", "Ring twice", "Near the metro", "110017"]) {
+    expect(raw).not.toContain(text);
+  }
+  const back = (await cache.load("u2"))!.body.route!;
+  expect(back.stops.map((s) => s.status)).toEqual(["delivered", "pending", "pending"]);
+  expect(back.stops[0]).toMatchObject({ codAmountPaise: 49900, codCollectedPaise: 49900, externalRef: "DEMO-S001" });
+
+  await cache.forget("u2");
+  expect(await cache.load("u2")).toBeNull();
+});

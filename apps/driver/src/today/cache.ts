@@ -5,7 +5,9 @@
  * It holds customer data (names, phones, addresses), so it lives only as long as it's useful:
  * - one row per driver; a row is only ever read back for the same driver and the same day;
  * - a row for another day (in the org's timezone) is deleted when read;
- * - everything is deleted at sign-out, including when the login expires.
+ * - everything is deleted at sign-out, including when the login expires;
+ * - when the route ends (#60) the row is deleted, and an ended route is only ever saved
+ *   without the customers' details (`withoutCustomers`; the server leaves them out too).
  *
  * `createTodayCache` holds the rules and runs over any `RowStore`: SQLite on the phone
  * (expo-sqlite, in the app's private storage), a Map in tests.
@@ -24,8 +26,31 @@ export interface TodayCache {
   save(userId: string, body: DriverToday, etag: string | null): Promise<void>;
   /** A 304: `body` is still current as of now. */
   touch(userId: string): Promise<void>;
+  /** The route ended (#60): delete this driver's saved route. */
+  forget(userId: string): Promise<void>;
   /** Sign-out: forget every driver's route. */
   clear(): Promise<void>;
+}
+
+/** The answer with no customer names, phones, addresses, pins or notes (an ended route). */
+export function withoutCustomers(body: DriverToday): DriverToday {
+  if (!body.route) return body;
+  return {
+    ...body,
+    route: {
+      ...body.route,
+      stops: body.route.stops.map((s) => ({
+        ...s,
+        customerName: null,
+        customerPhone: null,
+        address: null,
+        landmark: null,
+        pincode: null,
+        location: null,
+        notes: null,
+      })),
+    },
+  };
 }
 
 export type Row = { userId: string; day: string; body: string; etag: string | null; savedAt: string };
@@ -88,9 +113,13 @@ export function createTodayCache(store: RowStore, now: () => Date = () => new Da
       return { body, etag: row.etag, savedAt };
     },
     async save(userId, body, etag) {
+      const kept = body.route?.status === "completed" ? withoutCustomers(body) : body;
       await store
-        .put({ userId, day: body.date, body: JSON.stringify(body), etag, savedAt: now().toISOString() })
+        .put({ userId, day: body.date, body: JSON.stringify(kept), etag, savedAt: now().toISOString() })
         .catch(() => undefined);
+    },
+    async forget(userId) {
+      await store.remove(userId).catch(() => undefined);
     },
     async touch(userId) {
       await store.touch(userId, now().toISOString()).catch(() => undefined);

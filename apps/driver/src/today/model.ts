@@ -8,7 +8,7 @@
 import type { TFunction } from "i18next";
 import type { DriverRoute, DriverStop, DriverToday, Paise, RouteStopStatus } from "@routewise/shared";
 
-const DONE: ReadonlySet<RouteStopStatus> = new Set(["delivered", "failed", "skipped"]);
+const DONE: ReadonlySet<RouteStopStatus> = new Set(["delivered", "failed", "skipped", "not_attempted"]);
 
 export function isDone(stop: DriverStop): boolean {
   return DONE.has(stop.status);
@@ -16,6 +16,39 @@ export function isDone(stop: DriverStop): boolean {
 
 export function progress(route: DriverRoute): { done: number; total: number } {
   return { done: route.stops.filter(isDone).length, total: route.stops.length };
+}
+
+/** A cash amount recorded on a delivery that isn't what was due. */
+export type CashMismatch = { stop: DriverStop; duePaise: Paise; collectedPaise: Paise };
+
+export type DaySummary = {
+  delivered: number;
+  failed: number;
+  /** Not visited: still to do (before End route), or not attempted (after). */
+  notAttempted: number;
+  /** Cash to hand in: the sum of what was recorded on deliveries. */
+  cashPaise: Paise;
+  cashMismatches: CashMismatch[];
+};
+
+/** The end-of-day summary (#60). */
+export function daySummary(route: DriverRoute): DaySummary {
+  const out: DaySummary = { delivered: 0, failed: 0, notAttempted: 0, cashPaise: 0, cashMismatches: [] };
+  for (const stop of route.stops) {
+    if (stop.status === "delivered") {
+      out.delivered += 1;
+      const collected = stop.codCollectedPaise ?? null;
+      if (collected !== null) out.cashPaise += collected;
+      if (collected !== null && collected !== stop.codAmountPaise) {
+        out.cashMismatches.push({ stop, duePaise: stop.codAmountPaise, collectedPaise: collected });
+      }
+    } else if (stop.status === "failed") {
+      out.failed += 1;
+    } else {
+      out.notAttempted += 1;
+    }
+  }
+  return out;
 }
 
 /** The first stop still to do, in route order. */

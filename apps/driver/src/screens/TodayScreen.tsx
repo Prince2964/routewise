@@ -5,6 +5,9 @@
  *
  * #16: Start route, and what's saved on the phone but not sent yet (the outbox): shown on the
  * route straight away, with "waiting to send" and anything the server refused.
+ *
+ * #60: "End of day" opens the summary and End route; an ended route shows without the
+ * customers' details (the server leaves them out), and links to its summary.
  */
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {
@@ -39,7 +42,13 @@ import { useToday } from "../today/TodayProvider";
 import { errorText } from "./errors";
 import { attentionText } from "./sync";
 
-export function TodayScreen({ onOpenStop }: { onOpenStop: (stopId: string) => void }) {
+export function TodayScreen({
+  onOpenStop,
+  onOpenSummary,
+}: {
+  onOpenStop: (stopId: string) => void;
+  onOpenSummary?: () => void;
+}) {
   const today = useToday();
   const view = useRouteView();
   const route = view.route;
@@ -75,7 +84,14 @@ export function TodayScreen({ onOpenStop }: { onOpenStop: (stopId: string) => vo
           <Withdrawn />
           <SyncStatus />
           <Outbox />
-          {route ? <Summary route={route} startWaiting={view.startWaiting} /> : null}
+          {route ? (
+            <Summary
+              route={route}
+              startWaiting={view.startWaiting}
+              endWaiting={view.endWaiting}
+              onOpenSummary={onOpenSummary}
+            />
+          ) : null}
         </View>
       }
       ListEmptyComponent={<Empty />}
@@ -196,7 +212,17 @@ function Outbox() {
   );
 }
 
-function Summary({ route, startWaiting }: { route: DriverRoute; startWaiting: boolean }) {
+function Summary({
+  route,
+  startWaiting,
+  endWaiting,
+  onOpenSummary,
+}: {
+  route: DriverRoute;
+  startWaiting: boolean;
+  endWaiting: boolean;
+  onOpenSummary?: () => void;
+}) {
   const { t } = useTranslation();
   const outbox = useOptionalOutbox();
   const [starting, setStarting] = useState(false);
@@ -255,6 +281,27 @@ function Summary({ route, startWaiting }: { route: DriverRoute; startWaiting: bo
           {t("route.inProgress")}
           {startWaiting ? ` · ${t("sync.chip")}` : ""}
         </Text>
+      ) : route.status === "completed" ? (
+        <Text style={styles.ended} testID="route-ended">
+          {endWaiting ? t("route.endedWaiting") : t("route.ended")}
+        </Text>
+      ) : null}
+      {onOpenSummary && route.status !== "planned" ? (
+        <Pressable
+          testID="open-summary"
+          accessibilityRole="button"
+          onPress={onOpenSummary}
+          style={({ pressed }) => [styles.secondaryButton, styles.withIcon, pressed && styles.pressed]}
+        >
+          <Ionicons
+            name={route.status === "completed" ? "document-text-outline" : "flag-outline"}
+            size={20}
+            color={colors.brand}
+          />
+          <Text style={styles.secondaryButtonText}>
+            {route.status === "completed" ? t("route.seeSummary") : t("route.endOfDay")}
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -291,7 +338,11 @@ function StopRow({
           </Text>
           {isNext ? <Text style={styles.nextLabel}>{t("today.next")}</Text> : null}
         </View>
-        <Text style={styles.address} numberOfLines={2}>{stop.address}</Text>
+        {stop.address ? (
+          <Text style={styles.address} numberOfLines={2}>
+            {stop.address}
+          </Text>
+        ) : null}
         {stop.landmark ? <Text style={styles.landmark} numberOfLines={1}>{stop.landmark}</Text> : null}
         <View style={styles.rowMeta}>
           {stop.plannedArrivalS !== null ? (
@@ -515,6 +566,8 @@ const styles = StyleSheet.create({
   },
   primaryButtonText: { color: colors.onBrand, fontSize: 19, fontWeight: "700" },
   onRoad: { fontSize: 15, fontWeight: "600", color: colors.brand, marginTop: 6 },
+  ended: { fontSize: 15, fontWeight: "600", color: colors.success, marginTop: 6 },
+  withIcon: { flexDirection: "row", gap: 8, marginTop: 10 },
   syncChip: {
     flexDirection: "row",
     alignItems: "center",

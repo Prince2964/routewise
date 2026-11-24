@@ -32,7 +32,7 @@ import type { DriverRoute, DriverToday } from "@routewise/shared";
 
 import { ApiRequestError } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
-import { isCurrent, type TodayCache } from "./cache";
+import { isCurrent, withoutCustomers, type TodayCache } from "./cache";
 import { deviceTodayCache } from "./deviceCache";
 import { withdrawnRoute } from "./model";
 
@@ -62,6 +62,11 @@ export type Today = TodayState & {
    */
   refreshSoon(): void;
   dismissWithdrawn(): void;
+  /**
+   * The server accepted End route (#60): the saved route (customer data) is deleted, the one on
+   * screen loses its customers' details, and a fresh answer is fetched.
+   */
+  routeEnded(): void;
 };
 
 const TodayContext = createContext<Today | null>(null);
@@ -218,9 +223,16 @@ export function TodayProvider({
 
   const refresh = useCallback(() => request(true), [request]);
   const dismissWithdrawn = useCallback(() => setState((s) => ({ ...s, withdrawn: null })), []);
+  const routeEnded = useCallback(() => {
+    void store.current.cache.forget(store.current.userId);
+    if (latest.current) latest.current = withoutCustomers(latest.current);
+    etag.current = null; // the next answer must be a full one
+    setState((s) => ({ ...s, data: s.data ? withoutCustomers(s.data) : s.data }));
+    refreshSoon();
+  }, [refreshSoon]);
   const value = useMemo<Today>(
-    () => ({ ...state, refresh, refreshSoon, dismissWithdrawn }),
-    [state, refresh, refreshSoon, dismissWithdrawn],
+    () => ({ ...state, refresh, refreshSoon, dismissWithdrawn, routeEnded }),
+    [state, refresh, refreshSoon, dismissWithdrawn, routeEnded],
   );
   return <TodayContext.Provider value={value}>{children}</TodayContext.Provider>;
 }

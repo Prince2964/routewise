@@ -2,7 +2,7 @@
  * The outbox for the signed-in driver (#16), wired to the phone: SQLite storage, the API,
  * and the moments to try again (an action added, back in the app, back online, the backoff
  * timer). Screens use `useRouteView()` (the route with unsent actions applied) and the
- * `startRoute` / `failStop` / `deliverStop` actions. A delivery's photo is uploaded before the
+ * `startRoute` / `failStop` / `deliverStop` / `endRoute` actions. A delivery's photo is uploaded before the
  * delivery is sent (deliver.ts) and deleted from the phone once the server has it.
  */
 import * as Crypto from "expo-crypto";
@@ -19,6 +19,7 @@ import {
 } from "react";
 import { AppState } from "react-native";
 import type {
+  CompleteRouteRequest,
   CompleteStopRequest,
   DriverRoute,
   DriverStop,
@@ -57,6 +58,8 @@ export type OutboxApi = {
     codCollectedPaise: number | null,
     customerCode?: string | null,
   ): Promise<void>;
+  /** End route (#60): only offered while nothing else is waiting to send. */
+  endRoute(route: DriverRoute): Promise<void>;
   discard(id: string): Promise<void>;
   /** Send this one again now (stuck, or refused and maybe fixed since). */
   retry(id: string): Promise<void>;
@@ -96,8 +99,8 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
   const [confirmed, setConfirmed] = useState<readonly Confirmed[]>([]);
 
   // Everything the outbox calls back into lives in refs: the outbox is created once.
-  const ref = useRef({ api, refreshSoon: today.refreshSoon, deps });
-  ref.current = { api, refreshSoon: today.refreshSoon, deps };
+  const ref = useRef({ api, refreshSoon: today.refreshSoon, routeEnded: today.routeEnded, deps });
+  ref.current = { api, refreshSoon: today.refreshSoon, routeEnded: today.routeEnded, deps };
 
   const outbox = useMemo(() => {
     const store = deps.store ?? deviceOutboxStore;
@@ -115,8 +118,9 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
               savePhoto: (id, photo) => store.update(id, { photo }),
             });
           }
+          const verb = a.kind === "complete_route" ? "complete" : "start";
           try {
-            return { kind: "ok", body: await post(`/v1/driver/routes/${a.routeId}/start`, a.body) };
+            return { kind: "ok", body: await post(`/v1/driver/routes/${a.routeId}/${verb}`, a.body) };
           } catch (e) {
             return classify(e);
           }
@@ -131,11 +135,15 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
             ...sent.map(({ action }) => ({
               kind: action.kind,
               outcome: action.kind === "complete_stop" ? (action.body as CompleteStopRequest).outcome : null,
+              codCollectedPaise:
+                action.kind === "complete_stop" ? ((action.body as CompleteStopRequest).codCollectedPaise ?? null) : null,
               routeId: action.routeId,
               stopId: action.stopId,
             })),
           ]);
-          ref.current.refreshSoon();
+          // The route ended: its customers' details leave the phone (routeEnded also refreshes).
+          if (sent.some(({ action }) => action.kind === "complete_route")) ref.current.routeEnded();
+          else ref.current.refreshSoon();
         },
       });
   },
@@ -232,6 +240,17 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
     [outbox, userId],
   );
 
+  const endRoute = useCallback(
+    async (r: DriverRoute) => {
+      const { uuid = Crypto.randomUUID, locate = currentLocation, now = () => new Date() } = ref.current.deps;
+      const completedAt = now().toISOString();
+      const id = uuid();
+      const body: CompleteRouteRequest = { clientActionId: id, completedAt, location: await locate() };
+      await outbox.enqueue({ id, userId, kind: "complete_route", routeId: r.id, stopId: null, body });
+    },
+    [outbox, userId],
+  );
+
   const discard = useCallback((id: string) => outbox.discard(id), [outbox]);
   const retry = useCallback((id: string) => outbox.retry(id), [outbox]);
 
@@ -245,10 +264,11 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
       startRoute,
       failStop,
       deliverStop,
+      endRoute,
       discard,
       retry,
     }),
-    [actions, confirmed, startRoute, failStop, deliverStop, discard, retry],
+    [actions, confirmed, startRoute, failStop, deliverStop, endRoute, discard, retry],
   );
   return <OutboxContext.Provider value={value}>{children}</OutboxContext.Provider>;
 }

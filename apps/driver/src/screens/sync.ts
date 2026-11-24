@@ -31,6 +31,7 @@ export function attentionText(t: TFunction, a: OutboxAction, route: DriverRoute 
   // From a route that isn't today's any more (a new day, or dispatch replaced it).
   if (!route || a.routeId !== route.id) return t("sync.earlierRoute", { why });
   if (a.kind === "start_route") return t("sync.attentionRoute", { why });
+  if (a.kind === "complete_route") return t("sync.attentionEnd", { why });
   const n = route.stops.find((s) => s.id === a.stopId)?.sequence ?? "?";
   return t("sync.attentionStop", { n, why });
 }

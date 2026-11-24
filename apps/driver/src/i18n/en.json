@@ -100,7 +100,11 @@
     "start": "Start route",
     "starting": "Starting…",
     "startHint": "Tap when you leave the depot. You can't record deliveries before.",
-    "inProgress": "On the road"
+    "inProgress": "On the road",
+    "endOfDay": "End of day",
+    "ended": "Route ended",
+    "endedWaiting": "Route ended · waiting to send",
+    "seeSummary": "Day summary"
   },
   "reasons": {
     "customer_not_available": "Customer not available",
@@ -155,14 +159,16 @@
       "photo_missing": "the photo didn't reach the server",
       "unknown": "the server didn't answer properly",
       "other": "the server had a problem ({{code}})"
-    }
+    },
+    "attentionEnd": "End route: {{why}}"
   },
   "status_lower": {
     "delivered": "delivered",
     "failed": "failed",
     "skipped": "skipped",
     "pending": "to do",
-    "arrived": "arrived"
+    "arrived": "arrived",
+    "not_attempted": "not attempted"
   },
   "delivered": {
     "button": "Delivered",
@@ -203,5 +209,29 @@
     "noCodeSent": "No delivery code was sent to this customer, so none is needed. Dispatch will see \"No code\".",
     "sendCode": "Send the customer a code now",
     "sentNow": "A code was sent to the customer. Ask them for it."
+  },
+  "summary": {
+    "title": "End of day",
+    "endedTitle": "Route ended",
+    "endedAt": "Ended at {{time}}",
+    "delivered": "Delivered",
+    "failed": "Couldn't deliver",
+    "notAttempted": "Not attempted",
+    "cashTitle": "Cash to hand in",
+    "cashNone": "No cash collected today",
+    "mismatchTitle": "Cash that differs from the amount due",
+    "mismatch": "Stop {{n}} · {{ref}}: collected {{collected}}, due {{due}}",
+    "end": "End route",
+    "ending": "Ending…",
+    "endHint": "Tap when you're back at the depot. You can't record deliveries after.",
+    "waitingFirst_one": "1 update is still waiting to send. You can end the route once it's sent.",
+    "waitingFirst_other": "{{count}} updates are still waiting to send. You can end the route once they're sent.",
+    "confirmLeft_one": "1 stop wasn't attempted. It goes back to your dispatcher to plan again. End the route?",
+    "confirmLeft_other": "{{count}} stops weren't attempted. They go back to your dispatcher to plan again. End the route?",
+    "confirm": "Yes, end route",
+    "cancel": "Not yet",
+    "endWaiting": "Saved on the phone. It'll be sent when you're back online.",
+    "back": "Back to the route",
+    "noRoute": "There's no route to end today."
   }
 }
