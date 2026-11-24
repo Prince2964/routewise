@@ -158,3 +158,21 @@ Describe 'Find-LogLine' {
     Find-LogLine (Join-Path ([IO.Path]::GetTempPath()) 'rw-log-missing') 'startup' | Should -BeNullOrEmpty
   }
 }
+
+Describe 'up.ps1' {
+  It 'tells you an Expo command that exists' {
+    $repo = Join-Path $PSScriptRoot '../../..'
+    $hint = Select-String -Path (Join-Path $repo 'infra/dev/up.ps1') -Pattern "pnpm --filter @routewise/driver (\w+)"
+    $hint | Should -Not -BeNullOrEmpty
+    $script = $hint.Matches[0].Groups[1].Value
+    $pkg = Get-Content (Join-Path $repo 'apps/driver/package.json') -Raw | ConvertFrom-Json
+    $pkg.scripts.PSObject.Properties.Name | Should -Contain $script
+  }
+}
+
+Describe '.gitignore' {
+  It 'ignores .dev/ (its logs hold OTPs and delivery codes)' {
+    $repo = Join-Path $PSScriptRoot '../../..'
+    Get-Content (Join-Path $repo '.gitignore') | Should -Contain '.dev/'
+  }
+}
