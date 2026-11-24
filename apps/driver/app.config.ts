@@ -14,9 +14,19 @@ function git(args: string): string | null {
   }
 }
 
+/**
+ * `APP_VARIANT=development` (eas.json's development profile): the development build installs
+ * next to a release build, as "RouteWise Driver (dev)" with its own package name.
+ */
+const DEV_BUILD = process.env.APP_VARIANT === "development";
+
 export default ({ config }: ConfigContext): ExpoConfig =>
   ({
     ...config,
+    ...(DEV_BUILD && {
+      name: `${config.name} (dev)`,
+      android: { ...config.android, package: `${config.android?.package}.dev` },
+    }),
     extra: {
       ...config.extra,
       gitCommit: git("rev-parse --short=7 HEAD"),

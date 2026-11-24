@@ -55,6 +55,11 @@ Guidance for Claude Code when working in this repo.
   [apps/driver/README.md](apps/driver/README.md). Env vars the app reads must be prefixed
   `EXPO_PUBLIC_` (in `apps/driver/.env`, not the root one). Keep the SDK on what Expo Go in the
   Play Store supports.
+  - **Development build (#17):** background location doesn't run in Expo Go. `eas.json`'s
+    `development` profile builds "RouteWise Driver (dev)" (`APP_VARIANT=development`,
+    package `com.routewise.driver.dev`); `pnpm --filter @routewise/driver dev:client` serves
+    it, `dev` stays Expo Go. Tell the user when a change needs a new build (native modules,
+    plugins, permissions); JS changes don't. Steps: `apps/driver/README.md`.
   - **Strings:** every string is in `src/i18n/en.json` and `hi.json` (a test checks every
     English key has Hindi). API errors are shown by `code` (`src/screens/errors.ts`), never the
     server's message.
