@@ -9,21 +9,29 @@
  * (TodayProvider.routeEnded); this summary stays, from statuses and amounts only.
  */
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 
 import { useOptionalOutbox, useRouteView } from "../outbox/OutboxProvider";
 import { colors, TOUCH } from "../theme";
 import { daySummary, formatDeviceTime, formatRupees } from "../today/model";
+import { useToday } from "../today/TodayProvider";
 
 export function EndOfDayScreen({ onBack }: { onBack: () => void }) {
   const { t } = useTranslation();
   const view = useRouteView();
   const outbox = useOptionalOutbox();
+  const today = useToday();
   const [confirming, setConfirming] = useState(false);
   const [ending, setEnding] = useState(false);
   const route = view.route;
+  const cashUnknown = route != null && route.status !== "planned" && daySummary(route).cashPaise === null;
+  const { refresh } = today;
+  // A route saved before the server sent the cash on each stop: ask for a fresh one, once.
+  useEffect(() => {
+    if (cashUnknown) void refresh();
+  }, [cashUnknown, refresh]);
 
   if (!route || route.status === "planned") {
     return (
@@ -105,9 +113,24 @@ export function EndOfDayScreen({ onBack }: { onBack: () => void }) {
         />
       </View>
 
-      <View style={[styles.card, sum.cashPaise > 0 && styles.cashCard]} testID="cash-total">
+      <View style={[styles.card, sum.cashPaise !== 0 && styles.cashCard]} testID="cash-total">
         <Text style={styles.label}>{t("summary.cashTitle")}</Text>
-        {sum.cashPaise > 0 ? (
+        {sum.cashPaise === null ? (
+          <>
+            <Text style={styles.value} testID="cash-unknown">
+              {t("summary.cashUnknown")}
+            </Text>
+            <Pressable
+              testID="cash-check-again"
+              accessibilityRole="button"
+              disabled={today.refreshing}
+              onPress={() => void today.refresh()}
+              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>{t("today.checkAgain")}</Text>
+            </Pressable>
+          </>
+        ) : sum.cashPaise > 0 ? (
           <Text style={styles.cash}>{formatRupees(sum.cashPaise)}</Text>
         ) : (
           <Text style={styles.value}>{t("summary.cashNone")}</Text>

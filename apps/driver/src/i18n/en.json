@@ -232,6 +232,7 @@
     "cancel": "Not yet",
     "endWaiting": "Saved on the phone. It'll be sent when you're back online.",
     "back": "Back to the route",
-    "noRoute": "There's no route to end today."
+    "noRoute": "There's no route to end today.",
+    "cashUnknown": "Can't work out the cash yet: this phone doesn't have the amounts from the server. Connect to the internet and tap Check again."
   }
 }
