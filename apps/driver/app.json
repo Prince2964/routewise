@@ -36,6 +36,12 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "owner": "prince64",
+    "extra": {
+      "eas": {
+        "projectId": "66dabef3-83f5-4e6f-bd8d-f8017fed49a4"
+      }
     }
   }
 }
