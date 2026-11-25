@@ -23,7 +23,7 @@ from datetime import date, datetime
 from typing import Any
 
 from routewise_optimizer.bench import dataset as bench
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.passwords import hash_password
@@ -33,6 +33,7 @@ from app.db.models import (
     Depot,
     Driver,
     DriverAction,
+    GpsPing,
     Job,
     Order,
     Org,
@@ -97,6 +98,15 @@ async def published_plan_on(s: AsyncSession, day: date) -> uuid.UUID | None:
         .where(Org.slug == SLUG, Plan.plan_date == day, Plan.status == "published")
         .limit(1)
     )
+
+
+async def _delete_plans(s: AsyncSession, org_id: uuid.UUID, which) -> None:
+    """Delete these plans (their routes go with them), and first the GPS pings (#17) recorded
+    on those routes: they're demo data too, and they'd block deleting the routes."""
+    plans = select(Plan.id).where(which)
+    routes = select(Route.id).where(Route.org_id == org_id, Route.plan_id.in_(plans))
+    await s.execute(delete(GpsPing).where(GpsPing.org_id == org_id, GpsPing.route_id.in_(routes)))
+    await s.execute(delete(Plan).where(which))
 
 
 async def seed_demo(
@@ -178,15 +188,17 @@ async def seed_demo(
     if replace_published:
         await s.execute(delete(DriverAction).where(DriverAction.org_id == org.id))
         await s.execute(delete(Pod).where(Pod.org_id == org.id))
-        await s.execute(delete(Plan).where(Plan.org_id == org.id))
+        await _delete_plans(s, org.id, Plan.org_id == org.id)
         await s.execute(delete(Order).where(demo_orders))
     holding = select(Order.plan_id).where(demo_orders, Order.plan_id.is_not(None))
-    await s.execute(
-        delete(Plan).where(
+    await _delete_plans(
+        s,
+        org.id,
+        and_(
             Plan.org_id == org.id,
             Plan.status != "published",
             or_(Plan.plan_date == day, Plan.id.in_(holding)),
-        )
+        ),
     )
     await s.execute(
         delete(Order).where(

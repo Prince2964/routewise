@@ -969,7 +969,7 @@ class PingBatchIn(ApiModel):
 
     # The app install's ID (random, kept on the phone).
     device_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
-    # The route the driver is on. Pings are kept without it if it isn't (or is no longer) theirs.
+    # The route the driver is on. Pings are kept without it if it isn't theirs or hasn't started.
     route_id: uuid.UUID | None = None
     pings: list[PingIn] = Field(min_length=1, max_length=MAX_PINGS_PER_BATCH)
 

@@ -50,9 +50,19 @@ def driver(env, people) -> str:
     return env.driver_tokens(people.driver_phone)["accessToken"]
 
 
+def started(env: Env, built):
+    """The route on the road (pings are linked to a route only once it has started)."""
+    env.db.execute(
+        "UPDATE routes SET status = 'in_progress', started_at = %s WHERE id = %s",
+        (env.clock() - timedelta(hours=1), built.route),
+    )
+    env.db.commit()
+    return built
+
+
 @pytest.fixture
 def route(env, people, driver):
-    return build(env, people.org_id, driver_of(env, people), day=at_noon(env))
+    return started(env, build(env, people.org_id, driver_of(env, people), day=at_noon(env)))
 
 
 @pytest.fixture
@@ -147,10 +157,12 @@ def test_times_from_a_wrong_clock_are_ignored(env, driver, route) -> None:
     assert res.json() == {"received": 2, "stored": 1, "duplicates": 0, "ignored": 1}
 
 
-def test_a_route_that_is_not_mine_is_left_out(env, people, driver, route) -> None:
-    other = build(env, people.org_id, uuid.UUID(add_driver(env, people.org_id, "Karan")),
-                  day=at_noon(env))  # fmt: skip
-    for route_id in (other.route, uuid.uuid4()):
+def test_a_route_that_is_not_mine_or_not_started_is_left_out(env, people, driver, route) -> None:
+    other = started(env, build(env, people.org_id, uuid.UUID(add_driver(env, people.org_id, "Karan")),
+                               day=at_noon(env)))  # fmt: skip
+    # Mine, but not started: a route that can still be deleted (re-optimized, unpublished).
+    planned = build(env, people.org_id, driver_of(env, people), day=at_noon(env))
+    for route_id in (other.route, uuid.uuid4(), planned.route):
         res = send(env, driver, [ping(env, -len(rows(env)))], routeId=str(route_id))
         assert res.status_code == 200 and res.json()["stored"] == 1
     assert {(r[1], r[2], r[3]) for r in rows(env)} == {(driver_of(env, people), None, None)}
