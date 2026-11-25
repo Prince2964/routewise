@@ -237,5 +237,12 @@
   },
   "dev": {
     "apiBehind": "Dev: the API runs {{api}}, from before the latest API change ({{app}}). Run pnpm dev:up."
+  },
+  "tracking": {
+    "notificationTitle": "RouteWise is sharing your location",
+    "notificationBody": "Your dispatcher can see where your van is until you end today's route.",
+    "offTitle": "Your location isn't being shared",
+    "offBody": "Your dispatcher can't see where your van is. Allow location for RouteWise (\"While using the app\") and keep location turned on.",
+    "openSettings": "Open settings"
   }
 }

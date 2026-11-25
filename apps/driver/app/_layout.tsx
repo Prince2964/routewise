@@ -1,4 +1,6 @@
 import "../src/i18n";
+// Defines the background location task (#17): it must exist before Android delivers to it.
+import "../src/tracking/task";
 
 import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
@@ -12,6 +14,7 @@ import { restoreLanguage } from "../src/i18n";
 import { colors } from "../src/theme";
 import { OutboxProvider } from "../src/outbox/OutboxProvider";
 import { TodayProvider } from "../src/today/TodayProvider";
+import { TrackingProvider } from "../src/tracking/TrackingProvider";
 
 function Screens() {
   const { state } = useAuth();
@@ -37,11 +40,13 @@ function Screens() {
       </Stack.Protected>
     </Stack>
   );
-  // Today's route and the outbox belong to one login: a new sign-in starts from scratch (the
+  // Today's route, the outbox and location sharing belong to one login: a new sign-in starts from scratch (the
   // outbox's rows stay on the phone, per driver, until sent).
   return signedIn ? (
     <TodayProvider key={state.session.user.id}>
-      <OutboxProvider>{stack}</OutboxProvider>
+      <OutboxProvider>
+        <TrackingProvider>{stack}</TrackingProvider>
+      </OutboxProvider>
     </TodayProvider>
   ) : (
     stack

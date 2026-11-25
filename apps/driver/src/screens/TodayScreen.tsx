@@ -13,6 +13,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   ActivityIndicator,
   FlatList,
+  Linking,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -40,6 +41,7 @@ import {
   progress,
 } from "../today/model";
 import { useToday } from "../today/TodayProvider";
+import { useTrackingProblem } from "../tracking/TrackingProvider";
 import { errorText } from "./errors";
 import { attentionText } from "./sync";
 
@@ -84,6 +86,7 @@ export function TodayScreen({
         <View style={styles.header}>
           <DevApiBanner />
           <Withdrawn />
+          <LocationOff />
           <SyncStatus />
           <Outbox />
           {route ? (
@@ -124,6 +127,29 @@ function Withdrawn() {
         style={styles.bannerButton}
       >
         <Text style={styles.bannerButtonText}>{t("today.dismiss")}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** The route is in progress but the phone can't share its location (#17). */
+function LocationOff() {
+  const { t } = useTranslation();
+  if (useTrackingProblem() !== "location") return null;
+  return (
+    <View style={[styles.banner, styles.warning]} testID="location-off" accessibilityRole="alert">
+      <View style={styles.bannerTitleRow}>
+        <Ionicons name="location" size={22} color={colors.warning} />
+        <Text style={[styles.bannerTitle, { color: colors.warning }]}>{t("tracking.offTitle")}</Text>
+      </View>
+      <Text style={styles.bannerBody}>{t("tracking.offBody")}</Text>
+      <Pressable
+        testID="location-settings"
+        accessibilityRole="button"
+        onPress={() => void Linking.openSettings()}
+        style={styles.bannerButton}
+      >
+        <Text style={styles.bannerButtonText}>{t("tracking.openSettings")}</Text>
       </Pressable>
     </View>
   );

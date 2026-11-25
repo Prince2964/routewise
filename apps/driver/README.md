@@ -189,6 +189,26 @@ Every day:
 - **Rebuild only when native code changes:** a new native module (e.g. `expo-task-manager`)
   or a change to `app.json` plugins or permissions. JavaScript changes never need a rebuild.
 
+### Location sharing (#17)
+
+While the route is in progress (Start route until End route, or signing out) the app shares
+the van's position: a location **foreground service** with the notification "RouteWise is
+sharing your location". It needs only **"While using the app"** location permission (no "Allow
+all the time"): expo-location skips the background permission when the service is started
+from the app on screen, which Start route is. Opening the app restarts it if Android stopped
+it. On Android 13+ the app also asks to show notifications (without it the service still runs,
+but its notification is hidden).
+
+- `src/tracking/policy.ts`: which fixes become pings (10 s and 50 m while moving, one a minute
+  parked or under 20% battery, every 2 minutes under 10%).
+- `src/tracking/buffer.ts`: pings in SQLite (a day at most), sent oldest first in batches of 500.
+- `src/tracking/tracker.ts`: the service and sending (from the location callback in the
+  background, where JS timers don't run; every 10 s while the app is open).
+- `src/tracking/TrackingProvider.tsx`: on while the route (with unsent actions) is in progress;
+  a "Your location isn't being shared" banner when it can't start.
+
+It doesn't run in Expo Go (that banner shows there); use the development build.
+
 `eas.json` profiles: `development` (dev client, APK, `APP_VARIANT=development`), `preview`
 (a release-mode APK for testers), `production` (Play Store, later). No local Android SDK is
 needed; `npx expo run:android` also works if you have Android Studio.
