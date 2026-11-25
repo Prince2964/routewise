@@ -889,3 +889,14 @@ export type LivePosition = {
   headingDeg: number | null;
   batteryPct: number | null;
 };
+
+/**
+ * POST /v1/live/tickets (console): open the live map's WebSocket (`/v1/live?ticket=`) with it,
+ * once, before `expiresAt` (ADR 0003). The console's route handler adds `url`.
+ */
+export type LiveTicket = { ticket: string; expiresAt: string };
+
+/** What the live WebSocket sends: every driver's last position, then each new one. */
+export type LiveMessage =
+  | { type: "snapshot"; positions: LivePosition[] }
+  | { type: "position"; position: LivePosition };

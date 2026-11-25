@@ -242,6 +242,15 @@ Guidance for Claude Code when working in this repo.
     is published to Redis channel `{prefix}live:{org_id}` and kept per driver in
     `{prefix}live:last:{org_id}`, never replacing a newer position (a Lua script). Redis down
     loses the live update, never the pings.
+  - **Live map WebSocket (#17):** read [docs/adr/0003-live-websocket-auth.md](docs/adr/0003-live-websocket-auth.md).
+    `app/live.py` + `app/api/v1/live.py`: `POST /v1/live/tickets` (console) gives a single-use
+    ticket (Redis keeps its SHA-256 for 30 s, `GETDEL` redeems it); `WS /v1/live?ticket=` checks
+    `Origin` against `API_CORS_ORIGINS`, takes the org from the ticket, sends a snapshot then
+    each position from the org's channel, and closes after `LIVE_SESSION_MAX_S` (4000). Close
+    codes: 4401 bad ticket, 1011 Redis failing. The console gets tickets from
+    `app/api/live/ticket/route.ts` (CSRF-checked), which adds the `ws(s)://` URL
+    (`API_PUBLIC_URL` or `API_URL`, `lib/live-url.ts`). Use anyio (task groups, shielded
+    cleanup) in the stream, not bare asyncio tasks: Starlette cancels the handler on close.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes

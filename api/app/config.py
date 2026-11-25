@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     ready_timeout_s: float = Field(default=2.0, gt=0, le=30)
     # Prefix for every Redis key the API writes (rate limits, OTPs).
     redis_key_prefix: str = "rw:"
+    # --- live map WebSocket (#17, ADR 0003) ---
+    # A ticket is single-use and works for this long after the console server asks for it.
+    live_ticket_ttl_s: int = Field(default=30, ge=1, le=300)
+    # A live connection closes after this long; the page reconnects with a new ticket (so it
+    # lasts no longer than the access token that got the ticket).
+    live_session_max_s: float = Field(default=15 * 60, gt=0, le=HOUR)
 
     # --- auth (#8) ---
     jwt_secret: SecretStr = SecretStr(DEV_JWT_SECRET)
