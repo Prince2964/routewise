@@ -943,3 +943,56 @@ class StopCompleted(ApiModel):
     completed_at: datetime | None
     failure_reason: FailureReason | None
     synced_late: bool
+
+
+# --------------------------------------------------------------------------- tracking (#17)
+
+MAX_PINGS_PER_BATCH = 500
+
+
+class PingIn(ApiModel):
+    """One position fix from the phone. `time` is the fix's time (phone clock; no offset means
+    UTC)."""
+
+    time: datetime
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    accuracy_m: float | None = Field(default=None, ge=0)
+    speed_mps: float | None = Field(default=None, ge=0)
+    heading_deg: float | None = Field(default=None, ge=0, lt=360)
+    battery_pct: int | None = Field(default=None, ge=0, le=100)
+
+
+class PingBatchIn(ApiModel):
+    """POST /v1/tracking/pings: what the phone buffered since its last send. Resending a batch is
+    safe: a (device, time) already stored is ignored."""
+
+    # The app install's ID (random, kept on the phone).
+    device_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
+    # The route the driver is on. Pings are kept without it if it isn't (or is no longer) theirs.
+    route_id: uuid.UUID | None = None
+    pings: list[PingIn] = Field(min_length=1, max_length=MAX_PINGS_PER_BATCH)
+
+
+class PingsAccepted(ApiModel):
+    """`stored` were new; `duplicates` were already stored (a resend); `ignored` had a time too
+    far in the future or the past to trust."""
+
+    received: int
+    stored: int
+    duplicates: int
+    ignored: int
+
+
+class LivePosition(ApiModel):
+    """A driver's latest position, as published to the org's live channel (#17)."""
+
+    driver_id: uuid.UUID
+    route_id: uuid.UUID | None
+    vehicle_id: uuid.UUID | None
+    time: datetime
+    location: LatLng
+    accuracy_m: float | None
+    speed_mps: float | None
+    heading_deg: float | None
+    battery_pct: int | None
