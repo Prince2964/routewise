@@ -996,3 +996,10 @@ class LivePosition(ApiModel):
     speed_mps: float | None
     heading_deg: float | None
     battery_pct: int | None
+
+
+class LiveTicket(ApiModel):
+    """POST /v1/live/tickets: open `/v1/live?ticket=...` with it once, before `expiresAt`."""
+
+    ticket: str
+    expires_at: datetime

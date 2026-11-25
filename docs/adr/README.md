@@ -7,8 +7,10 @@ the old one, and the old one's status is updated to point at it.
 | # | Title | Status |
 |---|---|---|
 | [0001](0001-tenancy.md) | Tenancy with Postgres row-level security | accepted |
+| [0002](0002-geocoding-provider.md) | Geocoding provider | proposed |
+| [0003](0003-live-websocket-auth.md) | Live map WebSocket authentication with single-use tickets | accepted |
 
-Next: 0002, hosting region (#20).
+Next: 0004, hosting region (#20).
 
 ## Template
 
