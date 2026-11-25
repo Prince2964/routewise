@@ -849,3 +849,43 @@ export type StopCompleted = {
   failureReason: FailureReason | null;
   syncedLate: boolean;
 };
+
+// ---------------------------------------------------------------- tracking (#17)
+
+/** At most this many pings in one POST /v1/tracking/pings. */
+export const MAX_PINGS_PER_BATCH = 500;
+
+/** One position fix from the phone; `time` is when it was taken (ISO 8601 with an offset). */
+export type PingIn = {
+  time: string;
+  lat: number;
+  lng: number;
+  accuracyM?: number | null;
+  speedMps?: number | null;
+  /** 0 <= heading < 360 */
+  headingDeg?: number | null;
+  /** 0 to 100 */
+  batteryPct?: number | null;
+};
+
+/**
+ * POST /v1/tracking/pings (driver): what the phone buffered. A resend is safe: a (device, time)
+ * already stored is ignored. `routeId` is the route being driven (dropped if it isn't theirs).
+ */
+export type PingBatchIn = { deviceId: string; routeId?: string | null; pings: PingIn[] };
+
+/** `duplicates` were already stored; `ignored` had a time too far ahead or behind to trust. */
+export type PingsAccepted = { received: number; stored: number; duplicates: number; ignored: number };
+
+/** A driver's latest position, as the live map receives it. */
+export type LivePosition = {
+  driverId: string;
+  routeId: string | null;
+  vehicleId: string | null;
+  time: string;
+  location: LatLng;
+  accuracyM: number | null;
+  speedMps: number | null;
+  headingDeg: number | null;
+  batteryPct: number | null;
+};
