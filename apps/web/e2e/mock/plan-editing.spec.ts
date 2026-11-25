@@ -357,3 +357,20 @@ test("route km are never cut off, even at 3 digits beside a long registration", 
   ];
   expect(btn.y + btn.height).toBeLessThanOrEqual(load.y + 1);
 });
+
+test("a published plan polls only the drivers' progress (#17), not the whole page", async ({ page }) => {
+  await page.clock.install();
+  await openPlan(page, editableDate());
+  await page.getByRole("button", { name: "Publish to drivers" }).click();
+  await expect(page.getByTestId("plan-status")).toHaveText("Published");
+
+  const pages: string[] = [];
+  page.on("request", (r) => {
+    if (r.headers()["rsc"]) pages.push(r.url());
+  });
+  const poll = page.waitForResponse((r) => /\/api\/plans\/[^/]+\/progress$/.test(r.url()));
+  await page.clock.runFor(61_000);
+  expect((await poll).status()).toBe(200);
+  await expect(page.getByTestId("plan-status")).toHaveText("Published");
+  expect(pages).toEqual([]);
+});

@@ -15,7 +15,7 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import type { DriverRef, LatLng, PlanDetail } from "@routewise/shared";
+import type { DriverRef, LatLng, PlanDetail, PlanProgress } from "@routewise/shared";
 import { GripVertical } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
@@ -27,8 +27,9 @@ import { StopsPanel } from "@/components/planner/stops-panel";
 import { Timeline } from "@/components/planner/timeline";
 import { type PlannerActions, useOptimize } from "@/components/planner/use-optimize";
 import { type EditorActions, usePlanEditor } from "@/components/planner/use-plan-editor";
+import { pollProgress } from "@/components/planner/plan-progress";
 import { useProgressRefresh } from "@/components/planner/use-progress-refresh";
-import { numberRoutes, type RouteSort } from "@/lib/planner";
+import { numberRoutes, type RouteSort, withProgress } from "@/lib/planner";
 import { findOrder, type Move } from "@/lib/planner-edits";
 import { cn } from "@/lib/utils";
 
@@ -81,11 +82,18 @@ export function RoutePlanner({
   const params = useSearchParams();
   const router = useRouter();
   const wide = useWide();
-  // A published plan: drivers are out; show their progress (every 60 s while the tab is open).
-  useProgressRefresh(serverPlan?.status === "published", router.refresh);
   const [sort, setSort] = useState<RouteSort>("number");
   const editor = usePlanEditor(serverPlan, actions);
-  const plan = editor.plan;
+  // A published plan: drivers are out; show their progress (#71). Every 60 s while the tab is
+  // open, ask only for the progress (#17, an empty 304 when nothing changed) and lay it over the
+  // plan; a changed plan (another version or status) reloads the page instead.
+  const [progress, setProgress] = useState<PlanProgress | null>(null);
+  useProgressRefresh(editor.plan?.status === "published", () => {
+    void pollProgress(editor.plan, router.refresh, setProgress);
+  });
+  const plan = useMemo(() => withProgress(editor.plan, progress), [editor.plan, progress]);
+  // The header's controls (Unpublish is blocked once a route started) see the progress too.
+  const shown = { ...editor, plan };
   const optimize = useOptimize({ plan: serverPlan, date, depotId: depot.id, actions });
 
   const routes = useMemo(() => numberRoutes(plan?.routesDetail ?? []), [plan]);
@@ -187,7 +195,7 @@ export function RoutePlanner({
           plan={plan}
           ordersForDate={ordersForDate}
           optimize={optimize}
-          editor={editor}
+          editor={shown}
         />
 
         <div

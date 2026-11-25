@@ -3,6 +3,8 @@ import type {
   CodeStatus,
   FailureReason,
   Job,
+  PlanDetail,
+  PlanProgress,
   PlanRoute,
   PlanSummary,
   PlanWarning,
@@ -322,6 +324,35 @@ export function stopOutcome(
     cash: stop.status === "delivered" ? cashOutcome(stop.codAmountPaise ?? 0, stop.codCollectedPaise ?? null) : null,
     note: stop.status === "failed" ? (stop.note ?? null) : null,
     code: stop.status === "delivered" && stop.codeStatus ? { kind: stop.codeStatus, ...CODE_LABELS[stop.codeStatus] } : null,
+  };
+}
+
+/**
+ * The plan with the drivers' latest progress (#17, polled from /progress) on top. Only for the
+ * same plan and version: anything else means the plan itself changed, and it's reloaded instead.
+ */
+export function withProgress(plan: PlanDetail | null, progress: PlanProgress | null): PlanDetail | null {
+  if (!plan || !progress || progress.planId !== plan.id || progress.version !== plan.version) return plan;
+  const routes = new Map(progress.routes.map((r) => [r.id, r]));
+  return {
+    ...plan,
+    started: progress.started,
+    routesDetail: plan.routesDetail.map((r) => {
+      const p = routes.get(r.id);
+      if (!p) return r;
+      const stops = new Map(p.stops.map((s) => [s.id, s]));
+      return {
+        ...r,
+        status: p.status,
+        startedAt: p.startedAt,
+        done: p.done,
+        notAttempted: p.notAttempted,
+        stops: r.stops.map((s) => {
+          const sp = stops.get(s.id);
+          return sp ? { ...s, ...sp } : s;
+        }),
+      };
+    }),
   };
 }
 

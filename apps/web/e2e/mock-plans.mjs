@@ -487,6 +487,7 @@ export function plansApi(method, url, body, role, user) {
   const p = PLANS.find((x) => x.id === parts[2]);
   if (!p) return fail(404, "not_found", "plan not found");
   if (method === "GET" && !parts[3]) return [200, view(p, user)];
+  if (method === "GET" && parts[3] === "progress") return [200, progressOf(p)];
   const isPost = method === "POST" && ["optimize", "edits", "undo", "publish", "unpublish"].includes(parts[3]);
   const isDriver = method === "PUT" && parts[3] === "routes" && parts[5] === "driver";
   if (!isPost && !isDriver) return fail(405, "method_not_allowed", "not allowed");
@@ -509,6 +510,19 @@ export function plansApi(method, url, body, role, user) {
 
   const failed = stale(p, body.version) ?? change(p, parts, body, user);
   return failed ?? [200, view(p, user)];
+}
+
+/** GET /v1/plans/{id}/progress (#17): the drivers' progress only. */
+function progressOf(p) {
+  const stopKeys = ["id", "status", "completedAt", "failureReason", "syncedLate", "hasPhoto", "codeStatus",
+    "photoDeleted", "codCollectedPaise", "note"];
+  return {
+    planId: p.id, version: p.version, status: p.status, started: Boolean(p.started),
+    routes: p.routesDetail.map((r) => ({
+      id: r.id, status: r.status, startedAt: r.startedAt, done: r.done, notAttempted: r.notAttempted,
+      stops: r.stops.map((s) => Object.fromEntries(stopKeys.map((k) => [k, s[k] ?? null]))),
+    })),
+  };
 }
 
 /** One change to the plan (the version is already checked). Returns a failure or null. */
