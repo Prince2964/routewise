@@ -48,7 +48,7 @@ const driver: Driver = {
   id: "drv-1",
   userId: "usr-1",
   name: "Karan Mehta",
-  phone: "+919811033812",
+  phone: "+919000000004",
   licenceNumber: null,
   defaultVehicle: { id: "veh-1", registrationNumber: "DL-1LA-1120", vehicleType: "Tata Ace Gold" },
   depot: DEPOT,
@@ -188,12 +188,12 @@ describe("DriverForm", () => {
   it("adds a driver", async () => {
     const { save, user } = renderDriverForm();
     await user.type(screen.getByLabelText("Name"), "Rahul Saini");
-    await user.type(screen.getByLabelText("Phone"), "98101 22904");
+    await user.type(screen.getByLabelText("Phone"), "90000 00006");
     await user.type(screen.getByLabelText("Driving licence number"), "dl-0420");
     await user.click(screen.getByRole("button", { name: "Add driver" }));
     expect(save).toHaveBeenCalledWith(null, {
       name: "Rahul Saini",
-      phone: "98101 22904",
+      phone: "90000 00006",
       licenceNumber: "dl-0420",
       defaultVehicleId: null,
       isActive: true,
@@ -203,7 +203,7 @@ describe("DriverForm", () => {
 
   it("shows a phone conflict under the phone field", async () => {
     const { save, user } = renderDriverForm(driver);
-    expect(screen.getByLabelText("Phone")).toHaveValue("+91 98110 33812");
+    expect(screen.getByLabelText("Phone")).toHaveValue("+91 90000 00004");
     save.mockResolvedValueOnce(failed("conflict", "x", { phone: "This phone number is already registered" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("This phone number is already registered")).toBeInTheDocument();

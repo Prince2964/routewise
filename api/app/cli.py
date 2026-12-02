@@ -1,11 +1,11 @@
 """Admin commands, until self-serve signup (Phase 5).
 
     python -m app.cli create-org --name "Acme Logistics" --slug acme \\
-        --admin-name "Asha" --admin-email asha@acme.in
-    python -m app.cli create-user --org acme --role dispatcher --name "Dev" --email dev@acme.in
-    python -m app.cli create-user --org acme --role driver --name "Ravi" --phone 9876543210
+        --admin-name "Asha" --admin-email asha@acme.test
+    python -m app.cli create-user --org acme --role dispatcher --name "Dev" --email dev@acme.test
+    python -m app.cli create-user --org acme --role driver --name "Ravi" --phone 9000000001
     python -m app.cli create-depot --org acme --name "Okhla Hub" --lat 28.5355 --lng 77.2910         --address "Okhla Phase II, New Delhi" --pincode 110020
-    python -m app.cli deactivate-user --org acme --email dev@acme.in   (or --phone)
+    python -m app.cli deactivate-user --org acme --email dev@acme.test   (or --phone)
     python -m app.cli load-pincodes [data/pincodes.csv.gz]
     python -m app.cli aggregate-pincodes --source geonames IN.txt -o data/pincodes.csv.gz
     python -m app.cli purge-geocode-cache          (expired shared-cache rows; owner role)

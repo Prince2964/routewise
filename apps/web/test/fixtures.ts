@@ -7,7 +7,7 @@ export function user(role: Role = "org_admin"): User {
     orgId: "org-1",
     name: "Priya Sharma",
     role,
-    email: "priya@sharmalogistics.in",
+    email: "priya@sharmalogistics.test",
     phone: null,
   };
 }

@@ -1,6 +1,6 @@
 // Display helpers. Clock times are seconds since midnight (as in the API and the solver).
 
-/** "+919811045521" -> "+91 98110 45521"; other numbers are returned as stored. */
+/** "+919000000002" -> "+91 90000 00002"; other numbers are returned as stored. */
 export function formatPhone(phone: string | null | undefined): string {
   if (!phone) return "";
   const m = /^\+91([6-9]\d{4})(\d{5})$/.exec(phone);
@@ -47,7 +47,7 @@ export function formatRupees(paise: number): string {
   })}`;
 }
 
-/** "+919811044210" -> "+91 98••• 44210": enough to recognise, not to copy (lists only). */
+/** "+919000000003" -> "+91 90••• 00003": enough to recognise, not to copy (lists only). */
 export function maskPhone(phone: string | null | undefined): string {
   if (!phone) return "";
   const m = /^\+91(\d{2})\d{3}(\d{5})$/.exec(phone);

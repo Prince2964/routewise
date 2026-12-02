@@ -517,7 +517,7 @@ def test_client_action_ids_are_per_org(env, driver, started) -> None:
 
 
 def test_no_personal_data_in_driver_actions_or_logs(env, driver, started, capsys) -> None:
-    note = "Mrs Sharma at +91 98765 43210 said come back tomorrow"
+    note = "Mrs Sharma at +91 90000 00001 said come back tomorrow"
     capsys.readouterr()
     res = complete(env, driver, started.stops[0], failureReason="other", note=note)
     assert res.status_code == 200
@@ -525,7 +525,7 @@ def test_no_personal_data_in_driver_actions_or_logs(env, driver, started, capsys
     (response,) = one(
         env, "SELECT response::text FROM driver_actions WHERE route_stop_id = %s", started.stops[0]
     )
-    assert "Sharma" not in response and "98765" not in response
+    assert "Sharma" not in response and "90000 00001" not in response
     out = capsys.readouterr()
     assert "Sharma" not in out.out + out.err
 

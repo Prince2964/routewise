@@ -171,9 +171,9 @@ def row(n, *cells):
 
 
 def test_validate_row_ok() -> None:
-    r = row(2, "ORD-1", "98110 44210", "A-12, Saket", "110017", "₹1,250", "10am-12pm")
+    r = row(2, "ORD-1", "90000 00003", "A-12, Saket", "110017", "₹1,250", "10am-12pm")
     assert r.status == "valid", r.issues
-    assert r.parsed["customerPhone"] == "+919811044210"
+    assert r.parsed["customerPhone"] == "+919000000003"
     assert r.parsed["codPaise"] == 125000
     assert (r.parsed["windowStart"], r.parsed["windowEnd"]) == (10 * H, 12 * H)
     assert r.parsed["deliveryDate"] == "2026-11-18"

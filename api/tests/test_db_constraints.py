@@ -225,13 +225,13 @@ def test_user_contact_rules(db, seed) -> None:
     sql = "INSERT INTO users (org_id, name, role, email, phone) VALUES (%s, 'U', %s, %s, %s)"
     rejects(db, errors.CheckViolation, sql, org, "dispatcher", None, None)  # neither
     rejects(db, errors.CheckViolation, sql, org, "dispatcher", "Ops@Example.com", None)
-    rejects(db, errors.CheckViolation, sql, org, "driver", None, "9876543210")  # not E.164
+    rejects(db, errors.CheckViolation, sql, org, "driver", None, "9000000001")  # not E.164
     rejects(db, errors.CheckViolation, sql, org, "superuser", "a@example.com", None)
     db.execute(sql, (org, "dispatcher", "ops@example.com", None))
-    db.execute(sql, (org, "driver", None, "+919876543210"))
+    db.execute(sql, (org, "driver", None, "+919000000001"))
     # Unique among active users, across orgs (#10).
     other = seed.org()
-    rejects(db, errors.UniqueViolation, sql, other, "driver", None, "+919876543210")
+    rejects(db, errors.UniqueViolation, sql, other, "driver", None, "+919000000001")
     rejects(db, errors.UniqueViolation, sql, other, "dispatcher", "ops@example.com", None)
 
 
@@ -241,7 +241,7 @@ def test_inactive_users_free_their_email_and_phone(db, seed) -> None:
         "INSERT INTO users (org_id, name, role, email, phone, is_active) "
         "VALUES (%s, 'U', %s, %s, %s, %s) RETURNING id"
     )
-    phone, email = "+919812345678", "moved@example.com"
+    phone, email = "+919000000008", "moved@example.com"
     old_driver = db.execute(sql, (a, "driver", None, phone, False)).fetchone()[0]
     db.execute(sql, (a, "dispatcher", email, None, False))
     db.execute(sql, (b, "driver", None, phone, True))  # same phone, other org: fine
@@ -260,11 +260,11 @@ def test_driver_phone_and_default_vehicle_rules(db, seed) -> None:
         "INSERT INTO drivers (org_id, name, phone, default_vehicle_id, is_active) "
         "VALUES (%s, 'D', %s, %s, %s)"
     )
-    db.execute(sql, (org, "+919811111111", vehicle, True))
-    rejects(db, errors.UniqueViolation, sql, org, "+919811111111", None, True)
-    db.execute(sql, (org, "+919811111111", None, False))  # inactive duplicate is fine
-    db.execute(sql, (seed.org(), "+919811111111", None, True))  # other org is fine
-    rejects(db, errors.UniqueViolation, sql, org, "+919822222222", vehicle, True)
+    db.execute(sql, (org, "+919000000005", vehicle, True))
+    rejects(db, errors.UniqueViolation, sql, org, "+919000000005", None, True)
+    db.execute(sql, (org, "+919000000005", None, False))  # inactive duplicate is fine
+    db.execute(sql, (seed.org(), "+919000000005", None, True))  # other org is fine
+    rejects(db, errors.UniqueViolation, sql, org, "+919000000009", vehicle, True)
 
 
 # ------------------------------------------------------------------ gps pings

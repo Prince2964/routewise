@@ -29,7 +29,7 @@ FIELDS: tuple[Field, ...] = (
            "recipient", "contact name"), "Neha Gupta"),
     Field("customerPhone", "Phone", False,
           ("phone", "mobile", "mobile no", "mobile number", "phone number", "contact",
-           "contact no", "contact number", "ph", "cell", "whatsapp"), "98110 44210"),
+           "contact no", "contact number", "ph", "cell", "whatsapp"), "90000 00003"),
     Field("address", "Address", True,
           ("address", "full address", "delivery address", "shipping address", "address line 1",
            "address 1", "addr", "customer address", "location"), "A-12, Block C, Saket"),

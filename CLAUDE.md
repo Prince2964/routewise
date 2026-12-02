@@ -93,7 +93,7 @@ Guidance for Claude Code when working in this repo.
     nothing is unsent; stops left are confirmed first. Once the server has it,
     `TodayProvider.routeEnded()` deletes the saved route and strips customer details on
     screen; `cache.save` never stores an ended route with them.
-  - **Location sharing (#17):** `src/tracking/` (see the README). On exactly while
+  - **Location sharing (#17):** `src/tracking/` (see apps/driver/README.md). On exactly while
     `useRouteView()`'s route is `in_progress` (`TrackingProvider`); a location foreground
     service with "While using the app" permission only (`isAndroidBackgroundLocationEnabled`
     stays false). It can only be started or changed with the app on screen, and JS timers don't
@@ -205,7 +205,7 @@ Guidance for Claude Code when working in this repo.
   - **Driver app API (#15):** `app/api/v1/driver.py`, under `/v1/driver/` (driver role).
     `GET /v1/driver/today` follows the contract in Publish above and sends an ETag (the app
     sends `If-None-Match`; unchanged gives 304). Never put the customer's delivery code (#16)
-    in a driver response or a log. **Demo login** (Play review, README): `DEMO_LOGIN_PHONE` +
+    in a driver response or a log. **Demo login** (Play review, docs/DEVELOPMENT.md): `DEMO_LOGIN_PHONE` +
     `DEMO_LOGIN_CODE` sign in only a driver of an `orgs.is_demo` org (set by `seed-demo`); prod
     also needs `PLAY_REVIEW_BUILD=true`. A demo org's OTPs never go through the real SMS
     sender: they always use `app.state.demo_sms_sender` (the console sender), in every
@@ -260,7 +260,7 @@ Guidance for Claude Code when working in this repo.
     (`API_PUBLIC_URL` or `API_URL`, `lib/live-url.ts`). Use anyio (task groups, shielded
     cleanup) in the stream, not bare asyncio tasks: Starlette cancels the handler on close.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
-    Logistics" with the benchmark's 200 orders for today; see the README, "Running a demo".
+    Logistics" with the benchmark's 200 orders for today; see docs/DEVELOPMENT.md, "Running a demo".
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes
     (Suresh Yadav, `demo.FEATURED_DRIVER_PHONE`, always gets one).
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a

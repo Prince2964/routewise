@@ -1,173 +1,187 @@
 # RouteWise
 
 [![CI](https://github.com/Prince2964/routewise/actions/workflows/ci.yml/badge.svg)](https://github.com/Prince2964/routewise/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Route planning and dispatch: a web console for planners, a mobile app for drivers,
-an HTTP API, and a vehicle-routing optimizer built on Google OR-Tools.
+**Route planning and dispatch for last-mile delivery in India.** A dispatcher uploads the
+day's orders, RouteWise geocodes the messy addresses and plans routes for the fleet with
+Google OR-Tools on real road distances, and drivers run their routes from an offline-first
+Android app with proof of delivery and live location sharing.
 
-## Layout
+![Route Planner: 200 orders planned onto 9 vans across Delhi NCR](docs/screenshots/route-planner.png)
 
-| Path | What | Stack |
-|---|---|---|
-| `apps/web` | Planner / dispatcher console | Next.js, TypeScript, Tailwind CSS v4, shadcn/ui |
-| `apps/driver` | Driver mobile app | Expo (React Native), expo-router |
-| `api` | HTTP API | FastAPI, Python 3.12, SQLAlchemy + GeoAlchemy2 |
-| `optimizer` | Route optimization library | Python 3.12, Google OR-Tools |
-| `packages/shared` | Shared TypeScript domain types | TypeScript |
-| `infra` | Local backing services | Docker Compose: PostGIS, Redis, OSRM |
+<sub>The Route Planner with the demo dataset: 200 orders across Delhi NCR planned onto 9 vans
+from one depot. 33% fewer km than nearest-neighbour planning, every order served, one van
+fewer. All names, phones and addresses in the demo are invented.</sub>
 
-The JS/TS workspaces (`apps/*`, `packages/*`) are managed by pnpm and Turborepo.
-The Python projects (`api`, `optimizer`) are standalone and each has its own virtualenv.
+## What it does
 
-## Prerequisites
+**For the dispatcher (web console)**
+- **Import orders** from CSV or Excel exactly as a shipping system exports them: columns are
+  matched automatically ("Mobile No.", "Consignee", "Amount to Collect (Rs)"), and every bad
+  cell is reported by row, like a spreadsheet.
+- **Geocode Indian addresses** through the org's address book, a shared cache and a provider,
+  falling back to pincode centroids. Uncertain pins are flagged for review and can be moved by
+  hand.
+- **Optimize** the day's plan: capacity, delivery windows, driver shifts and real road
+  distances from a self-hosted OSRM. Routes come out compact (one van, one area) and the
+  same input always gives the same plan.
+- **Edit and publish:** move stops between routes, undo, see time-window violations, and
+  publish to drivers. Published plans show each driver's progress.
 
-- Node.js 20+ and pnpm (`corepack enable`)
-- Python 3.12
-- Docker Desktop
+**For the driver (Android app)**
+- Today's route and stops, with Google Maps navigation and English / Hindi text.
+- Delivered (photo, customer code, cash collected) or "couldn't deliver" with a reason.
+  Everything is saved on the phone first and synced when there's signal, so a driver never
+  waits on the network.
+- End of day: delivery counts and the cash to hand in.
+- Location sharing while a route is running (a foreground service, "while using the app"
+  permission only), batched and buffered offline.
 
-## Getting started
+| Drivers | Vehicles |
+|---|---|
+| ![Drivers](docs/screenshots/drivers.png) | ![Vehicles](docs/screenshots/vehicles.png) |
 
-```sh
-cp .env.example .env
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    W["Web console<br/>Next.js (server-side session)"]
+    D["Driver app<br/>Expo / React Native<br/>SQLite outbox"]
+  end
+
+  subgraph Backend
+    A["API<br/>FastAPI"]
+    K["Worker<br/>arq: optimize, import, SMS"]
+    O["optimizer<br/>OR-Tools CVRPTW"]
+  end
+
+  subgraph Data
+    P[("Postgres 16<br/>PostGIS + TimescaleDB<br/>row-level security")]
+    R[("Redis<br/>jobs, pub/sub")]
+    S[("S3<br/>delivery photos")]
+    M["OSRM<br/>road distances"]
+  end
+
+  W -- "REST (httpOnly cookies, BFF)" --> A
+  W -. "WebSocket (single-use ticket)" .-> A
+  D -- "REST + JWT, idempotent actions" --> A
+  D -- "presigned upload" --> S
+  A --> P
+  A --> R
+  R --> K
+  K --> O
+  K --> M
+  K --> P
+  A -- "live positions" --> R
+```
+
+- **Multi-tenant from day one.** Every tenant table has `org_id`, and Postgres row-level
+  security filters every query by the org in the access token. A test fails if a new table
+  forgets its policy. ([ADR 0001](docs/adr/0001-tenancy.md))
+- **The solver is a plain library.** `optimizer/` has no web framework and no I/O except an
+  injected OSRM fetch. Every solution is re-checked independently (`check_solution`), and the
+  search is deterministic: same orders, same routes.
+- **Offline-first driver app.** Actions go into a SQLite outbox with a client-generated ID,
+  so resends are safe; one stuck action holds up only its own stop.
+- **Privacy by default.** Customer delivery codes are stored only as an HMAC and never reach
+  the driver or the logs; delivery photos are deleted after a retention period; staged
+  import rows are never logged.
+- **The browser never holds a token.** The console is a backend-for-frontend: Next.js route
+  handlers keep tokens in httpOnly cookies, and the live map gets a 30-second single-use
+  WebSocket ticket. ([ADR 0003](docs/adr/0003-live-websocket-auth.md))
+
+## Tech stack
+
+| Area | Choice |
+|---|---|
+| Web console | Next.js (App Router), TypeScript, Tailwind CSS v4, shadcn/ui, MapLibre |
+| Driver app | Expo SDK 58, React Native, expo-router, expo-sqlite, expo-location |
+| API | FastAPI, Python 3.12, SQLAlchemy 2 (async), Alembic, Pydantic, structlog |
+| Jobs | arq on Redis, process pool for multi-start solving |
+| Optimization | Google OR-Tools (CVRPTW), OSRM on OpenStreetMap (Delhi NCR) |
+| Data | PostgreSQL 16, PostGIS, TimescaleDB, Redis, S3 (SeaweedFS in dev) |
+| Testing | pytest, Vitest, Jest + React Native Testing Library, Playwright + axe |
+| Tooling | pnpm + Turborepo, Ruff, GitHub Actions, EAS Build, Docker Compose |
+
+## Key results
+
+**Optimizer benchmark** (200 stops, 10 vans, Delhi NCR, real OSRM road distances;
+[details](optimizer/BENCHMARK.md)):
+
+| | Total km | Vans | Unserved stops | Avg route span |
+|---|---|---|---|---|
+| Nearest-neighbour baseline | 954 | 10 | 2 | 19.1 km |
+| RouteWise, distance only | 630 (**−34%**) | 9 | 0 | 13.3 km |
+| RouteWise, compact routes (production) | 644 (**−33%**) | 9 | 0 | **8.8 km** |
+
+The target was at least 15% fewer km than the baseline in under 30 seconds. The solver passes
+it after 2 seconds, serves the two stops the baseline couldn't fit and uses one van fewer.
+Compact routes cost 2.3% more km than pure distance minimization but cut the average area a
+van covers by a third, which is what dispatchers actually asked for.
+
+**Testing:** about 700 API tests (including tenant-isolation tests against a real Postgres),
+about 230 driver-app tests and 220 web tests, plus Playwright end-to-end suites on desktop and
+tablet with accessibility checks. All of them run in CI on every pull request.
+
+## Status
+
+Built so far ([roadmap](docs/ROADMAP.md)): the optimizer and benchmark, the API with auth and
+row-level-security tenancy, order import and geocoding, optimization jobs, the Route Planner
+with manual edits and publishing, and the driver app (today's route, proof of delivery,
+failed deliveries, end of day, location sharing). Next: the live map in the console, a
+WhatsApp tracking link for customers, analytics, and a staging deployment.
+
+## Running it locally
+
+You need Node.js 20+ with pnpm, Python 3.12 and Docker. On Windows with PowerShell 7, one
+command starts everything and publishes a demo plan:
+
+```powershell
+Copy-Item .env.example .env
 pnpm install
-
-# Backing services. OSRM needs Delhi NCR map data first (~3 min, see infra/osrm/README.md)
-pnpm osrm:prepare
+pnpm osrm:prepare        # once: downloads and prepares Delhi NCR road data (~3 min)
 pnpm infra:up
 
-# Web + driver apps
-pnpm dev
-```
-
-API:
-
-```sh
 cd api
-python -m venv .venv
-.venv/Scripts/activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
-pip install -e ../optimizer   # the solver library the API uses (not on PyPI)
-pip install -e ".[dev]"
-# Once per machine (and after `pnpm infra:up` on a fresh volume): roles, database, extensions
+python -m venv .venv; .venv/Scripts/Activate.ps1
+pip install -e ../optimizer; pip install -e ".[dev]"
+# once per machine: database roles, extensions and pincode data
 python -m app.cli db-bootstrap --admin-url postgresql://routewise:routewise@localhost:5432/postgres
-alembic upgrade head          # create / update the schema (as routewise_owner)
-python -m app.cli load-pincodes   # pincode centroids (data/pincodes.csv.gz, see "Data sources")
-python -m app.cli create-org --name "Demo" --slug demo --admin-name Asha --admin-email asha@demo.in
-python -m app.cli create-user --org demo --role driver --name Ravi --phone 9876543210
-python -m app --reload       # http://localhost:8000/docs
-python -m app.worker         # background jobs (orders imports), in a second terminal
-pytest
-```
-
-Optimizer:
-
-```sh
-cd optimizer
-python -m venv .venv
-.venv/Scripts/activate
-pip install -e ".[dev]"
-pytest
-```
-
-## Running a demo
-
-A ready-to-plan org: "Demo Logistics" with the Okhla depot, 10 vans, 10 drivers and the 200
-orders of the Delhi NCR benchmark (pins come from the dataset, so nothing is geocoded), all
-for today. Names and phone numbers are invented.
-
-```sh
-pnpm infra:up                 # Postgres, Redis, OSRM, S3 (run `pnpm osrm:prepare` once first)
-cd api
 alembic upgrade head
-python -m app.cli storage-bootstrap             # the delivery-photo bucket (once)
-python -m app.cli seed-demo --password-stdin    # type the admin password, then Enter
-python -m app                 # API, http://localhost:8000
-python -m app.worker          # optimizer jobs, in a second terminal
-cd .. && pnpm dev             # web, http://localhost:3000, in a third terminal
+python -m app.cli load-pincodes
+Get-Content -Raw pw.txt | python -m app.cli seed-demo --password-stdin   # pw.txt: a password you choose
+cd ..
+
+pnpm dev:up              # services, migrations, worker, API, web and today's demo plan
 ```
 
-Sign in as `demo-admin@demo-logistics.test`, open **Route Planner** and press **Optimize**.
+Then open http://localhost:3000 and sign in as `demo-admin@demo-logistics.test`. Running the
+pieces by hand on macOS or Linux, the driver app on a phone, and the tests are covered in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-**All of it in one command** (Windows or PowerShell 7): `pnpm dev:up` stops any API, worker or
-web process of this repo that is still running (also ones started by hand: an old one keeps
-serving old code), starts Docker and the services, migrates, starts the worker, the API (on
-0.0.0.0, for a phone on the LAN) and the web app with logs in `.dev/logs/`, checks that the API
-and the worker run this checkout's commit, and publishes today's demo plan unless today
-already has one (`seed-demo --publish --if-no-plan`, so a route you're testing survives). It
-warns when `EXPO_PUBLIC_API_URL` or `S3_PUBLIC_URL` don't point at this machine's LAN address.
-Then start Expo for the phone with `pnpm --filter @routewise/driver dev`. `pnpm dev:down` stops it
-all (`-KeepInfra` leaves Docker running); the data stays. The logs in `.dev/` (git-ignored)
-contain OTPs and delivery codes from the console SMS sender: don't share them.
+## How I built this
 
-Which code is running: `GET /health` and the API's `startup` and worker's `worker startup` log
-lines carry `commit` (`78f5d21`, `-dirty` with uncommitted changes; images get it from the
-`GIT_COMMIT` build arg).
+I designed RouteWise, decided what to build and in what order, reviewed every change and
+tested it, including on a real Android phone. [Claude Code](https://claude.com/claude-code)
+was my pair programmer: it wrote code and tests under my direction, which is why commits and
+pull requests carry a Claude co-author line.
 
-For the driver app, `python -m app.cli seed-demo --publish` also optimizes and publishes
-today's plan, the way a dispatcher would (no worker needed; about 30 s with OSRM). Every van's
-default driver gets its route, and Suresh Yadav (`9000021002`) always has one. It replaces all
-earlier demo plans, published ones too, so all 200 orders come back for today. See
-[apps/driver/README.md](apps/driver/README.md) to try it on a phone.
+The way we worked:
+- **Roadmap → issue → plan.** Each feature started as a GitHub issue. Before any code, we
+  wrote the plan and its open decisions into the issue (background location or foreground
+  service? how does a browser authenticate a WebSocket?), and I made the calls. Bigger
+  decisions became [ADRs](docs/adr/).
+- **Small PRs, green CI.** Features shipped as a series of small pull requests, each with
+  tests, and merged only when CI passed.
+- **Real-world testing.** I tested every driver-facing change on a phone over the LAN
+  against the dev stack, and the bugs found there (a stale API serving old code, pings
+  blocking route deletion) became fixes and guard rails.
+- **Project memory.** [CLAUDE.md](CLAUDE.md) records the architecture and conventions, so
+  every session starts from the same rules.
 
-- Run `seed-demo` again at any time (for example the next morning) to refresh it: the same
-  depot, vans and drivers, and a fresh set of orders for today. The previous set of demo
-  orders (from any day) and their unpublished plans are deleted; published plans and their
-  orders stay. `--date 2026-11-20` seeds another day, and
-  `--password-stdin` resets the password.
-- "₹ saved" uses the org's running cost per km (default ₹8). Change it with
-  `python -m app.cli set-cost-per-km --org demo-logistics --rupees 9.5`.
-- Without OSRM the plan still works, with straight-line distances and a warning.
+## License
 
-### Demo login for Google Play review
-
-Play reviewers can't receive our SMS, so the driver app has a demo login: one phone number
-that signs in with a fixed code, with no SMS sent. It only works for a driver in a demo org
-(`orgs.is_demo`, which only `seed-demo` sets, so only invented data), and it's off unless both
-variables are set:
-
-```sh
-DEMO_LOGIN_PHONE=+919000021001   # Ravi Kumar, the demo org's first driver
-DEMO_LOGIN_CODE=<6 digits>       # pick one per review; never commit it
-PLAY_REVIEW_BUILD=true           # prod only: the API refuses demo login without it
-```
-
-The same phone in any other org gets a normal SMS code, and the fixed code doesn't work there.
-The demo org never sends real SMS: its other drivers' codes always go to the API log (the
-console sender), even when a real SMS provider is configured.
-The code is never logged. Publish a plan for the demo org first so the reviewer sees a route.
-Turn it off after the review by clearing both variables.
-
-**Play Console, App access, reviewer notes:**
-
-> The app is for delivery drivers, who sign in with their phone number and a one-time code.
-> Use phone number 9000021001 and code `<the code>`; no SMS is sent to this number. All
-> customers, addresses and phone numbers in this demo account are invented.
-
-## Ports
-
-| Service | Port |
-|---|---|
-| Web | 3000 |
-| API | 8000 |
-| Expo dev server | 8081 |
-| PostGIS | 5432 |
-| Redis | 6379 |
-| OSRM | 5000 |
-
-## Data sources
-
-**Pincode centroids** (`api/data/pincodes.csv.gz`), used for the pincode fallback pin when an
-address can't be geocoded: derived from the [GeoNames](https://www.geonames.org/) postal code
-data for India ([download.geonames.org/export/zip](https://download.geonames.org/export/zip/)),
-licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
-We aggregated it to one centroid per pincode (the median of its places' coordinates) with the
-most common district and state. GeoNames provides the data "as is", without any warranty of
-accuracy. Some centroids are several kilometres off, which is why fallback pins are always
-marked approximate. To rebuild it, or to switch to another source such as the India Post
-directory, see `api/app/pincodes.py` (`python -m app.cli aggregate-pincodes --help`).
-
-## Adding shadcn/ui components
-
-```sh
-cd apps/web
-pnpm dlx shadcn@latest add card dialog table
-```
+[MIT](LICENSE). Pincode centroids are derived from [GeoNames](https://www.geonames.org/)
+(CC BY 4.0); map data © OpenStreetMap contributors.

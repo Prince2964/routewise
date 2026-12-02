@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 const FIELDS = [
   ["externalRef", "Order ref", false, "ORD-24811"],
   ["customerName", "Customer name", false, "Neha Gupta"],
-  ["customerPhone", "Phone", false, "98110 44210"],
+  ["customerPhone", "Phone", false, "90000 00003"],
   ["address", "Address", true, "A-12, Block C, Saket"],
   ["address2", "Address line 2", false, "Near PVR"],
   ["landmark", "Landmark", false, "Opp. Select City"],

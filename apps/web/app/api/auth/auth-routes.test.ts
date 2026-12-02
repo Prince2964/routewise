@@ -36,7 +36,7 @@ function get(pathAndQuery: string, cookies = "") {
 describe("POST /api/auth/login", () => {
   it("sets httpOnly session cookies and returns only the user", async () => {
     const calls = fakeApi({ "/v1/auth/login": () => json(200, auth()) });
-    const res = await login(post("/api/auth/login", { email: "a@b.in", password: "pw" }));
+    const res = await login(post("/api/auth/login", { email: "a@b.test", password: "pw" }));
 
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -56,21 +56,21 @@ describe("POST /api/auth/login", () => {
     });
 
     expect(calls).toHaveLength(1);
-    expect(calls[0].body).toEqual({ email: "a@b.in", password: "pw" });
+    expect(calls[0].body).toEqual({ email: "a@b.test", password: "pw" });
     expect(calls[0].headers["x-forwarded-for"]).toBe("203.0.113.7");
   });
 
   it("marks cookies Secure in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     fakeApi({ "/v1/auth/login": () => json(200, auth()) });
-    const res = await login(post("/api/auth/login", { email: "a@b.in", password: "pw" }));
+    const res = await login(post("/api/auth/login", { email: "a@b.test", password: "pw" }));
     expect(res.cookies.get("rw_access")?.secure).toBe(true);
     expect(res.cookies.get("rw_refresh")?.secure).toBe(true);
   });
 
   it("rejects a request without the CSRF token", async () => {
     const calls = fakeApi({});
-    const res = await login(post("/api/auth/login", { email: "a@b.in", password: "pw" }, { cookies: "" }));
+    const res = await login(post("/api/auth/login", { email: "a@b.test", password: "pw" }, { cookies: "" }));
     expect(res.status).toBe(403);
     expect((await res.json()).error.code).toBe("csrf_failed");
     expect(calls).toHaveLength(0);
@@ -79,14 +79,14 @@ describe("POST /api/auth/login", () => {
   it("rejects a cross-origin request", async () => {
     fakeApi({});
     const res = await login(
-      post("/api/auth/login", { email: "a@b.in", password: "pw" }, { headers: { origin: "https://evil.example" } }),
+      post("/api/auth/login", { email: "a@b.test", password: "pw" }, { headers: { origin: "https://evil.example" } }),
     );
     expect(res.status).toBe(403);
   });
 
   it("validates the body", async () => {
     fakeApi({});
-    const res = await login(post("/api/auth/login", { email: "a@b.in" }));
+    const res = await login(post("/api/auth/login", { email: "a@b.test" }));
     expect(res.status).toBe(422);
     expect((await res.json()).error.code).toBe("validation_error");
   });
@@ -96,7 +96,7 @@ describe("POST /api/auth/login", () => {
       "/v1/auth/login": () => json(200, auth("driver")),
       "/v1/auth/logout": () => new Response(null, { status: 204 }),
     });
-    const res = await login(post("/api/auth/login", { email: "d@b.in", password: "pw" }));
+    const res = await login(post("/api/auth/login", { email: "d@b.test", password: "pw" }));
     expect(res.status).toBe(403);
     expect((await res.json()).error.code).toBe("driver_account");
     expect(res.cookies.get("rw_access")).toBeUndefined();
@@ -109,7 +109,7 @@ describe("POST /api/auth/login", () => {
       "/v1/auth/login": () =>
         json(429, { error: { code: "too_many_requests", message: "Slow down", requestId: "r1" } }, { "retry-after": "120" }),
     });
-    const res = await login(post("/api/auth/login", { email: "a@b.in", password: "pw" }));
+    const res = await login(post("/api/auth/login", { email: "a@b.test", password: "pw" }));
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("120");
     expect((await res.json()).error).toMatchObject({ code: "too_many_requests", message: "Slow down" });
@@ -120,14 +120,14 @@ describe("POST /api/auth/login", () => {
       "/v1/auth/login": () =>
         json(401, { error: { code: "invalid_credentials", message: "Wrong email or password", requestId: "r" } }),
     });
-    const res = await login(post("/api/auth/login", { email: "a@b.in", password: "bad" }));
+    const res = await login(post("/api/auth/login", { email: "a@b.test", password: "bad" }));
     expect(res.status).toBe(401);
     expect((await res.json()).error.code).toBe("invalid_credentials");
   });
 
   it("returns 503 when the API is unreachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
-    const res = await login(post("/api/auth/login", { email: "a@b.in", password: "pw" }));
+    const res = await login(post("/api/auth/login", { email: "a@b.test", password: "pw" }));
     expect(res.status).toBe(503);
     expect((await res.json()).error.code).toBe("service_unavailable");
   });

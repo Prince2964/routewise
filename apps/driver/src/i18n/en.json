@@ -11,7 +11,7 @@
     "title": "Sign in",
     "phoneLabel": "Mobile number",
     "phoneHint": "The number your dispatcher registered for you",
-    "phonePlaceholder": "98765 43210",
+    "phonePlaceholder": "90000 00001",
     "sendCode": "Send code",
     "codeTitle": "Enter the code",
     "codeSentTo": "We sent a 6-digit code to {{phone}}",
