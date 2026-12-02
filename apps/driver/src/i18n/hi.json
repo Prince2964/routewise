@@ -11,7 +11,7 @@
     "title": "साइन इन करें",
     "phoneLabel": "मोबाइल नंबर",
     "phoneHint": "वही नंबर जो आपके डिस्पैचर ने दर्ज किया है",
-    "phonePlaceholder": "98765 43210",
+    "phonePlaceholder": "90000 00001",
     "sendCode": "कोड भेजें",
     "codeTitle": "कोड डालें",
     "codeSentTo": "हमने {{phone}} पर 6 अंकों का कोड भेजा है",

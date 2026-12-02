@@ -158,7 +158,7 @@ export function DriverForm({
             <FormItem>
               <FormLabel>Phone</FormLabel>
               <FormControl>
-                <Input type="tel" autoComplete="off" placeholder="98110 45521" className="h-10" {...field} />
+                <Input type="tel" autoComplete="off" placeholder="90000 00002" className="h-10" {...field} />
               </FormControl>
               <FormDescription>
                 {driver

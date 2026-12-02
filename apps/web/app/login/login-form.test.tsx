@@ -16,7 +16,7 @@ beforeEach(() => {
   document.cookie = "rw_csrf=tok-1";
 });
 
-async function fillAndSubmit(email = "priya@sharmalogistics.in", password = "secret") {
+async function fillAndSubmit(email = "priya@sharmalogistics.test", password = "secret") {
   const user = userEvent.setup();
   if (email) await user.type(screen.getByLabelText("Work email"), email);
   if (password) await user.type(screen.getByLabelText("Password"), password);
@@ -35,7 +35,7 @@ describe("LoginForm", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/auth/login");
     expect(init.headers["x-csrf-token"]).toBe("tok-1");
-    expect(JSON.parse(init.body)).toEqual({ email: "priya@sharmalogistics.in", password: "secret" });
+    expect(JSON.parse(init.body)).toEqual({ email: "priya@sharmalogistics.test", password: "secret" });
     expect(router.replace).toHaveBeenCalledWith("/orders");
   });
 

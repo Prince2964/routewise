@@ -266,9 +266,9 @@ def _cap(message: str) -> str:
 # --------------------------------------------------------------------------- template
 
 EXAMPLES = [
-    ["ORD-24811", "Neha Gupta", "98110 44210", "A-12, Block C, Saket, New Delhi", "Near PVR",
+    ["ORD-24811", "Neha Gupta", "90000 00003", "A-12, Block C, Saket, New Delhi", "Near PVR",
      "110017", "2", "1250", "09:00-12:00", "", "Call before delivery"],
-    ["ORD-24812", "Rohit Malhotra", "+91 98112 19283", "B-45, Sector 18, Noida", "",
+    ["ORD-24812", "Rohit Malhotra", "+91 90000 00007", "B-45, Sector 18, Noida", "",
      "201301", "1", "0", "10am-1pm", "", ""],
 ]  # fmt: skip
 

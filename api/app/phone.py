@@ -1,6 +1,6 @@
-"""Phone numbers: normalize what people type into E.164 (`+919876543210`), India by default.
+"""Phone numbers: normalize what people type into E.164 (`+919000000001`), India by default.
 
-Accepts `9876543210`, `09876543210`, `919876543210`, `+91 98765-43210`, `0091...`, and E.164
+Accepts `9000000001`, `09000000001`, `919000000001`, `+91 90000-00001`, `0091...`, and E.164
 numbers from other countries. Indian mobiles must be 10 digits starting with 6-9.
 """
 
@@ -35,5 +35,5 @@ def normalize_phone(raw: str) -> str:
 
 
 def mask_phone(phone: str) -> str:
-    """For logs: +91******3210."""
+    """For logs: +91******0001."""
     return phone[:3] + "*" * max(0, len(phone) - 7) + phone[-4:]

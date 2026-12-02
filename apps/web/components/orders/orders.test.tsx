@@ -106,7 +106,7 @@ describe("formatting", () => {
   });
 
   it("masks phones for lists", () => {
-    expect(maskPhone("+919811044210")).toBe("+91 98••• 44210");
+    expect(maskPhone("+919000000003")).toBe("+91 90••• 00003");
     expect(maskPhone(null)).toBe("");
   });
 

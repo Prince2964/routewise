@@ -34,7 +34,7 @@ $Api = Join-Path $RepoRoot 'api'
 $Logs = Join-Path $RepoRoot '.dev/logs'
 $Py = @('.venv/Scripts/python.exe', '.venv/bin/python') |
   ForEach-Object { Join-Path $Api $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $Py) { throw "no Python venv in api/.venv: see the README (pip install -e '.[dev]')" }
+if (-not $Py) { throw "no Python venv in api/.venv: see docs/DEVELOPMENT.md (pip install -e '.[dev]')" }
 $Env_ = Read-DotEnv (Join-Path $RepoRoot '.env')
 $ApiPort = if ($Env_['API_PORT']) { [int]$Env_['API_PORT'] } else { 8000 }
 

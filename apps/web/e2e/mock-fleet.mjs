@@ -28,7 +28,7 @@ const drivers = new Map();
 export function seedDrivers(list) {
   list.forEach(({ id, name, isActive = true }, i) => {
     drivers.set(id, {
-      id, userId: randomUUID(), name, phone: `+9160000100${String(i).padStart(2, "0")}`, licenceNumber: null,
+      id, userId: randomUUID(), name, phone: `+9190000500${String(i).padStart(2, "0")}`, licenceNumber: null,
       defaultVehicleId: null, isActive, createdAt: now(), updatedAt: now(),
     });
   });

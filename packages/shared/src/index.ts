@@ -102,7 +102,7 @@ export type User = {
   name: string;
   role: Role;
   email: string | null;
-  /** E.164, e.g. "+919876543210" */
+  /** E.164, e.g. "+919000000001" */
   phone: string | null;
 };
 
@@ -277,7 +277,7 @@ export type Driver = {
   id: string;
   userId: string | null;
   name: string;
-  /** E.164, e.g. "+919811045521" */
+  /** E.164, e.g. "+919000000002" */
   phone: string | null;
   licenceNumber: string | null;
   defaultVehicle: VehicleSummary | null;

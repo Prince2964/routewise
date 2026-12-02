@@ -31,7 +31,7 @@ describe("checkRegistration (same cases as the API)", () => {
 
 describe("format", () => {
   it("formats Indian mobiles and leaves others alone", () => {
-    expect(formatPhone("+919811045521")).toBe("+91 98110 45521");
+    expect(formatPhone("+919000000002")).toBe("+91 90000 00002");
     expect(formatPhone("+447700900123")).toBe("+447700900123");
     expect(formatPhone(null)).toBe("");
   });

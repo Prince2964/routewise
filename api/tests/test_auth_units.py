@@ -124,18 +124,18 @@ def test_refresh_tokens_are_random_and_hashed() -> None:
 @pytest.mark.parametrize(
     "raw",
     [
-        "9876543210",
-        "09876543210",
-        "919876543210",
-        "+919876543210",
-        "+91 98765 43210",
-        "+91-98765-43210",
-        "(+91) 98765.43210",
-        "00919876543210",
+        "9000000001",
+        "09000000001",
+        "919000000001",
+        "+919000000001",
+        "+91 90000 00001",
+        "+91-90000-00001",
+        "(+91) 90000.00001",
+        "00919000000001",
     ],
 )
 def test_indian_numbers_normalize(raw) -> None:
-    assert normalize_phone(raw) == "+919876543210"
+    assert normalize_phone(raw) == "+919000000001"
 
 
 def test_other_countries_pass_through_as_e164() -> None:
@@ -149,7 +149,7 @@ def test_bad_numbers_are_rejected(raw) -> None:
 
 
 def test_mask_phone() -> None:
-    assert mask_phone("+919876543210") == "+91******3210"
+    assert mask_phone("+919000000001") == "+91******0001"
 
 
 # ------------------------------------------------------------------ SMS
@@ -157,8 +157,8 @@ def test_mask_phone() -> None:
 
 def test_fake_sender_records() -> None:
     sms = FakeSmsSender()
-    asyncio.run(sms.send_otp("+919876543210", "123456", 300))
-    assert sms.last_code("+919876543210") == "123456"
+    asyncio.run(sms.send_otp("+919000000001", "123456", 300))
+    assert sms.last_code("+919000000001") == "123456"
     assert sms.last_code("+910000000000") is None
 
 
@@ -166,10 +166,10 @@ def test_console_sender_logs_the_code(capsys) -> None:
     from app.log import configure_logging
 
     configure_logging("INFO", "json")
-    asyncio.run(ConsoleSmsSender().send_otp("+919876543210", "654321", 300))
+    asyncio.run(ConsoleSmsSender().send_otp("+919000000001", "654321", 300))
     out = capsys.readouterr().out
-    assert '"code": "654321"' in out and "+91******3210" in out
-    assert "+919876543210" not in out
+    assert '"code": "654321"' in out and "+91******0001" in out
+    assert "+919000000001" not in out
 
 
 def test_console_sender_logs_a_delivery_code_with_a_masked_phone(capsys) -> None:
@@ -177,10 +177,10 @@ def test_console_sender_logs_a_delivery_code_with_a_masked_phone(capsys) -> None
 
     configure_logging("INFO", "json")
     sender = ConsoleSmsSender()
-    asyncio.run(sender.send_delivery_code("+919876543210", "0420", org_name="Acme", order_ref="A1"))
+    asyncio.run(sender.send_delivery_code("+919000000001", "0420", org_name="Acme", order_ref="A1"))
     out = capsys.readouterr().out
-    assert '"code": "0420"' in out and "+91******3210" in out and '"order_ref": "A1"' in out
-    assert "+919876543210" not in out
+    assert '"code": "0420"' in out and "+91******0001" in out and '"order_ref": "A1"' in out
+    assert "+919000000001" not in out
 
 
 def test_create_sms_sender() -> None:

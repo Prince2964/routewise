@@ -92,7 +92,7 @@ describe("UserMenu", () => {
 
     await user.click(screen.getByRole("button", { name: /Priya Sharma/ }));
     const menu = await screen.findByRole("menu");
-    expect(menu).toHaveTextContent("priya@sharmalogistics.in");
+    expect(menu).toHaveTextContent("priya@sharmalogistics.test");
     expect(menu).toHaveTextContent("Org Admin");
 
     await user.click(within(menu).getByRole("menuitem", { name: "Log out" }));

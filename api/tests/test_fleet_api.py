@@ -216,7 +216,7 @@ def test_vehicle_in_use_cannot_be_deleted(env, org) -> None:
 def test_driver_crud_creates_a_login(env, org) -> None:
     res = org.dispatcher.post(
         "/v1/drivers",
-        {"name": "  Ravi   Kumar ", "phone": "+91 98110-45521", "licenceNumber": "dl-0420 1100"},
+        {"name": "  Ravi   Kumar ", "phone": "+91 90000-00002", "licenceNumber": "dl-0420 1100"},
     )
     if res.status_code == 409:  # the fixed phone is taken by a parallel run; use a random one
         res = new_driver(org.dispatcher, name="Ravi Kumar", licenceNumber="dl-0420 1100")

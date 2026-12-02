@@ -332,7 +332,7 @@ def test_lookups_return_only_ids(app_conn, tenants) -> None:
     a, _ = tenants
     row = app_conn.execute("SELECT * FROM auth_find_user_by_email(%s)", (a.admin_email,))
     assert row.fetchone() == (a.keys["users"], a.org)
-    assert app_conn.execute("SELECT * FROM auth_find_user_by_email('nobody@x.in')").fetchall() == []
+    assert app_conn.execute("SELECT * FROM auth_find_user_by_email('nobody@x.test')").fetchall() == []
 
 
 # ------------------------------------------------------------------ TimescaleDB chunks
