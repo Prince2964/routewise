@@ -1,6 +1,7 @@
 """`python -m app.cli seed-demo` (#13): a ready-to-plan demo org, idempotent, and plannable."""
 
 import io
+import uuid
 
 import pytest
 
@@ -155,7 +156,23 @@ def test_publish_gives_suresh_a_published_route_for_today(
     assert stop["address"].startswith("House ") and stop["location"]
     assert route["vehicle"]["registrationNumber"].startswith("DL-1DM-")
 
-    # Again (the next day, or after a messy demo): a fresh published plan, the old one gone.
+    # A demo in progress: Suresh started and his phone sent pings (#17) on that route.
+    auth = {"Authorization": f"Bearer {access}"}
+    started = env.client.post(
+        f"/v1/driver/routes/{route['id']}/start", json={"clientActionId": str(uuid.uuid4())},
+        headers=auth,
+    )  # fmt: skip
+    assert started.status_code == 200, started.text
+    pinged = env.client.post(
+        "/v1/tracking/pings",
+        json={"deviceId": f"demo-{uuid.uuid4().hex[:10]}", "routeId": route["id"],
+              "pings": [{"time": env.clock().isoformat(), "lat": 28.55, "lng": 77.27}]},
+        headers=auth,
+    )  # fmt: skip
+    assert pinged.status_code == 200 and pinged.json()["stored"] == 1
+
+    # Again (the next day, or after a messy demo): a fresh published plan, the old one gone
+    # (with its pings, which would otherwise block deleting its routes).
     assert cli.main(["seed-demo", "--publish"]) == 0
     capsys.readouterr()
     again = suresh_today(env, access)["route"]

@@ -71,6 +71,9 @@ async def ingest(
                     Route.org_id == org_id,
                     Route.id == body.route_id,
                     Route.driver_id == driver_id,
+                    # Only once it has started: a started route is never deleted (its plan
+                    # can't be unpublished or re-optimized), so the pings never block that.
+                    Route.started_at.is_not(None),
                 )
             )
         ).first()
