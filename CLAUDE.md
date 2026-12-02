@@ -93,6 +93,13 @@ Guidance for Claude Code when working in this repo.
     nothing is unsent; stops left are confirmed first. Once the server has it,
     `TodayProvider.routeEnded()` deletes the saved route and strips customer details on
     screen; `cache.save` never stores an ended route with them.
+  - **Location sharing (#17):** `src/tracking/` (see the README). On exactly while
+    `useRouteView()`'s route is `in_progress` (`TrackingProvider`); a location foreground
+    service with "While using the app" permission only (`isAndroidBackgroundLocationEnabled`
+    stays false). It can only be started or changed with the app on screen, and JS timers don't
+    run in the background, so the location task (`task.ts`, imported first in `app/_layout.tsx`)
+    saves pings (`buffer.ts`, SQLite) and sends them itself, at most every 10 s. Rates are in
+    `policy.ts`. Resends are safe (the server ignores a (device, time) it has).
   - **POD retention (#16):** `app/driver/retention.py`. Photos are deleted
     `orgs.pod_photo_retention_days` (90) after the delivery: the object first, then
     `pod.photo_key` is cleared and `photo_deleted_at` set (the rest of the POD stays). Delivery

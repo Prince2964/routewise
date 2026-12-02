@@ -12,6 +12,8 @@ import { createTodayCache, memoryRowStore } from "../today/cache";
 import { route as makeRoute, today } from "../today/fixtures";
 import { SESSION } from "../today/testing";
 import { TodayProvider } from "../today/TodayProvider";
+import type { Tracker } from "../tracking/tracker";
+import { TrackingProvider } from "../tracking/TrackingProvider";
 import { memoryOutboxStore } from "./store";
 import { OutboxProvider } from "./OutboxProvider";
 
@@ -138,6 +140,10 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
       return json(200, { stopId: stop.id, status: outcome, completedAt: stop.completedAt, failureReason: body?.failureReason ?? null, syncedLate: false });
     }
     if (path === "/v1/auth/logout") return new Response(null, { status: 204 });
+    if (method === "POST" && path === "/v1/tracking/pings") {
+      const n = (body?.pings as unknown[] | undefined)?.length ?? 0;
+      return json(200, { received: n, stored: n, duplicates: 0, ignored: 0 });
+    }
     return json(404, { error: { code: "not_found", message: "x", requestId: null } });
   }) as unknown as typeof fetch;
 
@@ -176,6 +182,7 @@ let uuidCount = 0;
 /** Call in beforeEach: fake timers and a controllable AppState. */
 export function useFakeApp(now = new Date(2026, 10, 22, 9, 42)) {
   jest.useFakeTimers({ now });
+  setAppState("active");
   appStateListeners = [];
   uuidCount = 0;
   jest.spyOn(AppState, "addEventListener").mockImplementation((type, listener) => {
@@ -188,9 +195,24 @@ export function useFakeApp(now = new Date(2026, 10, 22, 9, 42)) {
   });
 }
 
+/** Where the app is: tests start in the foreground. */
+function setAppState(s: AppStateStatus) {
+  Object.defineProperty(AppState, "currentState", { value: s, configurable: true, writable: true });
+}
+
 export async function backInTheApp() {
+  setAppState("active");
   await act(async () => {
     for (const l of [...appStateListeners]) l("active");
+  });
+  await settle();
+}
+
+/** The driver switches away (or the screen goes off). */
+export async function toTheBackground() {
+  setAppState("background");
+  await act(async () => {
+    for (const l of [...appStateListeners]) l("background");
   });
   await settle();
 }
@@ -219,6 +241,8 @@ export async function renderOnPhone(
   opts: {
     phone?: ReturnType<typeof newPhone>;
     locate?: () => Promise<{ lat: number; lng: number } | null>;
+    /** Location sharing (#17): wraps the screen in a TrackingProvider with this tracker. */
+    tracker?: Tracker;
   } = {},
 ) {
   const phone = opts.phone ?? newPhone();
@@ -232,7 +256,9 @@ export async function renderOnPhone(
     >
       <AuthProvider tokens={tokens()} baseUrl="http://api.test" fetchImpl={server.fetchImpl} forgetLocalData={async () => undefined}>
         <TodayProvider cache={phone.cache}>
-          <OutboxProvider deps={{ store, uuid, locate, askLocation, photos: server.photos }}>{ui}</OutboxProvider>
+          <OutboxProvider deps={{ store, uuid, locate, askLocation, photos: server.photos }}>
+            {opts.tracker ? <TrackingProvider tracker={opts.tracker}>{ui}</TrackingProvider> : ui}
+          </OutboxProvider>
         </TodayProvider>
       </AuthProvider>
     </SafeAreaProvider>,

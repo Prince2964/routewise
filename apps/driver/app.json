@@ -11,7 +11,10 @@
       "bundleIdentifier": "com.routewise.driver"
     },
     "android": {
-      "package": "com.routewise.driver"
+      "package": "com.routewise.driver",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
     "plugins": [
       "expo-router",
@@ -22,7 +25,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "RouteWise records where each delivery update happens, so your dispatcher can see it. It never tracks you in the background."
+          "locationWhenInUsePermission": "RouteWise shares where your van is with your dispatcher while your route is in progress, and records where each delivery update happens. It stops when you end the route.",
+          "isAndroidForegroundServiceEnabled": true,
+          "isAndroidBackgroundLocationEnabled": false
         }
       ],
       [
