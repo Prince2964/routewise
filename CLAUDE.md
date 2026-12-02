@@ -245,7 +245,8 @@ Guidance for Claude Code when working in this repo.
   - **Tracking (#17):** `POST /v1/tracking/pings` (driver role, `app/api/v1/tracking.py`,
     logic in `app/tracking.py`): batches of at most 500 go into `gps_pings` with `ON CONFLICT
     (device_id, time) DO NOTHING`, so resends are safe; times over 2 min ahead or 48 h old are
-    ignored; `routeId` is kept only if it's the driver's route. After the commit the newest ping
+    ignored; `routeId` is kept only if it's the driver's route and it has started (so pings never
+    block deleting a route). After the commit the newest ping
     is published to Redis channel `{prefix}live:{org_id}` and kept per driver in
     `{prefix}live:last:{org_id}`, never replacing a newer position (a Lua script). Redis down
     loses the live update, never the pings.

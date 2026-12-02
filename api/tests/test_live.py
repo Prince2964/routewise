@@ -12,7 +12,7 @@ from app import live
 from tests.apienv import Env, error_code, seed
 from tests.test_driver_actions import at_noon, signed_in
 from tests.test_driver_today import build, driver_of
-from tests.test_tracking_pings import ping
+from tests.test_tracking_pings import ping, started
 
 pytestmark = pytest.mark.integration
 
@@ -51,7 +51,7 @@ def driver(env, people) -> str:
 
 @pytest.fixture
 def route(env, people, driver):
-    return build(env, people.org_id, driver_of(env, people), day=at_noon(env))
+    return started(env, build(env, people.org_id, driver_of(env, people), day=at_noon(env)))
 
 
 def test_snapshot_then_each_new_position(env, people, dispatcher, driver, route) -> None:
@@ -115,7 +115,7 @@ def test_another_org_never_sees_our_vans(env, people, driver, route) -> None:
         send_pings(env, driver, route.route, ping(env))
         # A position of their own arrives; ours never did.
         other_driver = signed_in(env, lambda: env.driver_tokens(other.driver_phone))
-        theirs = build(env, other.org_id, driver_of(env, other), day=at_noon(env))
+        theirs = started(env, build(env, other.org_id, driver_of(env, other), day=at_noon(env)))
         send_pings(env, other_driver, theirs.route, ping(env, lat=19.07, lng=72.87))
         msg = ws.receive_json()
         assert msg["position"]["routeId"] == str(theirs.route)
