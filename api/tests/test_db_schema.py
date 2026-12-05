@@ -14,7 +14,7 @@ ALL_TABLES = {
     "orgs", "users", "depots", "vehicles", "drivers", "addresses", "orders", "plans",
     "routes", "route_stops", "pod", "gps_pings", "refresh_tokens", "import_jobs",
     "import_rows", "import_mappings", "pincodes", "geocode_cache", "geocode_usage",
-    "jobs", "plan_unserved", "plan_events", "driver_actions", "delivery_codes",
+    "jobs", "plan_unserved", "plan_events", "driver_actions", "delivery_codes", "tracking_links",
 }  # fmt: skip
 # Global reference data: no org_id, no RLS, read-only for the app role.
 GLOBAL_TABLES = {"orgs", "pincodes", "geocode_cache"}

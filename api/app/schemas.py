@@ -1058,3 +1058,36 @@ class AnalyticsOut(ApiModel):
     daily: list[AnalyticsDay]  # every day of the range, oldest first
     drivers: list[AnalyticsDriver]  # most planned km first
     failure_reasons: list[FailureReasonCount]  # most frequent first
+
+
+# --------------------------------------------------------------------------- tracking link (#18)
+
+TrackStatus = Literal["scheduled", "on_the_way", "next", "delivered", "failed", "not_delivered"]
+
+
+class TrackWindow(ApiModel):
+    start_s: int
+    end_s: int
+
+
+class TrackVan(ApiModel):
+    location: LatLng
+    time: datetime
+
+
+class TrackView(ApiModel):
+    """GET /v1/track/{token} (public, no login): one customer's delivery. Clock times are
+    seconds since midnight of `date` in `timezone`."""
+
+    org_name: str
+    order_ref: str
+    date: date
+    timezone: str
+    status: TrackStatus
+    stops_before: int | None  # open stops ahead of this one (while it's still to come)
+    eta_s: int | None
+    time_window: TrackWindow | None
+    completed_at: datetime | None  # delivered or failed
+    destination: LatLng | None  # the customer's own pin
+    van: TrackVan | None  # only while this stop is next, and only a recent position
+    expires_at: datetime

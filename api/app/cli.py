@@ -255,10 +255,27 @@ async def _simulate_trip(resources: Any, settings: Any, args: argparse.Namespace
         async def publish(pos: Any) -> None:
             await tracking.publish(resources.redis, settings.redis_key_prefix, trip.org_id, pos)
 
+        async def on_road() -> None:
+            # The customers' tracking links (#18), as the API makes them on a start. A demo
+            # org's texts only ever go to the console sender.
+            from app import tracking_link
+            from app.auth.sms import ConsoleSmsSender
+
+            console = ConsoleSmsSender()
+            await tracking_link.send_route_links(
+                resources.sessions, settings, trip.org_id, trip.route_id, sms=console,
+                demo_sms=console, now=datetime.now(UTC),
+            )  # fmt: skip
+            links = await tracking_link.route_links(
+                resources.sessions, settings, trip.org_id, trip.route_id
+            )
+            for ref, url in links[:3]:
+                print(f"tracking link for {ref}: {url}", flush=True)
+
         played = await simulate.play(
             resources.sessions, publish, trip, speed_kmh=args.speed_kmh, every_s=args.every_s,
             speedup=args.speedup, report=lambda line: print(line, flush=True),
-            max_pings=args.max_pings,
+            max_pings=args.max_pings, on_road=on_road,
         )  # fmt: skip
     except simulate.SimulateError as exc:
         raise CliError(str(exc)) from None

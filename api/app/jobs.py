@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from sqlalchemy import delete, select
 
+from app import tracking_link
 from app.config import Settings
 from app.db.models import ImportJob, ImportRow
 from app.deps import Resources, set_org
@@ -103,6 +104,24 @@ async def send_delivery_codes(ctx: dict[str, Any], *, org_id: str, route_id: str
     )  # fmt: skip
 
 
+async def send_tracking_links(ctx: dict[str, Any], *, org_id: str, route_id: str) -> None:
+    """Text each customer on a route that just started their tracking link (#18)."""
+    resources: Resources = ctx["resources"]
+    await tracking_link.send_route_links(
+        resources.sessions, ctx["settings"], uuid.UUID(org_id), uuid.UUID(route_id),
+        sms=ctx["sms_sender"], demo_sms=ctx["demo_sms_sender"], now=ctx.get("now", utc_now)(),
+    )  # fmt: skip
+
+
+async def notify_next_stop(ctx: dict[str, Any], *, org_id: str, route_id: str) -> None:
+    """A stop was done: tell the route's next customer they're next (#18)."""
+    resources: Resources = ctx["resources"]
+    await tracking_link.notify_next(
+        resources.sessions, ctx["settings"], uuid.UUID(org_id), uuid.UUID(route_id),
+        sms=ctx["sms_sender"], demo_sms=ctx["demo_sms_sender"], now=ctx.get("now", utc_now)(),
+    )  # fmt: skip
+
+
 async def purge_pod_photos(ctx: dict[str, Any]) -> None:
     """Daily (worker cron): delete delivery photos past each org's retention, and stale codes."""
     resources: Resources = ctx["resources"]
@@ -114,6 +133,8 @@ JOBS: dict[str, Callable[..., Awaitable[None]]] = {
     "purge_import": purge_import,
     "optimize_plan": optimize_plan,
     "send_delivery_codes": send_delivery_codes,
+    "send_tracking_links": send_tracking_links,
+    "notify_next_stop": notify_next_stop,
     "purge_pod_photos": purge_pod_photos,
 }
 

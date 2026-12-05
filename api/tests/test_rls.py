@@ -93,6 +93,7 @@ def build_tenant(seed: Seed) -> Tenant:
         "plan_events": seed.plan_event(org, plan),
         "driver_actions": seed.driver_action(org, route),
         "delivery_codes": seed.delivery_code(org, stop),
+        "tracking_links": seed.tracking_link(org, stop),
     }
     assert set(keys) == set(TABLES), "add a row for every tenant table"
     return Tenant(org, keys, email)
@@ -332,7 +333,9 @@ def test_lookups_return_only_ids(app_conn, tenants) -> None:
     a, _ = tenants
     row = app_conn.execute("SELECT * FROM auth_find_user_by_email(%s)", (a.admin_email,))
     assert row.fetchone() == (a.keys["users"], a.org)
-    assert app_conn.execute("SELECT * FROM auth_find_user_by_email('nobody@x.test')").fetchall() == []
+    assert (
+        app_conn.execute("SELECT * FROM auth_find_user_by_email('nobody@x.test')").fetchall() == []
+    )
 
 
 # ------------------------------------------------------------------ TimescaleDB chunks
