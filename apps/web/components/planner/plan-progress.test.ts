@@ -12,6 +12,7 @@ const stop = (id: string) =>
     externalRef: `R-${id}`,
     customerName: `Customer ${id}`,
     status: "pending",
+    arrivedAt: null,
     completedAt: null,
     failureReason: null,
     syncedLate: false,
@@ -28,6 +29,7 @@ const route = (id: string, stops: string[]) =>
     id,
     status: "planned",
     startedAt: null,
+    completedAt: null,
     done: 0,
     notAttempted: 0,
     plannedDistanceM: 1000,
@@ -45,6 +47,7 @@ const PLAN = {
 const delivered: StopProgress = {
   id: "a",
   status: "delivered",
+  arrivedAt: null,
   completedAt: "2026-11-25T05:00:00Z",
   failureReason: null,
   syncedLate: false,
@@ -65,6 +68,7 @@ const PROGRESS: PlanProgress = {
       id: "r-1",
       status: "in_progress",
       startedAt: "2026-11-25T04:30:00Z",
+      completedAt: null,
       done: 1,
       notAttempted: 0,
       stops: [delivered],
@@ -80,6 +84,7 @@ describe("withProgress", () => {
     expect(r1).toMatchObject({
       status: "in_progress",
       startedAt: "2026-11-25T04:30:00Z",
+      completedAt: null,
       done: 1,
       plannedDistanceM: 1000,
     });

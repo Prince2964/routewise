@@ -652,6 +652,7 @@ class RouteStopOut(ApiModel):
     lateness: Lateness | None
     # What the driver did (#71): from the driver app, once the plan is published.
     status: RouteStopStatus = "pending"
+    arrived_at: datetime | None = None  # the driver marked arriving (#86: on time)
     completed_at: datetime | None = None
     failure_reason: FailureReason | None = None
     synced_late: bool = False  # the phone sent it over an hour after it happened
@@ -686,6 +687,7 @@ class PlanRouteOut(ApiModel):
     locked: bool  # edited by hand; "keep my changes" re-optimizes around it
     status: RouteStatus = "planned"
     started_at: datetime | None = None
+    completed_at: datetime | None = None  # the driver ended it (#60)
     done: int = 0  # stops delivered, failed or skipped
     # The route ended before the driver got to these (#60): their orders need replanning.
     not_attempted: int = 0
@@ -696,6 +698,7 @@ class StopProgress(ApiModel):
 
     id: uuid.UUID
     status: RouteStopStatus
+    arrived_at: datetime | None
     completed_at: datetime | None
     failure_reason: FailureReason | None
     synced_late: bool
@@ -710,6 +713,7 @@ class RouteProgress(ApiModel):
     id: uuid.UUID
     status: RouteStatus
     started_at: datetime | None
+    completed_at: datetime | None
     done: int
     not_attempted: int
     stops: list[StopProgress]  # in route order

@@ -345,6 +345,7 @@ export function withProgress(plan: PlanDetail | null, progress: PlanProgress | n
         ...r,
         status: p.status,
         startedAt: p.startedAt,
+        completedAt: p.completedAt,
         done: p.done,
         notAttempted: p.notAttempted,
         stops: r.stops.map((s) => {

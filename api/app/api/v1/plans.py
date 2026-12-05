@@ -309,7 +309,8 @@ async def _progress(s: AsyncSession, plan: Plan) -> PlanProgress:
     for st, synced_late, has_photo, code_status, photo_deleted, cod_collected, note in rows:
         stops.setdefault(st.route_id, []).append(
             StopProgress(
-                id=st.id, status=st.status, completed_at=st.completed_at,
+                id=st.id, status=st.status, arrived_at=st.arrived_at,
+                completed_at=st.completed_at,
                 failure_reason=st.failure_reason, synced_late=bool(synced_late),
                 has_photo=bool(has_photo), code_status=code_status,
                 photo_deleted=bool(photo_deleted), cod_collected_paise=cod_collected, note=note,
@@ -322,7 +323,7 @@ async def _progress(s: AsyncSession, plan: Plan) -> PlanProgress:
         mine = stops.get(r.id, [])
         routes.append(
             RouteProgress(
-                id=r.id, status=r.status, started_at=r.started_at,
+                id=r.id, status=r.status, started_at=r.started_at, completed_at=r.completed_at,
                 done=sum(1 for x in mine if x.status in DONE_STOP_STATUSES),
                 not_attempted=sum(1 for x in mine if x.status == "not_attempted"),
                 stops=mine,
@@ -393,7 +394,7 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 planned_arrival_s=st.planned_arrival_s, planned_departure_s=st.planned_departure_s,
                 time_window_start_s=o.time_window_start_s, time_window_end_s=o.time_window_end_s,
                 demand=o.demand, late_s=late, lateness=_lateness(late, grace),
-                status=st.status, completed_at=st.completed_at,
+                status=st.status, arrived_at=st.arrived_at, completed_at=st.completed_at,
                 failure_reason=st.failure_reason, synced_late=bool(synced_late),
                 has_photo=bool(has_photo), code_status=code_status,
                 photo_deleted=bool(photo_deleted), cod_amount_paise=o.cod_amount_paise,
@@ -427,7 +428,8 @@ async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail
                 load=loads.get(r.id, 0), stops=stops.get(r.id, []), shift_end_s=v.shift_end_s,
                 over_capacity=max(0, loads.get(r.id, 0) - v.capacity),
                 over_shift_s=max(0, (r.planned_end_s or 0) - v.shift_end_s), locked=r.locked,
-                status=r.status, started_at=r.started_at, done=done.get(r.id, 0),
+                status=r.status, started_at=r.started_at, completed_at=r.completed_at,
+                done=done.get(r.id, 0),
                 not_attempted=not_attempted.get(r.id, 0),
             )
         )  # fmt: skip

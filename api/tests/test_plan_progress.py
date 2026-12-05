@@ -48,7 +48,8 @@ def test_progress_matches_the_plan_and_carries_no_customer_details(
     (d,) = detail["routesDetail"]
     assert (r["id"], r["status"], r["done"], r["notAttempted"]) == (d["id"], "in_progress", 1, 0)
     assert r["startedAt"] == d["startedAt"]
-    fields = ["id", "status", "completedAt", "failureReason", "syncedLate", "hasPhoto",
+    assert r["completedAt"] is None and d["completedAt"] is None
+    fields = ["id", "status", "arrivedAt", "completedAt", "failureReason", "syncedLate", "hasPhoto",
               "codeStatus", "photoDeleted", "codCollectedPaise", "note"]  # fmt: skip
     assert [{k: s[k] for k in fields} for s in r["stops"]] == [
         {k: s[k] for k in fields} for s in d["stops"]
@@ -74,6 +75,7 @@ def test_unchanged_progress_is_a_304_and_a_change_gives_a_new_etag(
     assert end(env, driver, started.route).status_code == 200
     ended = get(env, dispatcher, started.plan, changed.headers["etag"]).json()
     assert (ended["routes"][0]["status"], ended["routes"][0]["notAttempted"]) == ("completed", 2)
+    assert ended["routes"][0]["completedAt"] is not None  # #86: vans on the road over the day
 
 
 def test_console_roles_of_this_org_only(env, driver, started, dispatcher) -> None:

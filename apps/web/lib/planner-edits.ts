@@ -80,6 +80,7 @@ export function applyMove(plan: PlanDetail, move: Move): PlanDetail {
       lateS: 0,
       lateness: null,
       status: "pending",
+      arrivedAt: null,
       completedAt: null,
       failureReason: null,
       syncedLate: false,

@@ -90,7 +90,7 @@ export function computeAlerts({
     }
     if (route.status === "planned" || route.status === "in_progress") {
       for (const s of route.stops) {
-        if (!OPEN.has(s.status) || s.timeWindowEndS === null) continue;
+        if (!OPEN.has(s.status) || s.timeWindowEndS == null) continue;
         const closed = istTime(date, s.timeWindowEndS);
         if (now > closed) {
           out.push({

@@ -33,6 +33,7 @@ function stop(id: string, demand = 2): RouteStop {
     lateS: 0,
     lateness: null,
     status: "pending",
+    arrivedAt: null,
     completedAt: null,
     failureReason: null,
     syncedLate: false,
@@ -66,6 +67,7 @@ function route(id: string, orders: string[], capacity = 10): PlanRoute {
     locked: false,
     status: "planned",
     startedAt: null,
+    completedAt: null,
     done: 0,
     notAttempted: 0,
   };

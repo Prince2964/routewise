@@ -390,3 +390,33 @@ describe("Live Ops alerts (#87)", () => {
     expect(screen.queryByTestId("alerts-pill")).toBeNull();
   });
 });
+
+describe("Live Ops KPI ribbon (#86)", () => {
+  it("today's numbers from the plan, with a sparkline each; none without a plan", async () => {
+    const done = (i: number, over: Partial<RouteStop>) =>
+      stop(i, { status: "delivered", completedAt: new Date(NOW - 60 * 60_000).toISOString(), codCollectedPaise: 25_000, ...over });
+    await showLive(
+      plan([
+        route("1", {
+          status: "in_progress",
+          startedAt: new Date(NOW - 3 * 3600_000).toISOString(),
+          stops: [done(1, {}), done(2, { status: "failed", codCollectedPaise: null }), stop(3, { codAmountPaise: 10_000 }), stop(4)],
+        }),
+        route("2"),
+      ]),
+    );
+    const ribbon = screen.getByTestId("kpi-ribbon");
+    expect(within(ribbon).getByTestId("kpi-delivered")).toHaveTextContent("Delivered1of 8 stops");
+    expect(within(ribbon).getByTestId("kpi-failed")).toHaveTextContent("Failed113% of stops");
+    expect(within(ribbon).getByTestId("kpi-on-time")).toHaveTextContent("On time—no windowed stop yet");
+    expect(within(ribbon).getByTestId("kpi-vans")).toHaveTextContent("Vans out1of 2 on the road");
+    expect(within(ribbon).getByTestId("kpi-cash")).toHaveTextContent("Cash collected₹250of ₹100 due");
+    expect(within(ribbon).getAllByTestId("sparkline")).toHaveLength(5);
+    for (const c of within(ribbon).getAllByTestId("kpi-caption")) expect(c.parentElement).toHaveClass("whitespace-nowrap");
+  });
+
+  it("no plan: no ribbon", async () => {
+    await showLive(null);
+    expect(screen.queryByTestId("kpi-ribbon")).toBeNull();
+  });
+});

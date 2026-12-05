@@ -657,6 +657,8 @@ export type RouteStop = {
   lateness: Lateness | null;
   /** What the driver did (#71), once the plan is published. */
   status: RouteStopStatus;
+  /** The driver marked arriving (on time counts from here, else from completedAt). */
+  arrivedAt: string | null;
   completedAt: string | null;
   failureReason: FailureReason | null;
   /** The phone sent it over an hour after it happened. */
@@ -699,6 +701,8 @@ export type PlanRoute = {
   locked: boolean;
   status: RouteStatus;
   startedAt: string | null;
+  /** The driver ended it (#60). */
+  completedAt: string | null;
   /** Stops delivered, failed or skipped. */
   done: number;
   /** The route ended before the driver got to these (#60): their orders need replanning. */
@@ -710,6 +714,7 @@ export type StopProgress = Pick<
   RouteStop,
   | "id"
   | "status"
+  | "arrivedAt"
   | "completedAt"
   | "failureReason"
   | "syncedLate"
@@ -720,7 +725,7 @@ export type StopProgress = Pick<
   | "note"
 >;
 
-export type RouteProgress = Pick<PlanRoute, "id" | "status" | "startedAt" | "done" | "notAttempted"> & {
+export type RouteProgress = Pick<PlanRoute, "id" | "status" | "startedAt" | "completedAt" | "done" | "notAttempted"> & {
   stops: StopProgress[];
 };
 

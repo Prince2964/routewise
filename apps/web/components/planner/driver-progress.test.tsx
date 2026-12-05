@@ -33,6 +33,7 @@ function stop(i: number, over: Partial<RouteStop> = {}): RouteStop {
     lateS: 0,
     lateness: null,
     status: "pending",
+    arrivedAt: null,
     completedAt: null,
     failureReason: null,
     syncedLate: false,
@@ -66,6 +67,7 @@ function route(id: string, over: Partial<PlanRoute> = {}): PlanRoute {
     locked: false,
     status: "planned",
     startedAt: null,
+    completedAt: null,
     done: 0,
     notAttempted: 0,
     ...over,
@@ -101,6 +103,7 @@ function plan(routes: PlanRoute[], over: Partial<PlanDetail> = {}): PlanDetail {
 const suresh = route("1002", {
   status: "in_progress",
   startedAt: "2026-11-22T03:30:00Z",
+  completedAt: null,
   done: 2,
   stops: Array.from({ length: 19 }, (_, i) =>
     i === 0
