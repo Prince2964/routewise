@@ -84,6 +84,8 @@ DRIVER_ACTION_KINDS = ("start_route", "complete_stop", "complete_route")
 CODE_STATUSES = ("verified", "unverified", "not_sent")
 # What happened to a plan, and who did it (#14). Edits and undos also drive undo.
 PLAN_EVENT_KINDS = ("edit", "undo", "optimize", "publish", "unpublish", "driver_change")
+# #80: what a dispatcher did with an order its route didn't deliver.
+ORDER_EVENT_KINDS = ("replanned", "cancelled")
 
 E164 = r"^\+[1-9][0-9]{7,14}$"
 PINCODE = r"^[1-9][0-9]{5}$"
@@ -666,6 +668,32 @@ class PlanEvent(IdMixin, TenantMixin, Base):
         Index("ix_plan_events_org_id_plan_id_version", "org_id", "plan_id", "version"),
         Index("ix_plan_events_plan_id", "plan_id"),
         Index("ix_plan_events_user_id", "user_id"),
+    )
+
+
+class OrderEvent(IdMixin, TenantMixin, Base):
+    """Who moved or cancelled an order that needed replanning, and when (#80). IDs, dates and
+    statuses only, never personal data."""
+
+    __tablename__ = "order_events"
+
+    order_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    kind: Mapped[str] = mapped_column(Text)
+    from_status: Mapped[str] = mapped_column(Text)
+    from_date: Mapped[date] = mapped_column(Date)
+    to_date: Mapped[date | None] = mapped_column(Date)  # replanned only
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), sort_order=100
+    )
+
+    __table_args__ = (
+        same_org_fk("order_id", "orders", ondelete="CASCADE"),
+        same_org_fk("user_id", "users", ondelete="SET NULL (user_id)"),
+        one_of("kind", ORDER_EVENT_KINDS),
+        Index("ix_order_events_org_id_order_id", "org_id", "order_id"),
+        Index("ix_order_events_order_id", "order_id"),
+        Index("ix_order_events_user_id", "user_id"),
     )
 
 

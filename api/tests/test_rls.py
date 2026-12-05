@@ -91,6 +91,7 @@ def build_tenant(seed: Seed) -> Tenant:
         "jobs": seed.job(org, plan),
         "plan_unserved": seed.plan_unserved(org, plan, order),
         "plan_events": seed.plan_event(org, plan),
+        "order_events": seed.order_event(org, order),
         "driver_actions": seed.driver_action(org, route),
         "delivery_codes": seed.delivery_code(org, stop),
         "tracking_links": seed.tracking_link(org, stop),

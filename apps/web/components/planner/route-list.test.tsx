@@ -117,8 +117,10 @@ describe("RouteList driver progress (#60)", () => {
         />
       </DndContext>,
     );
-    const row = screen.getByTestId("route-row-1");
-    expect(within(row).getByTestId("route-not-attempted")).toHaveTextContent("2 not attempted");
-    expect(within(screen.getByTestId("route-row-2")).queryByTestId("route-not-attempted")).toBeNull();
+    const link = within(screen.getByTestId("route-item-1")).getByTestId("route-not-attempted");
+    expect(link).toHaveTextContent("2 not attempted · Replan");
+    // #80: to those orders on the Orders page.
+    expect(link).toHaveAttribute("href", "/orders?tab=needs_replanning&fromRoute=r-1");
+    expect(within(screen.getByTestId("route-item-2")).queryByTestId("route-not-attempted")).toBeNull();
   });
 });

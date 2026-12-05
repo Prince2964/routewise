@@ -245,6 +245,12 @@ Guidance for Claude Code when working in this repo.
     `notAttempted` per route. An outcome that syncs after the end is still recorded.
     `/v1/driver/today` keeps returning an ended route without the customers' details (name,
     phone, address, landmark, pincode, location, notes).
+  - **Replanning (#80):** `app/orders/replan.py`. The Orders tab `needs_replanning` lists
+    `carried_over` orders of any date (each with `carriedOverFrom`: the route that left it);
+    `?fromRoute=` filters to one route's (the planner's "n not attempted" links there).
+    `POST /v1/orders/replan` (date >= today, org time zone: `pending`, no plan, that day's plan
+    picks them up) and `POST /v1/orders/cancel` take carried-over or failed orders, all or
+    nothing (409 `orders_changed`), and write `order_events` (who, when; IDs only).
   - **Customer code (#16):** `app/driver/codes.py`. Starting a route queues `send_delivery_codes`
     (after the commit): a 4-digit code per stop with a customer phone, texted with
     `SmsSender.send_delivery_code`. `delivery_codes` stores only an HMAC; the code is never in a

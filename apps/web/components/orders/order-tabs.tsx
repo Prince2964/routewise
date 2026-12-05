@@ -9,6 +9,13 @@ const TABS: { key: OrderTab; label: string; count: keyof OrderList["counts"]; to
   { key: "unassigned", label: "Unassigned", count: "unassigned" },
   { key: "delivered", label: "Delivered", count: "delivered" },
   { key: "failed", label: "Failed", count: "failed", tone: "bg-status-failed-bg text-status-failed" },
+  // #80: orders a route left undelivered, of any date.
+  {
+    key: "needs_replanning",
+    label: "Needs replanning",
+    count: "needsReplanning",
+    tone: "bg-status-delayed-bg text-status-delayed",
+  },
 ];
 
 export function OrderTabs({

@@ -183,6 +183,13 @@ class Seed:
             org, route,
         )  # fmt: skip
 
+    def order_event(self, org: uuid.UUID, order: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO order_events (org_id, order_id, kind, from_status, from_date) "
+            "VALUES (%s, %s, 'cancelled', 'carried_over', current_date) RETURNING id",
+            org, order,
+        )  # fmt: skip
+
     def plan_event(self, org: uuid.UUID, plan: uuid.UUID) -> uuid.UUID:
         return self.one(
             "INSERT INTO plan_events (org_id, plan_id, kind, version) "

@@ -375,18 +375,53 @@ export type Order = {
   planId: string | null;
   notes: string | null;
   createdAt: string;
+  /** Carried-over and failed orders only: the route that left them undelivered (#80). */
+  carriedOverFrom?: CarriedOverFrom | null;
 };
 
-export type OrderTab = "all" | "needs_review" | "unassigned" | "delivered" | "failed";
+/** Where a carried-over or failed order was left (#80). */
+export type CarriedOverFrom = {
+  /** YYYY-MM-DD: the plan's day */
+  date: string;
+  planId: string;
+  routeId: string;
+  /** Registration number, or the vehicle's name */
+  vehicle: string | null;
+  driver: string | null;
+  stopStatus: "not_attempted" | "failed";
+};
 
-/** GET /v1/orders?date=&tab=&q=&page=&pageSize= */
+export type OrderTab =
+  | "all"
+  | "needs_review"
+  | "unassigned"
+  | "delivered"
+  | "failed"
+  /** Carried-over orders (#80), of any date */
+  | "needs_replanning";
+
+/** GET /v1/orders?date=&tab=&q=&fromRoute=&page=&pageSize= */
 export type OrderList = {
   items: Order[];
   total: number;
   page: number;
   pageSize: number;
-  counts: { all: number; needsReview: number; unassigned: number; delivered: number; failed: number };
+  counts: {
+    all: number;
+    needsReview: number;
+    unassigned: number;
+    delivered: number;
+    failed: number;
+    /** Every carried-over order, whatever the date */
+    needsReplanning: number;
+  };
 };
+
+/** POST /v1/orders/replan (#80): carried-over or failed orders to a date (today or later). */
+export type OrdersReplanRequest = { orderIds: string[]; deliveryDate: string };
+/** POST /v1/orders/cancel (#80) */
+export type OrdersCancelRequest = { orderIds: string[] };
+export type OrdersChanged = { updated: number };
 
 export type ImportStatus =
   | "staged"

@@ -267,6 +267,7 @@ function RouteRow({
         </span>
         {published ? <ProgressLine route={route} /> : null}
       </button>
+      {published ? <NotAttemptedLink route={route} /> : null}
       {driverMenu ? <span className="absolute top-0.5 right-0.5">{driverMenu}</span> : null}
     </li>
   );
@@ -278,6 +279,23 @@ const PROGRESS_STYLE = {
   done: "bg-status-on-time-bg text-status-on-time",
 } as const;
 
+/** "2 not attempted": a link to those orders on the Orders page, to replan them (#80). Outside
+ * the row's button (a link can't sit inside one). */
+function NotAttemptedLink({ route }: { route: NumberedRoute["route"] }) {
+  const p = routeProgress(route);
+  if (!p.notAttempted) return null;
+  return (
+    <Link
+      href={`/orders?tab=needs_replanning&fromRoute=${route.id}`}
+      className="mx-3 mb-2 inline-flex rounded-full bg-status-delayed-bg px-2 py-0.5 text-xs font-semibold text-status-delayed underline-offset-2 hover:underline"
+      title="The route ended before the driver got to these stops: replan their orders"
+      data-testid="route-not-attempted"
+    >
+      {p.notAttempted} · Replan
+    </Link>
+  );
+}
+
 /** "On the road · 2 of 19 done" (failed stops count as done). */
 function ProgressLine({ route }: { route: NumberedRoute["route"] }) {
   const p = routeProgress(route);
@@ -285,15 +303,6 @@ function ProgressLine({ route }: { route: NumberedRoute["route"] }) {
     <span className="mt-1.5 flex items-center gap-2 text-xs" data-testid="route-progress">
       <span className={cn("rounded-full px-2 py-0.5 font-semibold", PROGRESS_STYLE[p.state])}>{p.label}</span>
       {p.state !== "not_started" ? <span className="tabular-nums text-muted-foreground">{p.text}</span> : null}
-      {p.notAttempted ? (
-        <span
-          className="rounded-full bg-status-delayed-bg px-2 py-0.5 font-semibold text-status-delayed"
-          title="The route ended before the driver got to these stops: their orders need replanning"
-          data-testid="route-not-attempted"
-        >
-          {p.notAttempted}
-        </span>
-      ) : null}
     </span>
   );
 }
