@@ -6,12 +6,14 @@ import { Truck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
+import { AlertsPanel, AlertsPill } from "@/components/live/alerts-panel";
 import { type LiveDeps, type LiveStatus, useLivePositions } from "@/components/live/use-live-positions";
 import { pollProgress } from "@/components/planner/plan-progress";
 import { PlannerMap, type VanMarker } from "@/components/planner/planner-map";
 import { useProgressRefresh } from "@/components/planner/use-progress-refresh";
 import { FloatingPanel } from "@/components/rw/floating-panel";
 import { Button } from "@/components/ui/button";
+import { computeAlerts } from "@/lib/alerts";
 import { formatDay, plural } from "@/lib/format";
 import { isStale, lastSeen } from "@/lib/live";
 import { type NumberedRoute, numberRoutes, routeProgress, withProgress } from "@/lib/planner";
@@ -105,13 +107,30 @@ export function LiveOps({
     return p ? [p.location] : [];
   });
   const [focus, setFocus] = useState<{ points: LatLng[] } | null>(null);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const alerts = useMemo(
+    () =>
+      computeAlerts({
+        routes,
+        positionOf: (route) => positionFor(route, positions),
+        depot: depot.location,
+        date,
+        now,
+      }).filter((a) => !dismissed.has(a.id)),
+    [routes, positions, depot.location, date, now, dismissed],
+  );
 
-  /** A row: select its route and fly to its van; again: unselect. */
-  const pickRoute = (route: NumberedRoute["route"]) => {
-    if (selectedId === route.id) return setSelectedId(null);
+  /** Select a route and fly to its van. */
+  const showRoute = (route: NumberedRoute["route"]) => {
     setSelectedId(route.id);
     const p = positionFor(route, positions);
     if (p) setFocus({ points: [p.location] });
+  };
+  /** A row: select its route and fly to its van; again: unselect. */
+  const pickRoute = (route: NumberedRoute["route"]) => {
+    if (selectedId === route.id) return setSelectedId(null);
+    showRoute(route);
   };
 
   return (
@@ -156,7 +175,21 @@ export function LiveOps({
             <Truck aria-hidden />
             Show all vans
           </Button>
+          {plan ? <AlertsPill count={alerts.length} open={alertsOpen} onToggle={() => setAlertsOpen((o) => !o)} /> : null}
         </FloatingPanel>
+
+        {plan ? (
+          <AlertsPanel
+            alerts={alerts}
+            now={now}
+            open={alertsOpen}
+            onPick={(a) => {
+              const r = routes.find(({ route }) => route.id === a.routeId);
+              if (r) showRoute(r.route);
+            }}
+            onDismiss={(a) => setDismissed((d) => new Set(d).add(a.id))}
+          />
+        ) : null}
 
         <FloatingPanel
           data-map-avoid="left"

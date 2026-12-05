@@ -923,6 +923,8 @@ export type LivePosition = {
   speedMps: number | null;
   headingDeg: number | null;
   batteryPct: number | null;
+  /** Since when the van has been within 100 m of here (#87, "long idle"). */
+  stillSince?: string | null;
 };
 
 /**

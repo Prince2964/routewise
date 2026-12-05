@@ -115,9 +115,27 @@ def test_a_batch_is_stored_with_the_driver_route_and_van(env, people, driver, ro
     assert pos == {
         "driverId": str(me), "routeId": str(route.route), "vehicleId": str(van),
         "time": pos["time"], "location": {"lat": 28.55, "lng": 77.27}, "accuracyM": 8.5,
-        "speedMps": 6.2, "headingDeg": 90.0, "batteryPct": 71,
+        "speedMps": 6.2, "headingDeg": 90.0, "batteryPct": 71, "stillSince": pos["stillSince"],
     }  # fmt: skip
+    # Back where it was 20 s ago, but it was 1 km away 10 s ago: still since this ping.
+    assert datetime.fromisoformat(pos["stillSince"]) == datetime.fromisoformat(pos["time"])
     assert datetime.fromisoformat(pos["time"]) == env.clock()
+
+
+def test_still_since_is_when_the_van_last_moved_away(env, driver, route, live) -> None:
+    """#87 (long idle): since when every ping has been within 100 m of the newest."""
+    near = 28.55 + 0.0005  # ~55 m north
+    send(env, driver, [ping(env, -40 * 60, lat=28.60),  # far away 40 min ago
+                       ping(env, -30 * 60), ping(env, -20 * 60, lat=near),
+                       ping(env, -10 * 60, lat=28.60, accuracyM=500.0),  # a bad fix: ignored
+                       ping(env)])  # fmt: skip
+    (pos,) = messages(live)
+    assert datetime.fromisoformat(pos["stillSince"]) == env.clock() - timedelta(minutes=30)
+
+    env.clock.advance(60)  # moves 1 km: still since now
+    send(env, driver, [ping(env, lat=28.56)])
+    (pos,) = messages(live)
+    assert datetime.fromisoformat(pos["stillSince"]) == env.clock()
 
 
 def test_a_resend_is_ignored_and_not_published_again(env, driver, route, live) -> None:

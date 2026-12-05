@@ -9,7 +9,9 @@ another org can't guess one to collide with.
 
 After the commit, the newest ping of a batch is published to Redis on the org's channel
 (`channel()`) and kept in the org's last-position hash (`last_key()`, one field per driver) for
-a console that connects later (the WebSocket). A position never replaces a newer one: an
+a console that connects later (the WebSocket). Each position says since when the van has been
+within `STILL_RADIUS_M` of it (`still_since`, from the driver's pings of the last
+`STILL_LOOKBACK`), for Live Ops' "long idle" alert (#87). A position never replaces a newer one: an
 offline phone sending yesterday's backlog doesn't move its van back. Redis being down never
 loses pings; the live map just misses them.
 """
@@ -23,7 +25,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +38,10 @@ MAX_AGE_S = 48 * 3600
 LAST_POSITION_TTL_S = 2 * 24 * 3600
 
 UTC = ZoneInfo("UTC")
+# "Still" (#87): every ping since then within this distance of the newest one. Pings less
+# accurate than that don't count as having moved (GPS drift indoors).
+STILL_RADIUS_M = 100
+STILL_LOOKBACK = timedelta(hours=2)
 
 
 def channel(prefix: str, org_id: uuid.UUID) -> str:
@@ -124,11 +130,37 @@ async def ingest(
             driver_id=driver_id, route_id=route_id, vehicle_id=vehicle_id, time=t,
             location=LatLng(lat=p.lat, lng=p.lng), accuracy_m=p.accuracy_m,
             speed_mps=p.speed_mps, heading_deg=p.heading_deg, battery_pct=p.battery_pct,
+            still_since=await still_since(s, org_id, driver_id, t, p.lat, p.lng),
         )  # fmt: skip
     accepted = PingsAccepted(
         received=len(body.pings), stored=stored, duplicates=len(usable) - stored, ignored=ignored
     )
     return Ingested(accepted, latest)
+
+
+async def still_since(
+    s: AsyncSession, org_id: uuid.UUID, driver_id: uuid.UUID, t: datetime, lat: float, lng: float
+) -> datetime:
+    """Since when the driver's pings (of the last `STILL_LOOKBACK`) have all been within
+    `STILL_RADIUS_M` of (lat, lng), the position at `t`."""
+    here = func.ST_GeogFromText(f"SRID=4326;POINT({lng} {lat})")
+    window = (
+        GpsPing.org_id == org_id,
+        GpsPing.driver_id == driver_id,
+        GpsPing.time > t - STILL_LOOKBACK,
+        GpsPing.time <= t,
+    )
+    moved = await s.scalar(
+        select(func.max(GpsPing.time)).where(
+            *window,
+            func.coalesce(GpsPing.accuracy_m, 0) <= STILL_RADIUS_M,
+            ~func.ST_DWithin(GpsPing.location, here, STILL_RADIUS_M),
+        )
+    )
+    since = await s.scalar(
+        select(func.min(GpsPing.time)).where(*window, *([GpsPing.time > moved] if moved else []))
+    )
+    return since or t
 
 
 # Replace the driver's last position only with a newer one, then publish it. One script, so two

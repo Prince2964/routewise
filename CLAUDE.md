@@ -44,6 +44,12 @@ Guidance for Claude Code when working in this repo.
     `app/api/track/[token]` every 30 s until the delivery is final. `referrer: no-referrer` and
     `noindex` keep the token out of tile requests and search engines.
   - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
+  - **Live Ops alerts (#87):** rules in `lib/alerts.ts` (pure, recomputed every 15 s and on
+    each position, so alerts clear on their own): no signal (> 5 min, route in progress), long
+    idle (> 15 min within 100 m, from the position's `stillSince`, not within 150 m of a stop or
+    the depot), missed window (open stop past its window end, IST). `components/live/alerts-panel.tsx`:
+    the panel (always at >= 1280px) and the tablet pill; click selects the van, × dismisses
+    (until the next episode: ids carry the start time). Component tests run axe (`axe-core`).
   - **Analytics (#19):** `app/(app)/(content)/analytics/`, maths and CSV in `lib/analytics.ts`,
     charts in `components/analytics/` (hand-drawn SVG: one axis, gaps for missing days, hover and
     arrow-key tooltip, an sr-only table). Chart colours are `CHART` tokens (`stroke-chart-1/2`).
@@ -282,7 +288,8 @@ Guidance for Claude Code when working in this repo.
     ignored; `routeId` is kept only if it's the driver's route and it has started (so pings never
     block deleting a route). After the commit the newest ping
     is published to Redis channel `{prefix}live:{org_id}` and kept per driver in
-    `{prefix}live:last:{org_id}`, never replacing a newer position (a Lua script). Redis down
+    `{prefix}live:last:{org_id}`, never replacing a newer position (a Lua script). Each position carries `stillSince` (#87: since when every ping of the last 2 h
+    has been within 100 m of it, `tracking.still_since`). Redis down
     loses the live update, never the pings.
   - **Live map WebSocket (#17):** read [docs/adr/0003-live-websocket-auth.md](docs/adr/0003-live-websocket-auth.md).
     `app/live.py` + `app/api/v1/live.py`: `POST /v1/live/tickets` (console) gives a single-use
