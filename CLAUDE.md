@@ -40,6 +40,11 @@ Guidance for Claude Code when working in this repo.
     depot (`?depot=`, set by the top-right select and carried by the dock) live in the URL. The
     edit card sits beside the table and becomes a sheet below 1024px (`components/fleet/`).
   - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
+  - **Analytics (#19):** `app/(app)/(content)/analytics/`, maths and CSV in `lib/analytics.ts`,
+    charts in `components/analytics/` (hand-drawn SVG: one axis, gaps for missing days, hover and
+    arrow-key tooltip, an sr-only table). Chart colours are `CHART` tokens (`stroke-chart-1/2`).
+    `?range=7|30|90&driver=&vehicle=` in the URL; CSV via `app/api/analytics/export`. Pass only
+    data (no functions) from server to client chart components.
   - **Maps:** load MapLibre with `loadMapLibre()` (`lib/maplibre.ts`; it points MapLibre at the
     worker file the bundler emits). Size the map container with `size-full` (MapLibre's CSS
     makes it `position: relative`). Add data layers below the style's first symbol layer so
@@ -202,6 +207,11 @@ Guidance for Claude Code when working in this repo.
       polylines (precision 6, `app/plans/polyline.py`). `savings` (% and ₹ via the org's
       `cost_per_km_paise`, extra stops served, vans saved) is `None` only when the plan served
       fewer stops than the baseline.
+  - **Analytics (#19):** `app/analytics.py` + `GET /v1/analytics?start=&end=` (console). Routes of
+    published plans by plan date; actual km from `gps_pings` legs (>= 50 m, <= 50 m/s, accuracy
+    <= 100 m) compared with the planned km of the *tracked* routes; on time = arrived by window
+    end + `late_grace_minutes`; km saved reuses the planner's `savings()` (per plan, so `null`
+    when filtering by driver or vehicle).
   - **Driver app API (#15):** `app/api/v1/driver.py`, under `/v1/driver/` (driver role).
     `GET /v1/driver/today` follows the contract in Publish above and sends an ETag (the app
     sends `If-None-Match`; unchanged gives 304). Never put the customer's delivery code (#16)

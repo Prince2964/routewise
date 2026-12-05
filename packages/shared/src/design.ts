@@ -71,6 +71,13 @@ export const BRAND = {
   accent: "#0D9488",
 } as const;
 
+/**
+ * Chart series (#19), for two series side by side (planned vs actual): teal and violet pass the
+ * colour-blind and normal-vision separation checks (dataviz validator); the second series is
+ * also dashed, so identity never rests on colour alone.
+ */
+export const CHART = { series1: "#0D9488", series2: "#7C3AED", grid: "#E7E5E4" } as const;
+
 export const TEXT = { primary: "#1C1917", secondary: "#57534E" } as const;
 
 export const MAP = { land: "#F4F1EC", road: "#FFFFFF", water: "#D6E4EA" } as const;
