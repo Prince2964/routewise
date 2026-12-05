@@ -19,6 +19,8 @@
     python -m app.cli storage-bootstrap            (create the photo bucket; dev and CI)
     python -m app.cli set-photo-retention --org acme --days 90
     python -m app.cli purge-pod-photos [--as-of 2027-03-01T00:00+05:30]
+    python -m app.cli set-gps-retention --org acme --days 90
+    python -m app.cli purge-gps [--as-of 2027-03-01T00:00+05:30]
 
 Passwords are prompted for (or read from stdin with --password-stdin). Drivers log in by OTP
 and get no password; creating a driver user also creates their driver profile.
@@ -304,6 +306,8 @@ async def _run(args: argparse.Namespace) -> str:
         except BootstrapError as exc:
             raise CliError(str(exc)) from None
         return "\n".join(f"ok: {line}" for line in lines)
+    if args.command == "purge-gps":
+        return await _purge_gps(settings, args)
     if args.command == "purge-pod-photos":
         # As the app role, like the worker's daily run: RLS applies per org.
         return await _purge_pod_photos(settings, args)
@@ -346,6 +350,14 @@ async def _run(args: argparse.Namespace) -> str:
                     raise CliError(f"no org with slug {args.org!r}")
                 org.pod_photo_retention_days = args.days
                 return f"{org.slug}: delivery photos kept {args.days} days"
+            if args.command == "set-gps-retention":
+                if not 1 <= args.days <= 3650:
+                    raise CliError("--days must be between 1 and 3650")
+                org = await session.scalar(select(Org).where(Org.slug == args.org))
+                if org is None:
+                    raise CliError(f"no org with slug {args.org!r}")
+                org.gps_retention_days = args.days
+                return f"{org.slug}: GPS history kept {args.days} days"
             if args.command == "set-cost-per-van-day":
                 if args.rupees < 0 or args.rupees > 100_000:
                     raise CliError("--rupees must be between 0 and 100000")
@@ -523,7 +535,34 @@ def _parser() -> argparse.ArgumentParser:
         "--as-of", type=datetime.fromisoformat, default=None, metavar="ISO_TIME",
         help="act as if it were this time (to test retention), e.g. 2027-03-01T00:00+05:30",
     )  # fmt: skip
+    gkeep = sub.add_parser(
+        "set-gps-retention", help="how many days the org's GPS history is kept (90)"
+    )
+    gkeep.add_argument("--org", required=True, help="org slug")
+    gkeep.add_argument("--days", required=True, type=int)
+    gpurge = sub.add_parser(
+        "purge-gps",
+        help="delete GPS pings past their org's retention now (the worker does it daily)",
+    )
+    gpurge.add_argument(
+        "--as-of", type=datetime.fromisoformat, default=None, metavar="ISO_TIME",
+        help="act as if it were this time (to test retention), e.g. 2027-03-01T00:00+05:30",
+    )  # fmt: skip
     return p
+
+
+async def _purge_gps(settings: Settings, args: argparse.Namespace) -> str:
+    from app.gps_retention import purge_expired
+
+    as_of = args.as_of or datetime.now(UTC)
+    if as_of.tzinfo is None:
+        raise CliError("--as-of needs a timezone, e.g. 2027-03-01T00:00+05:30")
+    resources = create_resources(settings)
+    try:
+        done = await purge_expired(resources.sessions, now=as_of)
+    finally:
+        await resources.aclose()
+    return f"as of {as_of.isoformat()}: deleted {done.pings} GPS pings in {done.orgs} orgs"
 
 
 async def _purge_pod_photos(settings: Settings, args: argparse.Namespace) -> str:

@@ -14,6 +14,7 @@ from app.api.v1 import (
     live,
     me,
     orders,
+    org,
     plans,
     track,
     tracking,
@@ -32,6 +33,7 @@ ROUTERS: list[APIRouter] = [
     live.router,
     analytics.router,
     track.router,
+    org.router,
 ]
 
 
