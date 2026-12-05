@@ -3,7 +3,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 
 import { MAP, routeStyle, STATUS, type LatLng, type UnservedOrder } from "@routewise/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { MAP_STYLE } from "@/components/orders/pin-map";
 import { GLIDE_MS, glide } from "@/lib/live";
@@ -164,6 +164,7 @@ export function PlannerMap({
   unserved,
   onSelect,
   vans,
+  focus,
 }: {
   routes: NumberedRoute[];
   selectedId: string | null;
@@ -172,6 +173,11 @@ export function PlannerMap({
   onSelect: (routeId: string) => void;
   /** Live Ops: the vans, gliding to each new position. */
   vans?: VanMarker[];
+  /**
+   * Live Ops: show these points (one: fly to it; more: fit them all). Each new object is a new
+   * request, so asking for the same van twice flies there again.
+   */
+  focus?: { points: LatLng[] } | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LMap | null>(null);
@@ -457,22 +463,47 @@ export function PlannerMap({
     box.current?.setAttribute("data-vans", String(have.size));
   }, [ready, vans]);
 
-  // Fit the view: the selected route, else everything; beside the panels.
-  useEffect(() => {
-    const map = mapRef.current;
-    const maplibre = libRef.current;
-    if (!ready || !map || !maplibre || !box.current) return;
+  // Fit the view: the selected route, else everything; beside the panels. Only when those points
+  // change: a stop's new status (progress polls) must not pull the view away from where the
+  // dispatcher is looking.
+  const fitPoints = useMemo(() => {
     const sel = routes.find((r) => r.route.id === selectedId);
     const pts: LatLng[] = [depot.location];
     for (const { route } of sel ? [sel] : routes) {
       for (const s of route.stops) if (s.location) pts.push(s.location);
     }
     if (!sel) for (const u of unserved) if (u.location) pts.push(u.location);
-    if (pts.length < 2) return;
+    return pts;
+  }, [routes, selectedId, depot, unserved]);
+  const fitKey = `${selectedId}|${fitPoints.map((p) => `${p.lat},${p.lng}`).join(";")}`;
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibre = libRef.current;
+    if (!ready || !map || !maplibre || !box.current) return;
+    if (fitPoints.length < 2) return;
     const bounds = new maplibre.LngLatBounds();
-    for (const p of pts) bounds.extend([p.lng, p.lat]);
+    for (const p of fitPoints) bounds.extend([p.lng, p.lat]);
     map.fitBounds(bounds, { padding: panelPadding(box.current), maxZoom: 14, duration: 400 });
-  }, [ready, routes, selectedId, depot, unserved]);
+    // fitPoints is read through fitKey: same points, no refit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, fitKey]);
+
+  // A focus request (Live Ops): after the fit above, so it wins when both change together.
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibre = libRef.current;
+    if (!ready || !map || !maplibre || !box.current || !focus?.points.length) return;
+    const padding = panelPadding(box.current);
+    if (focus.points.length === 1) {
+      const [p] = focus.points;
+      map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 14), padding, duration: 800 });
+    } else {
+      const bounds = new maplibre.LngLatBounds();
+      for (const p of focus.points) bounds.extend([p.lng, p.lat]);
+      map.fitBounds(bounds, { padding, maxZoom: 14, duration: 800 });
+    }
+    box.current.setAttribute("data-focus", String(focus.points.length));
+  }, [ready, focus]);
 
   return (
     <>
