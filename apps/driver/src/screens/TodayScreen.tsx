@@ -135,7 +135,20 @@ function Withdrawn() {
 /** The route is in progress but the phone can't share its location (#17). */
 function LocationOff() {
   const { t } = useTranslation();
-  if (useTrackingProblem() !== "location") return null;
+  const problem = useTrackingProblem();
+  if (problem === "update") {
+    // This build has no location service: nothing in Settings helps, only a newer app.
+    return (
+      <View style={[styles.banner, styles.warning]} testID="location-update" accessibilityRole="alert">
+        <View style={styles.bannerTitleRow}>
+          <Ionicons name="location" size={22} color={colors.warning} />
+          <Text style={[styles.bannerTitle, { color: colors.warning }]}>{t("tracking.updateTitle")}</Text>
+        </View>
+        <Text style={styles.bannerBody}>{t("tracking.updateBody")}</Text>
+      </View>
+    );
+  }
+  if (problem !== "location") return null;
   return (
     <View style={[styles.banner, styles.warning]} testID="location-off" accessibilityRole="alert">
       <View style={styles.bannerTitleRow}>

@@ -203,6 +203,9 @@ but its notification is hidden).
   parked or under 20% battery, every 2 minutes under 10%). "One a minute" means the first fix
   at least 60 s after the last ping; with the screen off Android delivers fixes 10 to 20 s
   apart, so parked gaps on a phone are 60 to 80 s.
+- `src/tracking/native.ts`: whether this build has the native modules (location, task manager,
+  battery). A build from before #95 doesn't: the app runs without sharing and the Today screen
+  says "Update the app to share location" (loading them there crashed the app at startup).
 - `src/tracking/buffer.ts`: pings in SQLite (a day at most), sent oldest first in batches of 500.
 - `src/tracking/tracker.ts`: the service and sending (from the location callback in the
   background, where JS timers don't run; every 10 s while the app is open).

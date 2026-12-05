@@ -243,6 +243,8 @@
     "notificationBody": "Your dispatcher can see where your van is until you end today's route.",
     "offTitle": "Your location isn't being shared",
     "offBody": "Your dispatcher can't see where your van is. Allow location for RouteWise (\"While using the app\") and keep location turned on.",
-    "openSettings": "Open settings"
+    "openSettings": "Open settings",
+    "updateTitle": "Update the app to share location",
+    "updateBody": "This version of RouteWise can't share your location. Your deliveries still work; install the latest version so your dispatcher can see your van."
   }
 }
