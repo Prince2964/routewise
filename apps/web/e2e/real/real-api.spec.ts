@@ -18,6 +18,8 @@ test("org admin signs in, sees the org name, and logs out", async ({ page }) => 
 
   await expect(page).toHaveURL(/\/live-ops$/);
   await expect(page.getByTestId("org-name")).toHaveText(ORG_NAME!);
+  // Live Ops (#17): a ticket from our route handler, then the API's WebSocket (Origin checked).
+  await expect(page.getByTestId("live-status")).toHaveText("Live", { timeout: 15_000 });
 
   await page.getByTestId("user-menu").click();
   await page.getByRole("menuitem", { name: "Log out" }).click();

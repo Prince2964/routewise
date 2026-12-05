@@ -6,6 +6,7 @@ import { MAP, routeStyle, STATUS, type LatLng, type UnservedOrder } from "@route
 import { useEffect, useRef, useState } from "react";
 
 import { MAP_STYLE } from "@/components/orders/pin-map";
+import { GLIDE_MS, glide } from "@/lib/live";
 import { loadMapLibre } from "@/lib/maplibre";
 import { type NumberedRoute, pinStatus } from "@/lib/planner";
 import { decodePolyline } from "@/lib/polyline";
@@ -130,23 +131,53 @@ function setData(map: LMap, id: string, data: unknown) {
   src?.setData(data as Parameters<import("maplibre-gl").GeoJSONSource["setData"]>[0]);
 }
 
+/** A van on the live map (#17): where its driver last was, in its route's colour. */
+export type VanMarker = {
+  /** The driver's id: a van keeps its marker as it moves. */
+  id: string;
+  location: LatLng;
+  /** "R2"; the route's colours. */
+  label: string;
+  color: string;
+  onColor: string;
+  /** No ping for a while: drawn grey. */
+  stale: boolean;
+  /** "R2 · Suresh Yadav · seen 2 min ago" (tooltip). */
+  title: string;
+};
+
+type Van = { marker: Marker; el: HTMLElement; at: LatLng; frame: number | null };
+
+function styleVan(el: HTMLElement, v: VanMarker) {
+  el.textContent = v.label;
+  el.title = v.title;
+  // Stale: the grey of a finished status pill (readable, clearly not live).
+  el.style.backgroundColor = v.stale ? STATUS.completed.bg : v.color;
+  el.style.color = v.stale ? STATUS.completed.fg : v.onColor;
+  el.dataset.stale = String(v.stale);
+}
+
 export function PlannerMap({
   routes,
   selectedId,
   depot,
   unserved,
   onSelect,
+  vans,
 }: {
   routes: NumberedRoute[];
   selectedId: string | null;
   depot: { name: string; location: LatLng };
   unserved: UnservedOrder[];
   onSelect: (routeId: string) => void;
+  /** Live Ops: the vans, gliding to each new position. */
+  vans?: VanMarker[];
 }) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LMap | null>(null);
   const libRef = useRef<MapLibre | null>(null);
   const markers = useRef<Marker[]>([]);
+  const vanMarkers = useRef(new Map<string, Van>());
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const [ready, setReady] = useState(false);
@@ -190,6 +221,11 @@ export function PlannerMap({
       cancelled = true;
       for (const m of markers.current) m.remove();
       markers.current = [];
+      for (const v of vanMarkers.current.values()) {
+        if (v.frame !== null) cancelAnimationFrame(v.frame);
+        v.marker.remove();
+      }
+      vanMarkers.current.clear();
       map?.remove();
       mapRef.current = null;
     };
@@ -373,6 +409,53 @@ export function PlannerMap({
       clear();
     };
   }, [ready, routes, selectedId]);
+
+  // Vans: one marker per driver, gliding from where it is to each new position.
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibre = libRef.current;
+    if (!ready || !map || !maplibre || !vans) return;
+    const have = vanMarkers.current;
+    const seen = new Set<string>();
+    for (const v of vans) {
+      seen.add(v.id);
+      const old = have.get(v.id);
+      if (!old) {
+        const el = document.createElement("div");
+        el.className =
+          "flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums shadow-panel ring-[3px] ring-white transition-colors";
+        el.setAttribute("data-testid", "van-marker");
+        el.setAttribute("aria-hidden", "true"); // the routes panel says the same in words
+        styleVan(el, v);
+        const marker = new maplibre.Marker({ element: el }).setLngLat([v.location.lng, v.location.lat]).addTo(map);
+        have.set(v.id, { marker, el, at: v.location, frame: null });
+        continue;
+      }
+      styleVan(old.el, v);
+      if (old.at.lat === v.location.lat && old.at.lng === v.location.lng) continue;
+      // From wherever it is now (maybe mid-glide) to the new position.
+      const shown = old.marker.getLngLat();
+      const from = { lat: shown.lat, lng: shown.lng };
+      const to = v.location;
+      old.at = to;
+      if (old.frame !== null) cancelAnimationFrame(old.frame);
+      const start = performance.now();
+      const step = (now: number) => {
+        const t = (now - start) / GLIDE_MS;
+        const p = glide(from, to, t);
+        old.marker.setLngLat([p.lng, p.lat]);
+        old.frame = t < 1 ? requestAnimationFrame(step) : null;
+      };
+      old.frame = requestAnimationFrame(step);
+    }
+    for (const [id, v] of have) {
+      if (seen.has(id)) continue;
+      if (v.frame !== null) cancelAnimationFrame(v.frame);
+      v.marker.remove();
+      have.delete(id);
+    }
+    box.current?.setAttribute("data-vans", String(have.size));
+  }, [ready, vans]);
 
   // Fit the view: the selected route, else everything; beside the panels.
   useEffect(() => {
