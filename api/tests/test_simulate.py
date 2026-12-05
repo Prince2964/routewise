@@ -1,0 +1,164 @@
+"""`python -m app.cli simulate-trip` (#17): dev only, plays a demo route along its road path."""
+
+import io
+import itertools
+import uuid
+
+import pytest
+import redis
+
+from app import cli, demo
+from app.schemas import LatLng
+from app.simulate import between, distance_m, heading_deg, in_gurugram, walk
+from tests.test_demo_seed import PASSWORD, env, quick_solver  # noqa: F401 (fixtures)
+
+A = LatLng(lat=28.45, lng=77.02)
+B = LatLng(lat=28.46, lng=77.02)  # about 1.11 km north of A
+C = LatLng(lat=28.46, lng=77.03)  # then about 0.98 km east
+
+
+# --------------------------------------------------------------------------- pure
+
+
+def test_distance_and_heading() -> None:
+    assert distance_m(A, B) == pytest.approx(1112, abs=2)
+    assert heading_deg(A, B) == pytest.approx(0, abs=0.01)
+    assert heading_deg(B, C) == pytest.approx(90, abs=0.1)
+    assert heading_deg(C, B) == pytest.approx(270, abs=0.1)
+
+
+def test_walk_steps_evenly_along_the_path_and_ends_at_its_end() -> None:
+    steps = list(walk([A, B, C], 100))
+    total = distance_m(A, B) + distance_m(B, C)
+    assert steps[0].at == A and steps[-1].at == C
+    assert steps[-1].done_m == pytest.approx(total)
+    gaps = [distance_m(x.at, y.at) for x, y in itertools.pairwise(steps[:-1])]
+    # Every step 100 m along the path (the corner step cuts it a little).
+    assert all(g == pytest.approx(100, abs=15) for g in gaps)
+    assert len(steps) == int(total // 100) + 2  # the start, one per 100 m, and the end
+    assert steps[1].heading == pytest.approx(0, abs=0.01)
+    assert steps[-2].heading == pytest.approx(90, abs=0.1)
+
+
+def test_walk_edge_cases() -> None:
+    assert list(walk([], 10)) == []
+    assert [s.at for s in walk([A], 10)] == [A]
+    assert [s.at for s in walk([A, A, B], 5000)] == [A, B]  # repeats skipped; a long step
+    with pytest.raises(ValueError):
+        list(walk([A, B], 0))
+
+
+def test_between_keeps_the_stops_part_of_a_depot_round_trip() -> None:
+    depot = LatLng(lat=28.53, lng=77.27)
+    first, mid, last = A, B, C
+    near_first = LatLng(lat=28.4501, lng=77.0201)
+    path = [
+        depot,
+        LatLng(lat=28.5, lng=77.1),
+        near_first,
+        mid,
+        last,
+        LatLng(lat=28.5, lng=77.2),
+        depot,
+    ]
+    assert between(path, first, last) == [near_first, mid, last]
+    assert between([], first, last) == []
+    # The depot is the nearest point to "last" too, but only what comes after the first counts.
+    assert between([depot, first, mid, depot], first, depot) == [first, mid, depot]
+
+
+def test_gurugram_box() -> None:
+    assert in_gurugram(LatLng(lat=28.459, lng=77.026))  # Cyber Hub
+    assert not in_gurugram(LatLng(lat=28.531, lng=77.274))  # Okhla
+    assert not in_gurugram(LatLng(lat=28.632, lng=77.219))  # Connaught Place
+
+
+@pytest.mark.parametrize("app_env", ["test", "staging", "prod"])
+def test_refused_outside_dev(monkeypatch, capsys, app_env) -> None:
+    monkeypatch.setenv("APP_ENV", app_env)
+    monkeypatch.setattr(cli, "create_resources", lambda *_: pytest.fail("connected outside dev"))
+    try:
+        code = cli.main(["simulate-trip"])
+    except Exception:  # noqa: BLE001 - prod settings may refuse to load first: refused too
+        return
+    assert code == 1
+    assert "simulate-trip runs only in dev" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- the demo org
+
+
+def _seed_published(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    assert cli.main(["seed-demo", "--password-stdin", "--publish"]) == 0
+    capsys.readouterr()
+
+
+@pytest.mark.integration
+def test_plays_the_gurugram_route_with_real_pings(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
+    _seed_published(monkeypatch, capsys)
+    prefix = f"sim{uuid.uuid4().hex[:8]}:"
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("REDIS_KEY_PREFIX", prefix)
+
+    args = ["simulate-trip", "--every-s", "1", "--speedup", "20", "--max-pings", "3"]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "started and drove" in out and "3 pings" in out
+
+    org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    route = env.db.execute(
+        """SELECT r.id, r.status, d.name, d.phone,
+                  (SELECT count(*) FROM gps_pings g WHERE g.route_id = r.id
+                     AND g.device_id LIKE 'simulator-%%') AS pings
+           FROM routes r JOIN drivers d ON d.id = r.driver_id
+           WHERE r.org_id = %s AND r.status = 'in_progress'""",
+        (org,),
+    ).fetchall()
+    # Stops per route in the Gurugram box: the simulated one has the most.
+    gurugram = dict(
+        env.db.execute(
+            """SELECT rs.route_id, count(*) FILTER (WHERE ST_Y(a.location::geometry) < 28.55
+                                                     AND ST_X(a.location::geometry) < 77.12)
+               FROM route_stops rs JOIN orders o ON o.id = rs.order_id
+               JOIN addresses a ON a.id = o.address_id
+               JOIN drivers d ON d.org_id = rs.org_id
+               JOIN routes r ON r.id = rs.route_id AND r.driver_id = d.id
+               WHERE rs.org_id = %s AND d.phone <> %s GROUP BY 1""",
+            (org, demo.FEATURED_DRIVER_PHONE),
+        ).fetchall()
+    )
+    env.db.commit()
+    assert len(route) == 1, "one route started"
+    route_id, _status, name, phone, pings = route[0]
+    assert pings == 3
+    assert phone != demo.FEATURED_DRIVER_PHONE  # never the real test phone's route by default
+    assert gurugram[route_id] == max(gurugram.values()) > 0
+
+    # The newest position went to the live map, like the app's.
+    r = redis.Redis.from_url(str(env.settings.redis_url))
+    try:
+        last = r.hgetall(f"{prefix}live:last:{org}")
+    finally:
+        r.close()
+    assert len(last) == 1 and str(route_id).encode() in next(iter(last.values()))
+
+    # Again: the route is already started, so it just drives (no second start).
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "started" not in out.split("drove")[0] and "3 pings" in out
+    assert name in out
+
+
+@pytest.mark.integration
+def test_names_a_driver_or_says_who_there_is(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
+    _seed_published(monkeypatch, capsys)
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("REDIS_KEY_PREFIX", f"sim{uuid.uuid4().hex[:8]}:")
+    assert cli.main(["simulate-trip", "--driver", "Nobody Here", "--max-pings", "1"]) == 1
+    err = capsys.readouterr().err
+    assert "no demo route today for 'Nobody Here'" in err and "Suresh Yadav" in err
+
+    # Named, even the featured driver's route can be played.
+    assert cli.main(["simulate-trip", "--driver", "suresh yadav", "--max-pings", "1"]) == 0
+    assert "Suresh Yadav" in capsys.readouterr().out

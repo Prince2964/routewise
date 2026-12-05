@@ -263,6 +263,9 @@ Guidance for Claude Code when working in this repo.
     Logistics" with the benchmark's 200 orders for today; see docs/DEVELOPMENT.md, "Running a demo".
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes
     (Suresh Yadav, `demo.FEATURED_DRIVER_PHONE`, always gets one).
+    `simulate-trip` (`app/simulate.py`, **dev only**: the CLI refuses unless `APP_ENV=dev`, and
+    it only touches the demo org) drives a demo route with fake pings through `tracking.ingest`
+    and `tracking.publish`, for live-map demos without a phone.
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
     selector event loop). The API depends on `../optimizer`: `pip install -e ../optimizer` before
     `pip install -e ".[dev]"`. `api/Dockerfile` builds the image (API and worker) from the repo
