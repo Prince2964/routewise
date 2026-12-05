@@ -327,3 +327,66 @@ describe("Live Ops", () => {
     expect(FakeSocket.all).toHaveLength(1);
   });
 });
+
+describe("Live Ops alerts (#87)", () => {
+  async function axeViolations(): Promise<string[]> {
+    const axe = (await import("axe-core")).default;
+    vi.useRealTimers(); // axe runs on timers
+    // Page-level rules (landmarks) are checked on the whole page by the shell e2e; jsdom can't
+    // compute colours.
+    const res = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false }, region: { enabled: false } },
+    });
+    return res.violations.map((v) => `${v.id}: ${v.help}`);
+  }
+
+  it("lists alerts; clicking one selects its van, × dismisses it, and they clear on their own", async () => {
+    const ws = await showLive(plan([route("1", { status: "in_progress" }), route("2", { status: "in_progress" })]));
+    ws.send({
+      type: "snapshot",
+      positions: [
+        pos("d-1", { routeId: "1", time: new Date(NOW - 8 * 60_000).toISOString() }),
+        pos("d-2", { routeId: "2", location: { lat: 28.7, lng: 77.0 }, stillSince: new Date(NOW - 20 * 60_000).toISOString() }),
+      ],
+    });
+    const panel = screen.getByTestId("alerts-panel");
+    const items = within(panel).getAllByTestId("alert");
+    // Newest first: R1 lost its signal at 15:22, R2 stopped at 15:10.
+    expect(items.map((i) => i.textContent)).toEqual([
+      expect.stringContaining("No signal for 8 min"),
+      expect.stringContaining("Not moving for 20 min"),
+    ]);
+    expect(items[0]).toHaveTextContent("R1 · DL-1DM-1 · Driver 1 · since 15:22");
+    expect(screen.getByTestId("alerts-pill")).toHaveTextContent("Alerts2");
+
+    await act(async () => within(items[1]).getByRole("button", { name: /^Long idle:/ }).click());
+    expect(screen.getAllByTestId("live-route")[1]).toHaveAttribute("aria-pressed", "true");
+    expect(drawn.focus).toEqual({ points: [{ lat: 28.7, lng: 77.0 }] });
+
+    await act(async () => within(items[1]).getByRole("button", { name: /Dismiss/ }).click());
+    expect(within(panel).getAllByTestId("alert")).toHaveLength(1);
+
+    // R1's van is heard from again: its alert goes by itself.
+    ws.send({ type: "position", position: pos("d-1", { routeId: "1", time: new Date(NOW).toISOString() }) });
+    expect(within(panel).queryAllByTestId("alert")).toHaveLength(0);
+    expect(screen.getByTestId("alerts-empty")).toBeInTheDocument();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("the tablet pill opens the panel", async () => {
+    await showLive(plan([route("1", { status: "in_progress" })]));
+    const pill = screen.getByTestId("alerts-pill");
+    expect(pill).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("alerts-panel").className).toMatch(/(^|\s)hidden(\s|$)/);
+    await act(async () => pill.click());
+    expect(pill).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("alerts-panel").className).not.toMatch(/(^|\s)hidden(\s|$)/);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("no plan: no alerts", async () => {
+    await showLive(null);
+    expect(screen.queryByTestId("alerts-panel")).toBeNull();
+    expect(screen.queryByTestId("alerts-pill")).toBeNull();
+  });
+});

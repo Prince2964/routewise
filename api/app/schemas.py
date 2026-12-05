@@ -1027,6 +1027,9 @@ class LivePosition(ApiModel):
     speed_mps: float | None
     heading_deg: float | None
     battery_pct: int | None
+    # Since when the van has been within 100 m of here (#87: "long idle"). None from older
+    # publishers.
+    still_since: datetime | None = None
 
 
 class LiveTicket(ApiModel):
