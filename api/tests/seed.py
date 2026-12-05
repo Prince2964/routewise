@@ -168,6 +168,13 @@ class Seed:
             org, stop, os.urandom(32),
         )  # fmt: skip
 
+    def tracking_link(self, org: uuid.UUID, stop: uuid.UUID) -> uuid.UUID:
+        return self.one(
+            "INSERT INTO tracking_links (org_id, route_stop_id, token_hash, expires_at) "
+            "VALUES (%s, %s, %s, now() + interval '1 day') RETURNING id",
+            org, stop, os.urandom(32),
+        )  # fmt: skip
+
     def driver_action(self, org: uuid.UUID, route: uuid.UUID) -> uuid.UUID:
         return self.one(
             "INSERT INTO driver_actions (org_id, client_action_id, kind, route_id, happened_at, "

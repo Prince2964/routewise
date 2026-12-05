@@ -266,17 +266,19 @@ async def start_route(
     )  # fmt: skip
     if result.send_codes_for is not None:
         # Background tasks run after the response, so after the commit: the job finds the route.
-        background.add_task(_send_codes, request, claims.org_id, result.send_codes_for)
+        for job in ("send_delivery_codes", "send_tracking_links"):
+            background.add_task(_queue, request, job, claims.org_id, result.send_codes_for)
     return JSONResponse(result.body, status_code=result.status_code)
 
 
-async def _send_codes(request: Request, org_id: uuid.UUID, route_id: uuid.UUID) -> None:
+async def _queue(request: Request, job: str, org_id: uuid.UUID, route_id: uuid.UUID) -> None:
+    """Customer texts (#16 codes, #18 tracking links). The driver's action already succeeded,
+    so a queue failure is logged, never raised (the driver can resend a code)."""
     try:
-        await request.app.state.jobs.enqueue(
-            "send_delivery_codes", org_id=str(org_id), route_id=str(route_id)
-        )
-    except Exception as exc:  # noqa: BLE001 - the route has started; resend covers each stop
-        log.error("delivery codes not queued", route_id=str(route_id), error=type(exc).__name__)
+        await request.app.state.jobs.enqueue(job, org_id=str(org_id), route_id=str(route_id))
+    except Exception as exc:  # noqa: BLE001
+        log.error("customer texts not queued", job=job, route_id=str(route_id),
+                  error=type(exc).__name__)  # fmt: skip
 
 
 @router.post(
@@ -315,6 +317,7 @@ async def complete_stop(
     claims: DriverUser,
     session: TenantSession,
     request: Request,
+    background: BackgroundTasks,
     now: Now,
 ) -> JSONResponse:
     driver = await driver_of(session, claims)
@@ -323,6 +326,14 @@ async def complete_stop(
         stop_id=stop_id, body=body, now=now, photos=request.app.state.photo_store,
         settings=request.app.state.settings,
     )  # fmt: skip
+    if result.status_code < 300:
+        route_id = await session.scalar(
+            select(RouteStop.route_id).where(
+                RouteStop.org_id == claims.org_id, RouteStop.id == stop_id
+            )
+        )
+        if route_id is not None:  # after the commit: tell the next customer they're next (#18)
+            background.add_task(_queue, request, "notify_next_stop", claims.org_id, route_id)
     return JSONResponse(result.body, status_code=result.status_code)
 
 

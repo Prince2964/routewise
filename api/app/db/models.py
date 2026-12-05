@@ -528,6 +528,29 @@ class DeliveryCode(IdMixin, TenantMixin, TimestampMixin, Base):
     )
 
 
+class TrackingLink(IdMixin, TenantMixin, TimestampMixin, Base):
+    """The customer's tracking link for a stop (#18), made when the route starts. The token is
+    derived from the stop (app/tracking_link.py), so it is never stored: only its SHA-256, which
+    the public page looks up through `tracking_link_find` (SECURITY DEFINER, before any org is
+    known). The page stops working at `expires_at` (the end of the day after the plan's day)."""
+
+    __tablename__ = "tracking_links"
+
+    route_stop_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When the "on the way" (route started) and "you're next" texts went out.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("org_id", "route_stop_id"),
+        same_org_fk("route_stop_id", "route_stops", ondelete="CASCADE"),
+        CheckConstraint("length(token_hash) = 32", name="token_hash"),
+        Index("ix_tracking_links_route_stop_id", "route_stop_id"),
+    )
+
+
 class GpsPing(TenantMixin, Base):
     """One position fix. A TimescaleDB hypertable on `time` (1-day chunks), created in the
     migration. Keyed by (device_id, time) so a ping re-sent from an offline queue can be

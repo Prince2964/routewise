@@ -258,14 +258,18 @@ async def play(
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
     report: Callable[[str], None] = print,
     max_pings: int | None = None,
+    on_road: Callable[[], Awaitable[object]] | None = None,
 ) -> Played:
     """Drive the trip: one ping every `every_s` seconds of real time, covering `speedup` times
     the distance a van at `speed_kmh` would. Returns when the path ends (the route stays in
-    progress) or after `max_pings`."""
+    progress) or after `max_pings`. `on_road` runs once the route is on the road (the CLI makes
+    the customers' tracking links then, #18)."""
     if not (1 <= speed_kmh <= 120 and 1 <= every_s <= 300 and 0.1 <= speedup <= 100):
         raise SimulateError("speed 1-120 km/h, every 1-300 s, speedup 0.1-100")
     async with sessions() as s, s.begin():
         started = await start_if_needed(s, trip, now())
+    if on_road is not None:  # after the start is committed, like the API's background jobs
+        await on_road()
     speed = speed_kmh / 3.6
     device = f"simulator-{trip.route_id.hex[:12]}"
     pings, km = 0, 0.0

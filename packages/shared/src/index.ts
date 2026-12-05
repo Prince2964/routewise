@@ -955,3 +955,30 @@ export type Analytics = {
   drivers: AnalyticsDriver[];
   failureReasons: { reason: FailureReason; count: number }[];
 };
+
+// --------------------------------------------------------------------------- tracking link (#18)
+
+export type TrackStatus = "scheduled" | "on_the_way" | "next" | "delivered" | "failed" | "not_delivered";
+
+/**
+ * GET /v1/track/{token} (public, no login): one customer's delivery. Clock times are seconds
+ * since midnight of `date` in `timezone`. 404 unknown link, 410 `link_expired`.
+ */
+export type TrackView = {
+  orgName: string;
+  orderRef: string;
+  date: string;
+  timezone: string;
+  status: TrackStatus;
+  /** Open stops ahead of this one, while it's still to come. */
+  stopsBefore: number | null;
+  etaS: number | null;
+  timeWindow: { startS: number; endS: number } | null;
+  /** When it was delivered or failed. */
+  completedAt: string | null;
+  /** The customer's own pin. */
+  destination: LatLng | null;
+  /** Only while this stop is next, and only a recent position. */
+  van: { location: LatLng; time: string } | null;
+  expiresAt: string;
+};

@@ -96,6 +96,12 @@ class Settings(BaseSettings):
     demo_login_code: SecretStr | None = None
     play_review_build: bool = False
 
+    # --- customer tracking link (#18) ---
+    # Where the console is served: links texted to customers are {public_web_url}/t/{token}.
+    public_web_url: str = "http://localhost:3000"
+    # Opening a tracking page, per IP per minute (generous: carrier-grade NAT).
+    track_views_per_ip_per_minute: int = Field(default=120, ge=1)
+
     # --- orders import + geocoding (#11) ---
     # "pincode": no geocoding service; every address gets its pincode's centroid (flagged for
     # review). "fake": deterministic pins near the centroid, for tests and CI (no API calls).
