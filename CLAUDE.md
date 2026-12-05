@@ -50,6 +50,12 @@ Guidance for Claude Code when working in this repo.
     the depot), missed window (open stop past its window end, IST). `components/live/alerts-panel.tsx`:
     the panel (always at >= 1280px) and the tablet pill; click selects the van, × dismisses
     (until the next episode: ids carry the start time). Component tests run axe (`axe-core`).
+  - **KPI ribbon (#86):** `lib/kpis.ts` (pure) from the plan + its progress poll (no request of
+    its own): delivered / stops, failed, on time (Analytics' rule: `arrivedAt` or `completedAt`
+    by window end + the org's grace), vans out, cash collected; cumulative sparklines in
+    15-minute buckets from 06:00 IST. `components/live/kpi-ribbon.tsx` (a `<dl>`; captions never
+    wrap; beside the title from 1536px, its own row below). Stops carry `arrivedAt`, routes
+    `completedAt` (plan detail and progress).
   - **Analytics (#19):** `app/(app)/(content)/analytics/`, maths and CSV in `lib/analytics.ts`,
     charts in `components/analytics/` (hand-drawn SVG: one axis, gaps for missing days, hover and
     arrow-key tooltip, an sr-only table). Chart colours are `CHART` tokens (`stroke-chart-1/2`).

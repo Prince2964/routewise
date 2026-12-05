@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { AlertsPanel, AlertsPill } from "@/components/live/alerts-panel";
+import { KpiRibbon } from "@/components/live/kpi-ribbon";
 import { type LiveDeps, type LiveStatus, useLivePositions } from "@/components/live/use-live-positions";
 import { pollProgress } from "@/components/planner/plan-progress";
 import { PlannerMap, type VanMarker } from "@/components/planner/planner-map";
@@ -15,6 +16,7 @@ import { FloatingPanel } from "@/components/rw/floating-panel";
 import { Button } from "@/components/ui/button";
 import { computeAlerts } from "@/lib/alerts";
 import { formatDay, plural } from "@/lib/format";
+import { computeKpis } from "@/lib/kpis";
 import { isStale, lastSeen } from "@/lib/live";
 import { type NumberedRoute, numberRoutes, routeProgress, withProgress } from "@/lib/planner";
 import { cn } from "@/lib/utils";
@@ -107,6 +109,13 @@ export function LiveOps({
     return p ? [p.location] : [];
   });
   const [focus, setFocus] = useState<{ points: LatLng[] } | null>(null);
+  const kpis = useMemo(
+    () =>
+      plan
+        ? computeKpis({ routes: plan.routesDetail, date, now, graceMinutes: plan.lateGraceMinutes ?? 0 })
+        : null,
+    [plan, date, now],
+  );
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [alertsOpen, setAlertsOpen] = useState(false);
   const alerts = useMemo(
@@ -148,92 +157,95 @@ export function LiveOps({
       </div>
 
       <div className="pointer-events-none relative flex h-full flex-col gap-4">
-        <FloatingPanel
-          data-map-avoid="top"
-          className="pointer-events-auto flex max-w-full min-w-0 items-center gap-3 self-start px-4 py-2.5"
-        >
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-[22px] leading-7 font-extrabold tracking-[-0.02em]">Live Ops</h1>
-              <LivePill status={status} />
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {depot.name} · {formatDay(date)}
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="show-all-vans"
-            disabled={roadVans.length === 0}
-            title={roadVans.length === 0 ? "No van on the road has sent its location yet" : undefined}
-            onClick={() => {
-              setSelectedId(null);
-              setFocus({ points: roadVans });
-            }}
+        <div className="flex min-w-0 flex-col gap-4 2xl:flex-row 2xl:items-start">
+          <FloatingPanel
+            data-map-avoid="top"
+            className="pointer-events-auto flex max-w-full min-w-0 items-center gap-3 self-start px-4 py-2.5"
           >
-            <Truck aria-hidden />
-            Show all vans
-          </Button>
-          {plan ? <AlertsPill count={alerts.length} open={alertsOpen} onToggle={() => setAlertsOpen((o) => !o)} /> : null}
-        </FloatingPanel>
-
-        {plan ? (
-          <AlertsPanel
-            alerts={alerts}
-            now={now}
-            open={alertsOpen}
-            onPick={(a) => {
-              const r = routes.find(({ route }) => route.id === a.routeId);
-              if (r) showRoute(r.route);
-            }}
-            onDismiss={(a) => setDismissed((d) => new Set(d).add(a.id))}
-          />
-        ) : null}
-
-        <FloatingPanel
-          data-map-avoid="left"
-          aria-labelledby="live-routes-title"
-          className="pointer-events-auto flex max-h-full min-h-0 w-full flex-col md:w-[340px]"
-        >
-          <header className="flex items-center gap-2 border-b border-border px-4 py-3">
-            <h2 id="live-routes-title" className="text-base font-semibold">
-              Routes
-            </h2>
-            {plan ? (
-              <span className="rounded-full bg-muted px-2 text-xs leading-[22px] text-muted-foreground" data-testid="on-the-road">
-                {onTheRoad} on the road
-              </span>
-            ) : null}
-          </header>
-          {!plan ? (
-            <div className="px-4 py-6 text-sm" data-testid="live-empty">
-              <p className="font-medium">No published plan for today</p>
-              <p className="mt-1 text-muted-foreground">
-                Publish today&apos;s plan in the Route Planner. Vans appear here once their drivers start.
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[22px] leading-7 font-extrabold tracking-[-0.02em]">Live Ops</h1>
+                <LivePill status={status} />
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {depot.name} · {formatDay(date)}
               </p>
             </div>
-          ) : (
-            <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-              {routes.map(({ n, route }) => (
-                <LiveRouteRow
-                  key={route.id}
-                  n={n}
-                  route={route}
-                  position={positionFor(route, positions)}
-                  now={now}
-                  selected={route.id === selectedId}
-                  onSelect={() => pickRoute(route)}
-                />
-              ))}
-            </ul>
-          )}
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="show-all-vans"
+              disabled={roadVans.length === 0}
+              title={roadVans.length === 0 ? "No van on the road has sent its location yet" : undefined}
+              onClick={() => {
+                setSelectedId(null);
+                setFocus({ points: roadVans });
+              }}
+            >
+              <Truck aria-hidden />
+              Show all vans
+            </Button>
+            {plan ? <AlertsPill count={alerts.length} open={alertsOpen} onToggle={() => setAlertsOpen((o) => !o)} /> : null}
+          </FloatingPanel>
+          {kpis ? <KpiRibbon kpis={kpis} className="2xl:flex-1" /> : null}
+        </div>
+        <div className="relative flex min-h-0 flex-1 items-start">
+          <FloatingPanel
+            data-map-avoid="left"
+            aria-labelledby="live-routes-title"
+            className="pointer-events-auto flex max-h-full min-h-0 w-full flex-col md:w-[340px]"
+          >
+            <header className="flex items-center gap-2 border-b border-border px-4 py-3">
+              <h2 id="live-routes-title" className="text-base font-semibold">
+                Routes
+              </h2>
+              {plan ? (
+                <span className="rounded-full bg-muted px-2 text-xs leading-[22px] text-muted-foreground" data-testid="on-the-road">
+                  {onTheRoad} on the road
+                </span>
+              ) : null}
+            </header>
+            {!plan ? (
+              <div className="px-4 py-6 text-sm" data-testid="live-empty">
+                <p className="font-medium">No published plan for today</p>
+                <p className="mt-1 text-muted-foreground">
+                  Publish today&apos;s plan in the Route Planner. Vans appear here once their drivers start.
+                </p>
+              </div>
+            ) : (
+              <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+                {routes.map(({ n, route }) => (
+                  <LiveRouteRow
+                    key={route.id}
+                    n={n}
+                    route={route}
+                    position={positionFor(route, positions)}
+                    now={now}
+                    selected={route.id === selectedId}
+                    onSelect={() => pickRoute(route)}
+                  />
+                ))}
+              </ul>
+            )}
+            {plan ? (
+              <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
+                {plural(routes.length, "route")} · positions update as drivers move
+              </p>
+            ) : null}
+          </FloatingPanel>
           {plan ? (
-            <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-              {plural(routes.length, "route")} · positions update as drivers move
-            </p>
+            <AlertsPanel
+              alerts={alerts}
+              now={now}
+              open={alertsOpen}
+              onPick={(a) => {
+                const r = routes.find(({ route }) => route.id === a.routeId);
+                if (r) showRoute(r.route);
+              }}
+              onDismiss={(a) => setDismissed((d) => new Set(d).add(a.id))}
+            />
           ) : null}
-        </FloatingPanel>
+        </div>
       </div>
     </>
   );
