@@ -442,6 +442,17 @@ class PincodeOut(ApiModel):
     source: str
 
 
+class CarriedOverFrom(ApiModel):
+    """The route an order was on when it was left undelivered (#80)."""
+
+    date: date
+    plan_id: uuid.UUID
+    route_id: uuid.UUID
+    vehicle: str | None  # registration number, or the vehicle's name
+    driver: str | None
+    stop_status: Literal["not_attempted", "failed"]
+
+
 class OrderOut(ApiModel):
     id: uuid.UUID
     external_ref: str
@@ -457,6 +468,8 @@ class OrderOut(ApiModel):
     plan_id: uuid.UUID | None
     notes: str | None
     created_at: datetime
+    # Carried-over and failed orders only: where they were left (#80).
+    carried_over_from: CarriedOverFrom | None = None
 
 
 class OrderTabCounts(ApiModel):
@@ -465,6 +478,24 @@ class OrderTabCounts(ApiModel):
     unassigned: int
     delivered: int
     failed: int
+    needs_replanning: int  # every carried-over order, whatever the date filter
+
+
+class OrdersReplanIn(ApiModel):
+    """POST /v1/orders/replan (#80): carried-over or failed orders to a new delivery date."""
+
+    order_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+    delivery_date: date
+
+
+class OrdersCancelIn(ApiModel):
+    """POST /v1/orders/cancel (#80): cancel carried-over or failed orders."""
+
+    order_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+class OrdersChanged(ApiModel):
+    updated: int
 
 
 class OrderList(ApiModel):

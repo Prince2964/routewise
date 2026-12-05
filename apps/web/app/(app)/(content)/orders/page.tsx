@@ -1,5 +1,5 @@
 import type { Order, OrderImport, OrderList, OrderTab, PincodeInfo } from "@routewise/shared";
-import { ClipboardList, Upload } from "lucide-react";
+import { ClipboardList, Upload, X } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -7,6 +7,7 @@ import { OrderTabs } from "@/components/orders/order-tabs";
 import { OrdersTable } from "@/components/orders/orders-table";
 import { OrdersToolbar, TemplateMenu } from "@/components/orders/orders-toolbar";
 import { Pagination } from "@/components/orders/pagination";
+import { ReplanOrders } from "@/components/orders/replan-orders";
 import { ReviewSide } from "@/components/orders/review-side";
 import { UploadSide } from "@/components/orders/upload-side";
 import { EmptyState } from "@/components/rw/empty-state";
@@ -27,6 +28,8 @@ type Params = {
   upload?: string;
   review?: string;
   depot?: string;
+  /** #80: only the orders this route left undelivered (the planner links here). */
+  fromRoute?: string;
 };
 
 const FLAGGED = new Set(["low_confidence", "pincode_fallback", "failed"]);
@@ -36,7 +39,9 @@ function notFoundIsNull<T>(e: unknown): T | null {
   throw e;
 }
 
-const TABS: OrderTab[] = ["all", "needs_review", "unassigned", "delivered", "failed"];
+const TABS: OrderTab[] = ["all", "needs_review", "unassigned", "delivered", "failed", "needs_replanning"];
+// Tabs whose orders can be moved to a date or cancelled (#80).
+const REPLAN_TABS = new Set<OrderTab>(["needs_replanning", "failed"]);
 const PAGE_SIZE = 25;
 const UUID = /^[0-9a-f-]{36}$/i;
 
@@ -56,6 +61,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
 
   const query = new URLSearchParams({ date, tab, page: String(page), pageSize: String(PAGE_SIZE) });
   if (sp.q?.trim()) query.set("q", sp.q.trim());
+  const fromRoute = sp.fromRoute && UUID.test(sp.fromRoute) ? sp.fromRoute : null;
+  if (fromRoute) query.set("fromRoute", fromRoute);
   const uploadId = sp.upload && UUID.test(sp.upload) ? sp.upload : null;
   const reviewId = sp.review && UUID.test(sp.review) ? sp.review : null;
   const [orders, depots, job, reviewed] = await Promise.all([
@@ -107,6 +114,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
       <div className="mt-4">
         <OrdersToolbar date={date} today={today} />
       </div>
+      {tab === "needs_replanning" ? (
+        <p className="mt-3 text-sm text-muted-foreground">
+          Orders a route ended without visiting, from any day. Move them to a delivery date (that day&apos;s plan
+          picks them up) or cancel them. Failed orders can be moved the same way from the Failed tab.
+        </p>
+      ) : null}
+      {fromRoute ? (
+        <div className="mt-3">
+          <Link
+            href={href(sp, { fromRoute: null, page: null })}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand-subtle px-3 text-sm font-medium text-brand"
+          >
+            Orders left by one route
+            <X aria-hidden className="size-3.5" />
+            <span className="sr-only">: show all</span>
+          </Link>
+        </div>
+      ) : null}
       <div
         className={cn(
           "mt-5 grid items-start gap-6",
@@ -116,11 +141,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
         <section aria-label="Order list" className="overflow-x-auto rounded-xl bg-card shadow-card">
           {orders.items.length > 0 ? (
             <>
-              <OrdersTable
-                orders={orders.items}
-                selectedId={reviewed?.id ?? null}
-                reviewHref={(o) => href(sp, { review: o.id, upload: null })}
-              />
+              {REPLAN_TABS.has(tab) ? (
+                <ReplanOrders
+                  // A new list (another page or tab) starts with nothing ticked.
+                  key={`${tab}:${page}:${fromRoute ?? ""}:${sp.q ?? ""}:${date}`}
+                  orders={orders.items}
+                  today={today}
+                  selectedId={reviewed?.id ?? null}
+                  reviewHrefs={Object.fromEntries(
+                    orders.items.map((o) => [o.id, href(sp, { review: o.id, upload: null })]),
+                  )}
+                />
+              ) : (
+                <OrdersTable
+                  orders={orders.items}
+                  selectedId={reviewed?.id ?? null}
+                  reviewHref={(o) => href(sp, { review: o.id, upload: null })}
+                />
+              )}
               <Pagination
                 page={orders.page}
                 pageSize={orders.pageSize}
@@ -128,7 +166,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
                 hrefFor={(p) => href(sp, { page: p === 1 ? null : String(p) })}
               />
             </>
-          ) : orders.counts.all === 0 && !sp.q ? (
+          ) : tab !== "needs_replanning" && orders.counts.all === 0 && !sp.q && !fromRoute ? (
             <EmptyState
               icon={ClipboardList}
               title={`No orders for ${formatDay(date)}`}

@@ -8,6 +8,8 @@
     DELETE /v1/imports/{id}                 discard a staged import
     GET    /v1/orders                       list with tabs, search and paging
     GET    /v1/orders/{id}
+    POST   /v1/orders/replan                carried-over / failed orders to a new date (#80)
+    POST   /v1/orders/cancel                cancel carried-over / failed orders (#80)
     GET    /v1/orders/template?format=csv|xlsx
 
 Customer names and phones are personal data: they stay in tenant tables (RLS) and are never
@@ -33,20 +35,21 @@ from fastapi import (
     status,
 )
 from geoalchemy2 import Geometry
-from sqlalchemy import Select, and_, case, cast, func, or_, select
+from sqlalchemy import Select, and_, case, cast, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
-from app.db.models import Address, ImportJob, ImportRow, Order, Pincode
+from app.db.models import Address, ImportJob, ImportRow, Order, Pincode, RouteStop
 from app.deps import get_resources, set_org
 from app.errors import AppError, field_error
 from app.log import get_logger
-from app.orders import importer
+from app.orders import importer, replan
 from app.orders.address import area_of
 from app.orders.files import MAX_BYTES, FileError
 from app.orders.mapping import FIELDS, TEMPLATE_HEADERS
 from app.schemas import (
+    CarriedOverFrom,
     GeocodeProgress,
     ImportCommit,
     ImportFieldOut,
@@ -58,6 +61,9 @@ from app.schemas import (
     OrderAddressOut,
     OrderList,
     OrderOut,
+    OrdersCancelIn,
+    OrdersChanged,
+    OrdersReplanIn,
     OrderTabCounts,
     PincodeOut,
     PinIn,
@@ -341,7 +347,9 @@ def _xlsx_template(headers: list[str]) -> bytes:
 # --------------------------------------------------------------------------- orders
 
 REVIEW = ("low_confidence", "pincode_fallback", "failed")
-Tab = Literal["all", "needs_review", "unassigned", "delivered", "failed"]
+Tab = Literal["all", "needs_review", "unassigned", "delivered", "failed", "needs_replanning"]
+# Tabs that list orders of every date: a carried-over order waits whatever its old date was.
+ANY_DATE_TABS = ("needs_replanning",)
 
 
 def _tab_condition(tab: Tab):
@@ -351,6 +359,7 @@ def _tab_condition(tab: Tab):
         "unassigned": and_(Order.plan_id.is_(None), Order.status == "pending"),
         "delivered": Order.status == "delivered",
         "failed": Order.status == "failed",
+        "needs_replanning": Order.status == "carried_over",
     }[tab]
 
 
@@ -365,6 +374,7 @@ async def list_orders(
     delivery_date: Annotated[date | None, Query(alias="date")] = None,
     tab: Tab = "all",
     q: Annotated[str | None, Query(max_length=100)] = None,
+    from_route: Annotated[uuid.UUID | None, Query(alias="fromRoute")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=200, alias="pageSize")] = 25,
 ) -> OrderList:
@@ -373,8 +383,16 @@ async def list_orders(
         .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
         .where(Order.org_id == claims.org_id)
     )
-    if delivery_date:
-        base = base.where(Order.delivery_date == delivery_date)
+    if from_route:  # the orders a route left undelivered (the planner links here, #80)
+        base = base.where(
+            Order.id.in_(
+                select(RouteStop.order_id).where(
+                    RouteStop.org_id == claims.org_id,
+                    RouteStop.route_id == from_route,
+                    RouteStop.status.in_(replan.LEFT_STOP_STATUSES),
+                )
+            )
+        )
     if q and (term := q.strip()):
         like = f"%{_escape_like(term)}%"
         digits = "".join(c for c in term if c.isdigit())
@@ -387,8 +405,9 @@ async def list_orders(
             conds.append(Order.customer_phone.like(f"%{digits}%"))
         base = base.where(or_(*conds))
 
-    counts = await _counts(session, base)
-    stmt = base
+    on_date = Order.delivery_date == delivery_date if delivery_date else true()
+    counts = await _counts(session, base, delivery_date)
+    stmt = base if tab in ANY_DATE_TABS else base.where(on_date)
     if (cond := _tab_condition(tab)) is not None:
         stmt = stmt.where(cond)
     total = await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
@@ -399,30 +418,40 @@ async def list_orders(
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
-    items = [_order_out(o, a, lat, lng) for o, a, lat, lng in rows]
+    rows = rows.all()
+    left = await replan.last_attempts(
+        session, claims.org_id, [o.id for o, *_ in rows if o.status in replan.REPLANNABLE]
+    )
+    items = [_order_out(o, a, lat, lng, left.get(o.id)) for o, a, lat, lng in rows]
     return OrderList(items=items, total=total, page=page, page_size=page_size, counts=counts)
 
 
-async def _counts(session: AsyncSession, base: Select) -> OrderTabCounts:
-    def n(cond) -> object:
-        return func.count(case((cond, 1)))
-
+async def _counts(
+    session: AsyncSession, base: Select, delivery_date: date | None
+) -> OrderTabCounts:
     sub = base.subquery()
     o, a = sub.c, sub.c
+    on_date = o.delivery_date == delivery_date if delivery_date else true()
+
+    def n(cond, *, any_date: bool = False) -> object:
+        return func.count(case((cond if any_date else and_(on_date, cond), 1)))
+
     row = (
         await session.execute(
             select(
-                func.count(),
+                n(true()),
                 n(a.geocode_status.in_(REVIEW)),
                 n(and_(o.plan_id.is_(None), o.status == "pending")),
                 n(o.status == "delivered"),
                 n(o.status == "failed"),
+                n(o.status == "carried_over", any_date=True),
             ).select_from(sub)
         )
     ).one()
     return OrderTabCounts(
-        all=row[0], needs_review=row[1], unassigned=row[2], delivered=row[3], failed=row[4]
-    )
+        all=row[0], needs_review=row[1], unassigned=row[2], delivered=row[3], failed=row[4],
+        needs_replanning=row[5],
+    )  # fmt: skip
 
 
 def _address_out(a: Address, lat: float | None, lng: float | None) -> OrderAddressOut:
@@ -440,7 +469,10 @@ def _address_out(a: Address, lat: float | None, lng: float | None) -> OrderAddre
     )
 
 
-def _order_out(o: Order, a: Address, lat: float | None, lng: float | None) -> OrderOut:
+def _order_out(
+    o: Order, a: Address, lat: float | None, lng: float | None,
+    left: replan.LastAttempt | None = None,
+) -> OrderOut:  # fmt: skip
     return OrderOut(
         id=o.id,
         external_ref=o.external_ref,
@@ -456,7 +488,13 @@ def _order_out(o: Order, a: Address, lat: float | None, lng: float | None) -> Or
         plan_id=o.plan_id,
         notes=o.notes,
         created_at=o.created_at,
-    )
+        carried_over_from=CarriedOverFrom(
+            date=left.date, plan_id=left.plan_id, route_id=left.route_id, vehicle=left.vehicle,
+            driver=left.driver, stop_status=left.stop_status,
+        )
+        if left
+        else None,
+    )  # fmt: skip
 
 
 @router.get("/orders/{order_id}", response_model=OrderOut, tags=["orders"])
@@ -471,7 +509,42 @@ async def get_order(order_id: uuid.UUID, claims: Console, session: TenantSession
     ).first()
     if row is None:
         raise not_found("order")
-    return _order_out(*row)
+    left = await replan.last_attempts(session, claims.org_id, [order_id])
+    return _order_out(*row, left.get(order_id))
+
+
+@router.post(
+    "/orders/replan",
+    response_model=OrdersChanged,
+    tags=["orders"],
+    summary="Move carried-over or failed orders to a new delivery date (#80)",
+    responses={409: {"description": "orders_changed"}},
+)
+async def replan_orders(
+    body: OrdersReplanIn, claims: Console, session: TenantSession, now: Now
+) -> OrdersChanged:
+    n = await replan.change(
+        session, org_id=claims.org_id, user_id=claims.user_id, order_ids=body.order_ids,
+        kind="replanned", to_date=body.delivery_date, now=now,
+    )  # fmt: skip
+    return OrdersChanged(updated=n)
+
+
+@router.post(
+    "/orders/cancel",
+    response_model=OrdersChanged,
+    tags=["orders"],
+    summary="Cancel carried-over or failed orders (#80)",
+    responses={409: {"description": "orders_changed"}},
+)
+async def cancel_orders(
+    body: OrdersCancelIn, claims: Console, session: TenantSession, now: Now
+) -> OrdersChanged:
+    n = await replan.change(
+        session, org_id=claims.org_id, user_id=claims.user_id, order_ids=body.order_ids,
+        kind="cancelled", to_date=None, now=now,
+    )  # fmt: skip
+    return OrdersChanged(updated=n)
 
 
 # --------------------------------------------------------------------------- pin review

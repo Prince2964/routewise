@@ -1,6 +1,6 @@
 "use server";
 
-import type { OrderAddress, OrderImport } from "@routewise/shared";
+import type { OrderAddress, OrderImport, OrdersChanged } from "@routewise/shared";
 import { revalidatePath } from "next/cache";
 
 import type { ActionResult } from "@/lib/action-result";
@@ -63,6 +63,29 @@ export async function setPin(
 ): Promise<ActionResult<OrderAddress>> {
   check(addressId);
   const result = await callApi<OrderAddress>("PATCH", `/v1/addresses/${addressId}/pin`, { location });
+  if (result.ok) revalidatePath("/orders");
+  return result;
+}
+
+function checkIds(ids: string[]): void {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every(isId)) {
+    throw new Error("bad ids");
+  }
+}
+
+/** #80: move carried-over or failed orders to a delivery date (today or later). */
+export async function replanOrders(ids: string[], deliveryDate: string): Promise<ActionResult<OrdersChanged>> {
+  checkIds(ids);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) throw new Error("bad date");
+  const result = await callApi<OrdersChanged>("POST", "/v1/orders/replan", { orderIds: ids, deliveryDate });
+  if (result.ok) revalidatePath("/orders");
+  return result;
+}
+
+/** #80: cancel carried-over or failed orders. */
+export async function cancelOrders(ids: string[]): Promise<ActionResult<OrdersChanged>> {
+  checkIds(ids);
+  const result = await callApi<OrdersChanged>("POST", "/v1/orders/cancel", { orderIds: ids });
   if (result.ok) revalidatePath("/orders");
   return result;
 }

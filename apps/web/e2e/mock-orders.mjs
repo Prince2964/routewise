@@ -145,9 +145,9 @@ export function ordersApi(method, url, body, role) {
       .filter((o) => !date || o.deliveryDate === date)
       .filter((o) => !term || o.externalRef.toLowerCase().includes(term) || o.customerName.toLowerCase().includes(term));
     const review = (o) => ["low_confidence", "pincode_fallback", "failed"].includes(o.address.geocodeStatus);
-    const counts = { all: base.length, needsReview: base.filter(review).length, unassigned: base.length, delivered: 0, failed: 0 };
+    const counts = { all: base.length, needsReview: base.filter(review).length, unassigned: base.length, delivered: 0, failed: 0, needsReplanning: 0 };
     const tab = q.get("tab") ?? "all";
-    const list = tab === "needs_review" ? base.filter(review) : tab === "delivered" || tab === "failed" ? [] : base;
+    const list = tab === "needs_review" ? base.filter(review) : tab === "delivered" || tab === "failed" || tab === "needs_replanning" ? [] : base;
     const page = Number(q.get("page") ?? 1);
     const size = Number(q.get("pageSize") ?? 25);
     return [200, { items: list.slice((page - 1) * size, page * size), total: list.length, page, pageSize: size, counts }];
