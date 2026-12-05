@@ -1,10 +1,11 @@
 """The customer's tracking link (#18): texted when the route starts and again when the stop is
 next; the public page shows status, ETA and (only while next) the van, never another
-customer's details; it expires after the day after delivery day; one IP can't hammer it."""
+customer's details; it expires 24 h after it's made, or an hour after the stop's outcome; one
+IP can't hammer it."""
 
 import hashlib
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 
 import pytest
@@ -15,6 +16,7 @@ from app.jobs import JOBS
 from tests import test_driver_actions as actions
 from tests.apienv import Env, error_code
 from tests.test_driver_actions import complete, deliver, iso, one, photo, set_cod, start
+from tests.test_driver_end_route import end as end_route
 from tests.test_driver_today import build, driver_of
 
 driver = actions.driver
@@ -111,9 +113,7 @@ def test_starting_the_route_texts_each_customer_a_link(env, people, driver, star
         token = token_of(env, stop)
         assert h == hashlib.sha256(token.encode()).digest()  # only the hash is kept
         assert sent_at == env.clock()
-        # The end of the day after the plan's day (IST).
-        assert expires.astimezone(actions.IST).date() == env.clock().date() + timedelta(days=2)
-        assert expires.astimezone(actions.IST).hour == 0
+        assert expires == env.clock() + timedelta(hours=24)  # 24 h after the route started
 
     # Starting again (a resend from the outbox) texts nobody twice.
     assert start(env, driver, started.route, startedAt=iso(env)).status_code in (200, 409)
@@ -200,9 +200,37 @@ def test_unknown_and_expired_links(env, started) -> None:
         res = view(env, bad)
         assert (res.status_code, error_code(res)) == (404, "not_found")
     token = token_of(env, started.stops[0])
-    env.clock.advance(2 * 24 * 3600)  # past the end of tomorrow
+    env.clock.advance(24 * 3600 - 1)
+    assert view(env, token).status_code == 200
+    env.clock.advance(1)  # 24 h after the route started
     res = view(env, token)
     assert (res.status_code, error_code(res)) == (410, "link_expired")
+
+
+def test_a_link_expires_an_hour_after_the_stop_s_outcome(env, people, driver, started) -> None:
+    first, second, third = started.stops
+    set_cod(env, first, 0)
+    res = deliver(env, driver, first, photoKey=photo(env, driver, first), capturedAt=iso(env))
+    assert res.status_code == 200, res.text
+    token = token_of(env, first)
+    body = view(env, token).json()
+    assert body["status"] == "delivered"
+    assert datetime.fromisoformat(body["expiresAt"]) == env.clock() + timedelta(hours=1)
+    assert view(env, token_of(env, second)).json()["status"] == "next"  # others unchanged
+
+    env.clock.advance(3600)
+    res = view(env, token)
+    assert (res.status_code, error_code(res)) == (410, "link_expired")
+    assert view(env, token_of(env, second)).status_code == 200
+
+    # Ending the route: the stops left (not attempted) expire an hour after the end.
+    res = end_route(env, driver, started.route, completedAt=iso(env))
+    assert res.status_code == 200, res.text
+    for stop in (second, third):
+        assert view(env, token_of(env, stop)).json()["status"] == "not_delivered"
+    env.clock.advance(3600)
+    for stop in (second, third):
+        assert view(env, token_of(env, stop)).status_code == 410
 
 
 def test_one_ip_can_t_hammer_the_page(make_env, people) -> None:
