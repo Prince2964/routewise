@@ -5,6 +5,7 @@
 // - makes sure the double-submit CSRF cookie exists
 // - passes the current path to server components (x-rw-pathname) for post-refresh redirects
 // Pages still verify the session themselves (lib/session.ts); this is not the only check.
+// Customers' tracking pages (/t/{token}, #18) are public and get no cookies at all.
 import { NextResponse, type NextRequest } from "next/server";
 
 import { ACCESS_COOKIE, CSRF_COOKIE, csrfCookie } from "@/lib/auth/cookies";
@@ -14,6 +15,7 @@ const PUBLIC_PATHS = ["/login"];
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  if (pathname.startsWith("/t/")) return NextResponse.next();
   const signedIn = request.cookies.has(ACCESS_COOKIE);
   const isPublic = PUBLIC_PATHS.includes(pathname);
 
