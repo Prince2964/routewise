@@ -377,6 +377,19 @@ export type Order = {
   createdAt: string;
   /** Carried-over and failed orders only: the route that left them undelivered (#80). */
   carriedOverFrom?: CarriedOverFrom | null;
+  /** The route it's on in its current plan (none: unplanned, or unserved by the plan). */
+  route?: OrderRoute | null;
+};
+
+/** The route an order is on in its current plan (the Orders page's Route column). */
+export type OrderRoute = {
+  planId: string;
+  /** YYYY-MM-DD: the plan's day */
+  date: string;
+  routeId: string;
+  /** Registration number, or the vehicle's name */
+  vehicle: string | null;
+  driver: string | null;
 };
 
 /** Where a carried-over or failed order was left (#80). */

@@ -61,6 +61,7 @@ from app.schemas import (
     OrderAddressOut,
     OrderList,
     OrderOut,
+    OrderRoute,
     OrdersCancelIn,
     OrdersChanged,
     OrdersReplanIn,
@@ -422,7 +423,10 @@ async def list_orders(
     left = await replan.last_attempts(
         session, claims.org_id, [o.id for o, *_ in rows if o.status in replan.REPLANNABLE]
     )
-    items = [_order_out(o, a, lat, lng, left.get(o.id)) for o, a, lat, lng in rows]
+    on = await replan.current_routes(
+        session, claims.org_id, [o.id for o, *_ in rows if o.plan_id is not None]
+    )
+    items = [_order_out(o, a, lat, lng, left.get(o.id), on.get(o.id)) for o, a, lat, lng in rows]
     return OrderList(items=items, total=total, page=page, page_size=page_size, counts=counts)
 
 
@@ -471,7 +475,7 @@ def _address_out(a: Address, lat: float | None, lng: float | None) -> OrderAddre
 
 def _order_out(
     o: Order, a: Address, lat: float | None, lng: float | None,
-    left: replan.LastAttempt | None = None,
+    left: replan.LastAttempt | None = None, on: replan.OnRoute | None = None,
 ) -> OrderOut:  # fmt: skip
     return OrderOut(
         id=o.id,
@@ -494,6 +498,12 @@ def _order_out(
         )
         if left
         else None,
+        route=OrderRoute(
+            plan_id=on.plan_id, date=on.date, route_id=on.route_id, vehicle=on.vehicle,
+            driver=on.driver,
+        )
+        if on
+        else None,
     )  # fmt: skip
 
 
@@ -510,7 +520,8 @@ async def get_order(order_id: uuid.UUID, claims: Console, session: TenantSession
     if row is None:
         raise not_found("order")
     left = await replan.last_attempts(session, claims.org_id, [order_id])
-    return _order_out(*row, left.get(order_id))
+    on = await replan.current_routes(session, claims.org_id, [order_id])
+    return _order_out(*row, left.get(order_id), on.get(order_id))
 
 
 @router.post(

@@ -453,6 +453,16 @@ class CarriedOverFrom(ApiModel):
     stop_status: Literal["not_attempted", "failed"]
 
 
+class OrderRoute(ApiModel):
+    """The route an order is on in its current plan (the Orders page's Route column)."""
+
+    plan_id: uuid.UUID
+    date: date
+    route_id: uuid.UUID
+    vehicle: str | None  # registration number, or the vehicle's name
+    driver: str | None
+
+
 class OrderOut(ApiModel):
     id: uuid.UUID
     external_ref: str
@@ -470,6 +480,8 @@ class OrderOut(ApiModel):
     created_at: datetime
     # Carried-over and failed orders only: where they were left (#80).
     carried_over_from: CarriedOverFrom | None = None
+    # On a route of its current plan (planned, assigned, out for delivery, delivered...).
+    route: OrderRoute | None = None
 
 
 class OrderTabCounts(ApiModel):

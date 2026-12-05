@@ -184,3 +184,28 @@ def test_drivers_and_other_orgs_can_t(env, driver, ended) -> None:
     assert stranger.post("/v1/orders/cancel", {"orderIds": [left]}).status_code == 404
     assert stranger.get("/v1/orders", fromRoute=str(ended.route)).json()["items"] == []
     assert order_row(env, left)[0] == "carried_over"
+
+
+def test_orders_on_a_route_say_which(env, ops, started) -> None:
+    """The Orders page's Route column: an order of a published plan names its route (it used to
+    say "Unassigned" next to "Assigned")."""
+    day = route_day(env).isoformat()
+    items = ops.get("/v1/orders", date=day).json()["items"]
+    assert len(items) == 3
+    for o in items:
+        assert o["status"] == "out_for_delivery"
+        assert o["route"]["routeId"] == str(started.route)
+        assert o["route"]["date"] == day and o["route"]["vehicle"].startswith("DL-1LA-")
+        assert o["route"]["driver"]
+    one_order = items[0]["id"]
+    assert ops.get(f"/v1/orders/{one_order}").json()["route"]["routeId"] == str(started.route)
+
+
+def test_a_replanned_order_is_on_no_route(env, ops, ended) -> None:
+    left = order_of(env, ended.stops[2])
+    tomorrow = (route_day(env) + timedelta(days=1)).isoformat()
+    assert (
+        ops.post("/v1/orders/replan", {"orderIds": [left], "deliveryDate": tomorrow}).status_code
+        == 200
+    )
+    assert ops.get(f"/v1/orders/{left}").json()["route"] is None
