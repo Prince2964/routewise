@@ -9,7 +9,8 @@
  * location callback sends them (see tracker.ts).
  *
  * `useTrackingProblem()` is "location" when tracking should run but can't (location
- * permission refused or location turned off): the Today screen says so.
+ * permission refused or location turned off), and "update" when this build doesn't have the
+ * native modules (`trackingSupported`: an app built before #95): the Today screen says so.
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
@@ -17,20 +18,23 @@ import { AppState } from "react-native";
 import { useAuth } from "../auth/AuthProvider";
 import { useRouteView } from "../outbox/OutboxProvider";
 import { useToday } from "../today/TodayProvider";
+import { trackingSupported } from "./native";
 import { SEND_EVERY_MS, type Tracker } from "./tracker";
 
-export type TrackingProblem = "location" | null;
+export type TrackingProblem = "location" | "update" | null;
 
 const ProblemContext = createContext<TrackingProblem>(null);
 
-/** The phone's tracker, loaded only when used (tests pass their own). */
-function deviceTracker(): Tracker {
+/** The phone's tracker, loaded only when used; null when the build lacks the native modules. */
+function deviceTracker(): Tracker | null {
+  if (!trackingSupported()) return null;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return (require("./device") as typeof import("./device")).tracker;
 }
 
-export function TrackingProvider({ children, tracker: given }: { children: ReactNode; tracker?: Tracker }) {
-  const tracker = useRef(given ?? deviceTracker()).current;
+/** `tracker`: tests pass their own, and `null` for a build without the native modules. */
+export function TrackingProvider({ children, tracker: given }: { children: ReactNode; tracker?: Tracker | null }) {
+  const tracker = useRef(given !== undefined ? given : deviceTracker()).current;
   const { api, state } = useAuth();
   const today = useToday();
   const view = useRouteView();
@@ -40,7 +44,7 @@ export function TrackingProvider({ children, tracker: given }: { children: React
   const apiRef = useRef(api);
   apiRef.current = api;
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !tracker) return;
     tracker.setSession({
       userId,
       post: (path, body) => apiRef.current.request(path, { method: "POST", body }),
@@ -55,6 +59,10 @@ export function TrackingProvider({ children, tracker: given }: { children: React
   useEffect(() => {
     // Until the saved route (or the server's) is in, we don't know: change nothing.
     if (!userId || !loaded) return;
+    if (!tracker) {
+      setProblem(shouldTrack && routeId ? "update" : null);
+      return;
+    }
     let live = true;
     const sync = () => {
       if (AppState.currentState !== "active") return;
@@ -81,14 +89,14 @@ export function TrackingProvider({ children, tracker: given }: { children: React
   // Signing out (this provider goes with the login): stop sharing the location.
   useEffect(
     () => () => {
-      tracker.stop().catch(() => undefined);
+      tracker?.stop().catch(() => undefined);
     },
     [tracker],
   );
 
   // While the app is open: send what's buffered (timers only run in the foreground).
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !tracker) return;
     const send = () => {
       if (AppState.currentState === "active") tracker.send().catch(() => undefined);
     };

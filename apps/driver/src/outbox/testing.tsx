@@ -241,8 +241,11 @@ export async function renderOnPhone(
   opts: {
     phone?: ReturnType<typeof newPhone>;
     locate?: () => Promise<{ lat: number; lng: number } | null>;
-    /** Location sharing (#17): wraps the screen in a TrackingProvider with this tracker. */
-    tracker?: Tracker;
+    /**
+     * Location sharing (#17): wraps the screen in a TrackingProvider with this tracker; `null`
+     * is a build without the native modules.
+     */
+    tracker?: Tracker | null;
   } = {},
 ) {
   const phone = opts.phone ?? newPhone();
@@ -257,7 +260,7 @@ export async function renderOnPhone(
       <AuthProvider tokens={tokens()} baseUrl="http://api.test" fetchImpl={server.fetchImpl} forgetLocalData={async () => undefined}>
         <TodayProvider cache={phone.cache}>
           <OutboxProvider deps={{ store, uuid, locate, askLocation, photos: server.photos }}>
-            {opts.tracker ? <TrackingProvider tracker={opts.tracker}>{ui}</TrackingProvider> : ui}
+            {opts.tracker !== undefined ? <TrackingProvider tracker={opts.tracker}>{ui}</TrackingProvider> : ui}
           </OutboxProvider>
         </TodayProvider>
       </AuthProvider>

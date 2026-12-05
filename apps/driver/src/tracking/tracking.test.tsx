@@ -134,3 +134,17 @@ test("no location permission: the driver is told, with a way to Settings", async
   expect(screen.queryByTestId("location-off")).toBeNull();
   expect(phone.location.started).toBe(true);
 });
+
+test("a build without the location modules: the route still starts, and the driver is asked to update", async () => {
+  const server = fakeServer();
+  await renderOnPhone(<TodayScreen onOpenStop={jest.fn()} />, server, { tracker: null });
+  expect(screen.queryByTestId("location-update")).toBeNull(); // nothing to share before Start
+
+  await fireEvent.press(screen.getByTestId("start-route"));
+  await settle();
+  expect(server.state.calls.some((c) => c.path === "/v1/driver/routes/route-1/start")).toBe(true);
+  expect(screen.getByTestId("location-update")).toHaveTextContent(/Update the app to share location/);
+  expect(screen.queryByTestId("location-off")).toBeNull(); // Settings can't fix this
+  expect(screen.queryByTestId("location-settings")).toBeNull();
+  expect(pings(server)).toHaveLength(0);
+});
