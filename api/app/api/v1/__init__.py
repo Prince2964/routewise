@@ -6,7 +6,7 @@ which `create_app` calls. Health checks stay unversioned in app.api.health.
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth, driver, fleet, live, me, orders, plans, tracking, users
+from app.api.v1 import analytics, auth, driver, fleet, live, me, orders, plans, tracking, users
 
 ROUTERS: list[APIRouter] = [
     auth.router,
@@ -18,6 +18,7 @@ ROUTERS: list[APIRouter] = [
     plans.router,
     tracking.router,
     live.router,
+    analytics.router,
 ]
 
 

@@ -900,3 +900,58 @@ export type LiveTicket = { ticket: string; expiresAt: string };
 export type LiveMessage =
   | { type: "snapshot"; positions: LivePosition[] }
   | { type: "position"; position: LivePosition };
+
+// --------------------------------------------------------------------------- analytics (#19)
+
+/** Totals over routes of published plans (rules in api/app/analytics.py). */
+export type AnalyticsCounts = {
+  routes: number;
+  plannedDistanceM: number;
+  /** Routes with GPS pings. */
+  trackedRoutes: number;
+  /** Planned km of the tracked routes: what `actualDistanceM` compares with. */
+  trackedPlannedDistanceM: number;
+  /** From GPS, over the tracked routes only. */
+  actualDistanceM: number;
+  stops: number;
+  delivered: number;
+  failed: number;
+  notAttempted: number;
+  /** Delivered stops with a time window. */
+  onTimeEligible: number;
+  onTime: number;
+};
+
+/** Km saved vs the nearest-neighbour baseline, over the plans that count. */
+export type AnalyticsSavings = {
+  plans: number;
+  baselineDistanceM: number;
+  /** Baseline minus planned (negative if the baseline was shorter). */
+  distanceM: number;
+  rupeesPaise: Paise;
+};
+
+export type AnalyticsDay = AnalyticsCounts & {
+  date: string;
+  /** null when filtering by driver or vehicle (km saved is per plan). */
+  savings: AnalyticsSavings | null;
+};
+
+export type AnalyticsDriver = AnalyticsCounts & {
+  /** null: routes whose driver was deleted. */
+  driver: DriverRef | null;
+};
+
+/** GET /v1/analytics?start=&end=[&depotId=&driverId=&vehicleId=] (console). */
+export type Analytics = {
+  start: string;
+  end: string;
+  timezone: string;
+  totals: AnalyticsCounts;
+  savings: AnalyticsSavings | null;
+  /** Every day of the range, oldest first. */
+  daily: AnalyticsDay[];
+  /** Most planned km first. */
+  drivers: AnalyticsDriver[];
+  failureReasons: { reason: FailureReason; count: number }[];
+};

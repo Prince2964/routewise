@@ -1003,3 +1003,58 @@ class LiveTicket(ApiModel):
 
     ticket: str
     expires_at: datetime
+
+
+# --------------------------------------------------------------------------- analytics (#19)
+
+
+class AnalyticsCounts(ApiModel):
+    """Totals over some routes of published plans (see app/analytics.py for the rules)."""
+
+    routes: int
+    planned_distance_m: int
+    tracked_routes: int  # routes with GPS pings
+    tracked_planned_distance_m: int  # planned km of those routes: compare with actual
+    actual_distance_m: int  # from GPS, over the tracked routes only
+    stops: int
+    delivered: int
+    failed: int
+    not_attempted: int
+    on_time_eligible: int  # delivered stops with a time window
+    on_time: int
+
+
+class AnalyticsSavings(ApiModel):
+    """Km saved vs the nearest-neighbour baseline, over the plans that count (#13)."""
+
+    plans: int
+    baseline_distance_m: int
+    distance_m: int  # baseline minus planned (negative if the baseline was shorter)
+    rupees_paise: int
+
+
+class AnalyticsDay(AnalyticsCounts):
+    date: date
+    savings: AnalyticsSavings | None  # None when filtering by driver or vehicle
+
+
+class AnalyticsDriver(AnalyticsCounts):
+    driver: DriverRef | None  # None: routes whose driver was deleted
+
+
+class FailureReasonCount(ApiModel):
+    reason: FailureReason
+    count: int
+
+
+class AnalyticsOut(ApiModel):
+    """GET /v1/analytics: published plans dated start..end (inclusive, org time zone)."""
+
+    start: date
+    end: date
+    timezone: str
+    totals: AnalyticsCounts
+    savings: AnalyticsSavings | None  # None when filtering by driver or vehicle
+    daily: list[AnalyticsDay]  # every day of the range, oldest first
+    drivers: list[AnalyticsDriver]  # most planned km first
+    failure_reasons: list[FailureReasonCount]  # most frequent first
