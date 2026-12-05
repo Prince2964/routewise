@@ -1,0 +1,283 @@
+// #17: Live Ops. The live socket (a ticket each time, reconnecting) and the screen: each route's
+// van where its driver last was, "last seen", and today's progress.
+import type { LivePosition, PlanDetail, PlanRoute, RouteStop } from "@routewise/shared";
+import { routeStyle } from "@routewise/shared";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { VanMarker } from "@/components/planner/planner-map";
+
+import { LiveOps } from "./live-ops";
+import { fetchTicket, type TicketResult, useLivePositions } from "./use-live-positions";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), replace: vi.fn(), push: vi.fn() }) }));
+
+// The map needs WebGL: stand in for it and keep what it was asked to draw.
+const drawn = vi.hoisted(() => ({ vans: [] as VanMarker[] }));
+vi.mock("@/components/planner/planner-map", () => ({
+  PlannerMap: ({ vans }: { vans?: VanMarker[] }) => {
+    drawn.vans = vans ?? [];
+    return <div data-testid="planner-map" />;
+  },
+}));
+
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
+  closed: number | null = null;
+  constructor(public url: string) {
+    FakeSocket.all.push(this);
+  }
+  send(msg: object) {
+    act(() => this.onmessage?.({ data: JSON.stringify(msg) }));
+  }
+  drop(code: number) {
+    act(() => this.onclose?.({ code }));
+  }
+  close(code: number) {
+    this.closed = code;
+  }
+}
+const lastSocket = () => FakeSocket.all[FakeSocket.all.length - 1];
+
+const NOW = Date.parse("2026-12-05T10:00:00Z");
+
+function pos(driverId: string, over: Partial<LivePosition> = {}): LivePosition {
+  return {
+    driverId,
+    routeId: null,
+    vehicleId: null,
+    time: new Date(NOW - 20_000).toISOString(),
+    location: { lat: 28.53, lng: 77.21 },
+    accuracyM: 15,
+    speedMps: 0,
+    headingDeg: 0,
+    batteryPct: 70,
+    ...over,
+  };
+}
+
+function tickets() {
+  let n = 0;
+  return vi.fn(async (): Promise<TicketResult> => ({ ticket: `t${++n}`, url: "ws://api.test/v1/live" }));
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+beforeEach(() => {
+  FakeSocket.all = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("useLivePositions", () => {
+  const WebSocketImpl = FakeSocket as unknown as typeof WebSocket;
+
+  it("connects with a ticket, goes live on the snapshot, and keeps the newest position", async () => {
+    const getTicket = tickets();
+    const { result } = renderHook(() => useLivePositions({ getTicket, WebSocketImpl }));
+    expect(result.current.status).toBe("connecting");
+    await flush();
+    expect(lastSocket().url).toBe("ws://api.test/v1/live?ticket=t1");
+
+    lastSocket().send({ type: "snapshot", positions: [pos("d-1")] });
+    expect(result.current.status).toBe("live");
+    expect(result.current.positions["d-1"].location.lat).toBe(28.53);
+
+    lastSocket().send({ type: "position", position: pos("d-1", { time: new Date(NOW).toISOString(), location: { lat: 28.6, lng: 77.3 } }) });
+    expect(result.current.positions["d-1"].location).toEqual({ lat: 28.6, lng: 77.3 });
+    lastSocket().send({ type: "nonsense" });
+    expect(Object.keys(result.current.positions)).toEqual(["d-1"]);
+  });
+
+  it("the session's time is up (4000): a new ticket straight away, positions kept", async () => {
+    const getTicket = tickets();
+    const { result } = renderHook(() => useLivePositions({ getTicket, WebSocketImpl }));
+    await flush();
+    lastSocket().send({ type: "snapshot", positions: [pos("d-1")] });
+    lastSocket().drop(4000);
+    expect(result.current.status).toBe("reconnecting");
+    expect(result.current.positions["d-1"]).toBeDefined();
+    await act(async () => vi.advanceTimersByTime(0));
+    await flush();
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(lastSocket().url).toContain("ticket=t2");
+  });
+
+  it("anything else: waits 1 s, then 2 s, ... and a snapshot resets the wait", async () => {
+    const getTicket = tickets();
+    renderHook(() => useLivePositions({ getTicket, WebSocketImpl }));
+    await flush();
+    lastSocket().drop(1006);
+    await act(async () => vi.advanceTimersByTime(999));
+    expect(FakeSocket.all).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTime(1));
+    await flush();
+    expect(FakeSocket.all).toHaveLength(2);
+
+    lastSocket().drop(1011);
+    await act(async () => vi.advanceTimersByTime(1999));
+    expect(FakeSocket.all).toHaveLength(2);
+    await act(async () => vi.advanceTimersByTime(1));
+    await flush();
+    expect(FakeSocket.all).toHaveLength(3);
+
+    lastSocket().send({ type: "snapshot", positions: [] });
+    lastSocket().drop(1006);
+    await act(async () => vi.advanceTimersByTime(1000));
+    await flush();
+    expect(FakeSocket.all).toHaveLength(4);
+  });
+
+  it("no ticket (API down): retries; signed out: goes to sign-in, no socket", async () => {
+    const getTicket = vi.fn<() => Promise<TicketResult>>().mockResolvedValueOnce(null).mockResolvedValue("signed_out");
+    const onSignedOut = vi.fn();
+    renderHook(() => useLivePositions({ getTicket, WebSocketImpl, onSignedOut }));
+    await flush();
+    expect(FakeSocket.all).toHaveLength(0);
+    await act(async () => vi.advanceTimersByTime(1000));
+    await flush();
+    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(FakeSocket.all).toHaveLength(0);
+  });
+
+  it("leaving the page closes the socket and stops reconnecting", async () => {
+    const getTicket = tickets();
+    const { unmount } = renderHook(() => useLivePositions({ getTicket, WebSocketImpl }));
+    await flush();
+    const ws = lastSocket();
+    unmount();
+    expect(ws.closed).toBe(1000);
+    ws.drop(1000);
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+});
+
+describe("fetchTicket", () => {
+  const ok = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+  const status = (s: number) => new Response("{}", { status: s });
+
+  it("returns the ticket and the socket's URL", async () => {
+    const post = vi.fn(async () => ok({ ticket: "t", url: "ws://x/v1/live", expiresAt: "" }));
+    expect(await fetchTicket(post)).toMatchObject({ ticket: "t", url: "ws://x/v1/live" });
+    expect(post).toHaveBeenCalledWith("/api/live/ticket", {});
+  });
+
+  it("an expired session is refreshed once, then the ticket asked for again", async () => {
+    const post = vi
+      .fn()
+      .mockResolvedValueOnce(status(401))
+      .mockResolvedValueOnce(status(200))
+      .mockResolvedValueOnce(ok({ ticket: "t", url: "ws://x" }));
+    expect(await fetchTicket(post)).toMatchObject({ ticket: "t" });
+    expect(post.mock.calls.map((c) => c[0])).toEqual(["/api/live/ticket", "/api/auth/refresh", "/api/live/ticket"]);
+  });
+
+  it("signed out when the refresh is refused or the ticket still is; null for anything else", async () => {
+    expect(await fetchTicket(vi.fn().mockResolvedValueOnce(status(401)).mockResolvedValueOnce(status(401)))).toBe("signed_out");
+    expect(
+      await fetchTicket(vi.fn().mockResolvedValueOnce(status(401)).mockResolvedValueOnce(status(200)).mockResolvedValueOnce(status(401))),
+    ).toBe("signed_out");
+    expect(await fetchTicket(vi.fn().mockResolvedValueOnce(status(503)))).toBeNull();
+    expect(await fetchTicket(vi.fn().mockRejectedValueOnce(new TypeError("offline")))).toBeNull();
+  });
+});
+
+function stop(i: number, over: Partial<RouteStop> = {}): RouteStop {
+  return {
+    id: `s-${i}`,
+    sequence: i,
+    location: { lat: 28.5 + i / 1000, lng: 77.2 },
+    status: "pending",
+    ...over,
+  } as RouteStop;
+}
+
+function route(id: string, over: Partial<PlanRoute> = {}): PlanRoute {
+  return {
+    id,
+    vehicle: { id: `v-${id}`, registrationNumber: `DL-1DM-${id}`, vehicleType: "Tata Ace" },
+    driver: { id: `d-${id}`, name: `Driver ${id}` },
+    path: null,
+    pathSource: "osrm",
+    stops: Array.from({ length: 4 }, (_, i) => stop(i + 1)),
+    status: "planned",
+    done: 0,
+    notAttempted: 0,
+    ...over,
+  } as PlanRoute;
+}
+
+function plan(routes: PlanRoute[]): PlanDetail {
+  return { id: "p-1", date: "2026-12-05", status: "published", version: 2, routesDetail: routes, unservedOrders: [] } as unknown as PlanDetail;
+}
+
+const DEPOT = { id: "dep-1", name: "Okhla Hub", location: { lat: 28.53, lng: 77.27 } };
+
+async function showLive(p: PlanDetail | null) {
+  const getTicket = tickets();
+  render(<LiveOps date="2026-12-05" depot={DEPOT} plan={p} live={{ getTicket, WebSocketImpl: FakeSocket as unknown as typeof WebSocket }} />);
+  await flush();
+  return lastSocket();
+}
+
+describe("Live Ops", () => {
+  it("each started route's van, in its route's colour, and when its driver was last seen", async () => {
+    const ws = await showLive(
+      plan([
+        route("1", { status: "in_progress", done: 1 }),
+        route("2", { status: "in_progress" }),
+        route("3"),
+      ]),
+    );
+    expect(screen.getByTestId("live-status")).toHaveTextContent("Connecting");
+    ws.send({ type: "snapshot", positions: [pos("d-1", { routeId: "1" })] });
+    expect(screen.getByTestId("live-status")).toHaveTextContent("Live");
+    expect(screen.getByTestId("on-the-road")).toHaveTextContent("2 on the road");
+
+    const rows = screen.getAllByTestId("live-route");
+    expect(within(rows[0]).getByText("Driver 1")).toBeInTheDocument();
+    expect(within(rows[0]).getByTestId("last-seen")).toHaveTextContent("Seen just now");
+    expect(within(rows[0]).getByText("1/4")).toBeInTheDocument();
+    expect(within(rows[1]).getByTestId("last-seen")).toHaveTextContent("No location yet");
+    expect(within(rows[2]).queryByTestId("last-seen")).toBeNull(); // not started
+
+    expect(drawn.vans).toEqual([
+      expect.objectContaining({ id: "d-1", label: "R1", color: routeStyle(1).color, stale: false, location: { lat: 28.53, lng: 77.21 } }),
+    ]);
+
+    // The van moves.
+    ws.send({ type: "position", position: pos("d-1", { routeId: "1", time: new Date(NOW).toISOString(), location: { lat: 28.55, lng: 77.22 } }) });
+    expect(drawn.vans[0].location).toEqual({ lat: 28.55, lng: 77.22 });
+  });
+
+  it("no ping for over 5 minutes: grey van, and the row says when it was last seen", async () => {
+    const ws = await showLive(plan([route("1", { status: "in_progress" })]));
+    ws.send({ type: "snapshot", positions: [pos("d-1", { routeId: "1", time: new Date(NOW - 6 * 60_000).toISOString() })] });
+    expect(drawn.vans[0].stale).toBe(true);
+    expect(screen.getByTestId("last-seen")).toHaveTextContent("Seen 6 min ago");
+  });
+
+  it("a position from the driver's other route (not this plan's) isn't drawn on this one", async () => {
+    const ws = await showLive(plan([route("1", { status: "in_progress" })]));
+    ws.send({ type: "snapshot", positions: [pos("d-1", { routeId: "another" }), pos("d-stranger")] });
+    expect(drawn.vans).toEqual([]);
+    expect(screen.getByTestId("last-seen")).toHaveTextContent("No location yet");
+  });
+
+  it("no published plan today: says so, and still connects", async () => {
+    await showLive(null);
+    expect(screen.getByTestId("live-empty")).toHaveTextContent("No published plan for today");
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+});

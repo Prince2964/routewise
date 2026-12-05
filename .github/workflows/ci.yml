@@ -297,7 +297,7 @@ jobs:
       - name: Start the API and the worker
         run: |
           # GEOCODER=fake: deterministic pins, no external calls.
-          docker run -d --name api --network host -e APP_ENV=test -e GEOCODER=fake -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci
+          docker run -d --name api --network host -e APP_ENV=test -e GEOCODER=fake -e API_CORS_ORIGINS=http://localhost:3200 -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci
           docker run -d --name worker --network host -e APP_ENV=test -e GEOCODER=fake -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:ci python -m app.worker
           for _ in $(seq 1 30); do
             curl -fsS http://localhost:8000/ready && exit 0
