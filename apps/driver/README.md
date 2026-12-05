@@ -200,7 +200,9 @@ it. On Android 13+ the app also asks to show notifications (without it the servi
 but its notification is hidden).
 
 - `src/tracking/policy.ts`: which fixes become pings (10 s and 50 m while moving, one a minute
-  parked or under 20% battery, every 2 minutes under 10%).
+  parked or under 20% battery, every 2 minutes under 10%). "One a minute" means the first fix
+  at least 60 s after the last ping; with the screen off Android delivers fixes 10 to 20 s
+  apart, so parked gaps on a phone are 60 to 80 s.
 - `src/tracking/buffer.ts`: pings in SQLite (a day at most), sent oldest first in batches of 500.
 - `src/tracking/tracker.ts`: the service and sending (from the location callback in the
   background, where JS timers don't run; every 10 s while the app is open).
