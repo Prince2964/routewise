@@ -28,6 +28,14 @@ describe("proxy", () => {
     expect(res.headers.get("x-middleware-request-x-rw-pathname")).toBe("/vehicles");
   });
 
+  it("leaves customers' tracking pages alone: no redirect, no cookies (#18)", () => {
+    for (const cookies of ["", "rw_access=a"]) {
+      const res = proxy(page("/t/AbCdEfGhIjKlMnOpQrSt_-", cookies));
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.cookies.getAll()).toEqual([]);
+    }
+  });
+
   it("shows /login to signed-out users", () => {
     const res = proxy(page("/login"));
     expect(res.headers.get("location")).toBeNull();

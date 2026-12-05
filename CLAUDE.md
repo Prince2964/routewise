@@ -39,6 +39,10 @@ Guidance for Claude Code when working in this repo.
   - **List pages** (Vehicles, Drivers): filters, the selected row (`?id=`), `?new=1` and the
     depot (`?depot=`, set by the top-right select and carried by the dock) live in the URL. The
     edit card sits beside the table and becomes a sheet below 1024px (`components/fleet/`).
+  - **Customer tracking page (#18):** `app/t/[token]/` (public: outside `(app)`, `proxy.ts`
+    skips `/t/` entirely, no cookies), `components/track/`, text in `lib/track.ts`. It polls
+    `app/api/track/[token]` every 30 s until the delivery is final. `referrer: no-referrer` and
+    `noindex` keep the token out of tile requests and search engines.
   - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
   - **Analytics (#19):** `app/(app)/(content)/analytics/`, maths and CSV in `lib/analytics.ts`,
     charts in `components/analytics/` (hand-drawn SVG: one axis, gaps for missing days, hover and

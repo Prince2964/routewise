@@ -6,6 +6,7 @@ import { analyticsApi } from "./mock-analytics.mjs";
 import { fleet } from "./mock-fleet.mjs";
 import { ordersApi } from "./mock-orders.mjs";
 import { plansApi } from "./mock-plans.mjs";
+import { trackApi } from "./mock-track.mjs";
 
 const PORT = Number(process.env.MOCK_API_PORT ?? 4010);
 const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata" };
@@ -90,6 +91,9 @@ const server = http.createServer(async (req, res) => {
     if (kind !== "access" || !userOf(email)) return error(res, 401, "unauthorized", "Sign in");
     return send(res, 200, { user: userOf(email), org: ORG });
   }
+
+  const tracked = trackApi(req.method, url); // public: no token
+  if (tracked) return send(res, tracked[0], tracked[1]);
 
   const [kind, email] = (req.headers.authorization ?? "").replace(/^Bearer /, "").split(":");
   const role = kind === "access" ? userOf(email)?.role : undefined;
