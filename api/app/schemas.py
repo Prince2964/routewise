@@ -1091,3 +1091,20 @@ class TrackView(ApiModel):
     destination: LatLng | None  # the customer's own pin
     van: TrackVan | None  # only while this stop is next, and only a recent position
     expires_at: datetime
+
+
+# --------------------------------------------------------------------------- org settings (#88)
+
+
+class OrgSettings(ApiModel):
+    """GET /v1/org/settings: how long the org keeps personal data."""
+
+    gps_retention_days: int  # phone GPS history (#88)
+    pod_photo_retention_days: int  # delivery photos (#16)
+
+
+class OrgSettingsPatch(ApiModel):
+    """PATCH /v1/org/settings (org admin): any subset."""
+
+    gps_retention_days: int | None = Field(default=None, ge=1, le=3650)
+    pod_photo_retention_days: int | None = Field(default=None, ge=1, le=3650)

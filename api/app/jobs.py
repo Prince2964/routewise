@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from sqlalchemy import delete, select
 
-from app import tracking_link
+from app import gps_retention, tracking_link
 from app.config import Settings
 from app.db.models import ImportJob, ImportRow
 from app.deps import Resources, set_org
@@ -128,6 +128,12 @@ async def purge_pod_photos(ctx: dict[str, Any]) -> None:
     await purge_expired(resources.sessions, ctx["photo_store"], now=ctx.get("now", utc_now)())
 
 
+async def purge_gps(ctx: dict[str, Any]) -> None:
+    """Daily (worker cron): delete GPS pings past each org's retention (#88)."""
+    resources: Resources = ctx["resources"]
+    await gps_retention.purge_expired(resources.sessions, now=ctx.get("now", utc_now)())
+
+
 JOBS: dict[str, Callable[..., Awaitable[None]]] = {
     "import_orders": import_orders,
     "purge_import": purge_import,
@@ -136,6 +142,7 @@ JOBS: dict[str, Callable[..., Awaitable[None]]] = {
     "send_tracking_links": send_tracking_links,
     "notify_next_stop": notify_next_stop,
     "purge_pod_photos": purge_pod_photos,
+    "purge_gps": purge_gps,
 }
 
 

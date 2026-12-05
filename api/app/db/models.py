@@ -127,6 +127,9 @@ class Org(IdMixin, TimestampMixin, Base):
     # Delivery photos (#16) are deleted this many days after the delivery (app/driver/
     # retention.py); the rest of the proof of delivery stays.
     pod_photo_retention_days: Mapped[int] = mapped_column(Integer, server_default=text("90"))
+    # Phone GPS pings (#17) are deleted this many days after they were recorded (#88,
+    # app/gps_retention.py). Location data is personal data (DPDP Act 2023).
+    gps_retention_days: Mapped[int] = mapped_column(Integer, server_default=text("90"))
 
     __table_args__ = (
         CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'", name="slug"),
@@ -134,6 +137,7 @@ class Org(IdMixin, TimestampMixin, Base):
         CheckConstraint("cost_per_vehicle_day_paise >= 0", name="cost_per_vehicle_day"),
         CheckConstraint("late_grace_minutes BETWEEN 0 AND 120", name="late_grace"),
         CheckConstraint("pod_photo_retention_days BETWEEN 1 AND 3650", name="pod_photo_retention"),
+        CheckConstraint("gps_retention_days BETWEEN 1 AND 3650", name="gps_retention"),
     )
 
 

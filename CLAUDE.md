@@ -115,6 +115,11 @@ Guidance for Claude Code when working in this repo.
     codes older than 2 days go too. The worker runs it daily at 03:00 IST (arq cron); on demand:
     `python -m app.cli purge-pod-photos [--as-of ...]`; per org: `set-photo-retention`. Orgs come
     from `pod_cleanup_orgs()` (SECURITY DEFINER, IDs only); the rest runs under RLS.
+  - **GPS retention (#88):** `api/app/gps_retention.py`. `gps_pings` older than
+    `orgs.gps_retention_days` (90, 1 to 3650) are deleted daily at 03:00 IST (arq cron, next to
+    the photo purge); orgs from `gps_cleanup_orgs()` (SECURITY DEFINER), deletes under RLS. CLI:
+    `purge-gps [--as-of ...]`, `set-gps-retention`. Org admins change both retention periods on
+    the console's Settings page (`GET/PATCH /v1/org/settings`).
   - **Tests:** jest-expo + React Native Testing Library 14, whose `render`, `fireEvent` and
     `act` are async (always `await` them). Screen tests use `src/today/testing.tsx` (real
     providers over a fake API). `pnpm --filter @routewise/driver test`; runs in CI.

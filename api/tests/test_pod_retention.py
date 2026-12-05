@@ -172,6 +172,5 @@ def test_the_worker_cleans_up_every_night_at_3_ist() -> None:
 
     from app.worker import WorkerSettings
 
-    (job,) = WorkerSettings.cron_jobs
-    assert job.name == "cron:purge_pod_photos"
+    job = next(j for j in WorkerSettings.cron_jobs if j.name == "cron:purge_pod_photos")
     assert (job.hour, job.minute) == ({21}, {30}) and WorkerSettings.timezone is UTC  # 03:00 IST

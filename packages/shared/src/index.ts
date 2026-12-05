@@ -982,3 +982,13 @@ export type TrackView = {
   van: { location: LatLng; time: string } | null;
   expiresAt: string;
 };
+
+// --------------------------------------------------------------------------- org settings (#88)
+
+/** GET /v1/org/settings (console); PATCH (org admin) takes any subset, 1 to 3650 days. */
+export type OrgSettings = {
+  /** Phone GPS history is deleted this many days after it was recorded. */
+  gpsRetentionDays: number;
+  /** Delivery photos are deleted this many days after the delivery. */
+  podPhotoRetentionDays: number;
+};

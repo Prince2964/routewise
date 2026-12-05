@@ -22,7 +22,7 @@ from app.auth.sms import ConsoleSmsSender, create_sms_sender
 from app.build_info import COMMIT
 from app.config import get_settings
 from app.deps import create_resources
-from app.jobs import JOBS, purge_pod_photos
+from app.jobs import JOBS, purge_gps, purge_pod_photos
 from app.log import configure_logging, get_logger
 from app.plans.runner import fail_stale_jobs, write_worker_heartbeat
 from app.storage import create_photo_store
@@ -75,9 +75,11 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     functions: ClassVar[list] = [func(job, name=name, timeout=3600) for name, job in JOBS.items()]
-    # Daily at 21:30 UTC (03:00 IST): delivery photos past retention, stale codes (#16).
+    # Daily at 21:30 UTC (03:00 IST): delivery photos past retention, stale codes (#16), and
+    # GPS pings past retention (#88).
     cron_jobs: ClassVar[list] = [
-        cron(purge_pod_photos, hour={21}, minute={30}, run_at_startup=False, timeout=3600)
+        cron(purge_pod_photos, hour={21}, minute={30}, run_at_startup=False, timeout=3600),
+        cron(purge_gps, hour={21}, minute={30}, run_at_startup=False, timeout=3600),
     ]
     timezone = UTC
     on_startup = startup
