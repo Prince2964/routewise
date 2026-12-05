@@ -13,10 +13,12 @@ import { fetchTicket, type TicketResult, useLivePositions } from "./use-live-pos
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), replace: vi.fn(), push: vi.fn() }) }));
 
 // The map needs WebGL: stand in for it and keep what it was asked to draw.
-const drawn = vi.hoisted(() => ({ vans: [] as VanMarker[] }));
+type Focus = { points: { lat: number; lng: number }[] } | null;
+const drawn = vi.hoisted(() => ({ vans: [] as VanMarker[], focus: null as Focus }));
 vi.mock("@/components/planner/planner-map", () => ({
-  PlannerMap: ({ vans }: { vans?: VanMarker[] }) => {
+  PlannerMap: ({ vans, focus }: { vans?: VanMarker[]; focus?: Focus }) => {
     drawn.vans = vans ?? [];
+    drawn.focus = focus ?? null;
     return <div data-testid="planner-map" />;
   },
 }));
@@ -273,6 +275,50 @@ describe("Live Ops", () => {
     ws.send({ type: "snapshot", positions: [pos("d-1", { routeId: "another" }), pos("d-stranger")] });
     expect(drawn.vans).toEqual([]);
     expect(screen.getByTestId("last-seen")).toHaveTextContent("No location yet");
+  });
+
+  it("Show all vans fits the vans on the road (not a finished route's last position)", async () => {
+    const ws = await showLive(
+      plan([route("1", { status: "in_progress" }), route("2", { status: "in_progress" }), route("3", { status: "completed" })]),
+    );
+    const button = screen.getByTestId("show-all-vans");
+    expect(button).toBeDisabled(); // no positions yet
+    ws.send({
+      type: "snapshot",
+      positions: [
+        pos("d-1", { routeId: "1", location: { lat: 28.45, lng: 77.03 } }),
+        pos("d-2", { routeId: "2", location: { lat: 28.6, lng: 77.2 } }),
+        pos("d-3", { routeId: "3", location: { lat: 28.7, lng: 77.1 } }),
+      ],
+    });
+    expect(button).toBeEnabled();
+    await act(async () => button.click());
+    expect(drawn.focus).toEqual({ points: [{ lat: 28.45, lng: 77.03 }, { lat: 28.6, lng: 77.2 }] });
+
+    // Again: a new request, so the map fits again even if nothing moved.
+    const first = drawn.focus;
+    await act(async () => button.click());
+    expect(drawn.focus).not.toBe(first);
+  });
+
+  it("clicking a route flies to its van; clicking it again unselects it, without flying", async () => {
+    const ws = await showLive(plan([route("1", { status: "in_progress" }), route("2", { status: "in_progress" })]));
+    ws.send({ type: "snapshot", positions: [pos("d-1", { routeId: "1", location: { lat: 28.45, lng: 77.03 } })] });
+    const [row1, row2] = screen.getAllByTestId("live-route");
+
+    await act(async () => row1.click());
+    expect(row1).toHaveAttribute("aria-pressed", "true");
+    expect(drawn.focus).toEqual({ points: [{ lat: 28.45, lng: 77.03 }] });
+
+    const flown = drawn.focus;
+    await act(async () => row1.click());
+    expect(row1).toHaveAttribute("aria-pressed", "false");
+    expect(drawn.focus).toBe(flown); // no new request
+
+    // A route with no position yet: selected (its stops are fitted), nowhere to fly.
+    await act(async () => row2.click());
+    expect(row2).toHaveAttribute("aria-pressed", "true");
+    expect(drawn.focus).toBe(flown);
   });
 
   it("no published plan today: says so, and still connects", async () => {

@@ -2,6 +2,7 @@
 
 import type { LatLng, LivePosition, PlanDetail, PlanProgress } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
+import { Truck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
@@ -10,6 +11,7 @@ import { pollProgress } from "@/components/planner/plan-progress";
 import { PlannerMap, type VanMarker } from "@/components/planner/planner-map";
 import { useProgressRefresh } from "@/components/planner/use-progress-refresh";
 import { FloatingPanel } from "@/components/rw/floating-panel";
+import { Button } from "@/components/ui/button";
 import { formatDay, plural } from "@/lib/format";
 import { isStale, lastSeen } from "@/lib/live";
 import { type NumberedRoute, numberRoutes, routeProgress, withProgress } from "@/lib/planner";
@@ -97,6 +99,20 @@ export function LiveOps({
     [routes, positions, now],
   );
   const onTheRoad = routes.filter(({ route }) => route.status === "in_progress").length;
+  // Where the vans on the road are (routes in progress with a position).
+  const roadVans = routes.flatMap(({ route }) => {
+    const p = route.status === "in_progress" ? positionFor(route, positions) : null;
+    return p ? [p.location] : [];
+  });
+  const [focus, setFocus] = useState<{ points: LatLng[] } | null>(null);
+
+  /** A row: select its route and fly to its van; again: unselect. */
+  const pickRoute = (route: NumberedRoute["route"]) => {
+    if (selectedId === route.id) return setSelectedId(null);
+    setSelectedId(route.id);
+    const p = positionFor(route, positions);
+    if (p) setFocus({ points: [p.location] });
+  };
 
   return (
     <>
@@ -108,6 +124,7 @@ export function LiveOps({
           unserved={[]}
           onSelect={(id) => setSelectedId((s) => (s === id ? null : id))}
           vans={vans}
+          focus={focus}
         />
       </div>
 
@@ -125,6 +142,20 @@ export function LiveOps({
               {depot.name} · {formatDay(date)}
             </p>
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="show-all-vans"
+            disabled={roadVans.length === 0}
+            title={roadVans.length === 0 ? "No van on the road has sent its location yet" : undefined}
+            onClick={() => {
+              setSelectedId(null);
+              setFocus({ points: roadVans });
+            }}
+          >
+            <Truck aria-hidden />
+            Show all vans
+          </Button>
         </FloatingPanel>
 
         <FloatingPanel
@@ -159,7 +190,7 @@ export function LiveOps({
                   position={positionFor(route, positions)}
                   now={now}
                   selected={route.id === selectedId}
-                  onSelect={() => setSelectedId((s) => (s === route.id ? null : route.id))}
+                  onSelect={() => pickRoute(route)}
                 />
               ))}
             </ul>
