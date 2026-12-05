@@ -115,6 +115,22 @@ earlier demo plans, published ones too, so all 200 orders come back for today. S
   `python -m app.cli set-cost-per-km --org demo-logistics --rupees 9.5`.
 - Without OSRM the plan still works, with straight-line distances and a warning.
 
+### A van on the live map without a phone
+
+`python -m app.cli simulate-trip` (in `api/`, dev only: it refuses unless `APP_ENV=dev`)
+drives one of today's published demo routes as if its driver had started it. It starts the
+route if needed, then sends a ping every 10 s moving along the route's road path through its
+stops at 25 km/h, through the same code as the app's pings. Open **Live Ops** to watch the
+van. By default it picks the route with the most stops in Gurugram, never Suresh Yadav's (that's
+the real test phone).
+
+- `--speedup 10`: ten times the distance per ping, to see a whole route in a few minutes.
+- `--driver "Sunil Rawat"`: another demo driver's route.
+- `--max-pings 30`, or Ctrl+C: stop. The route stays in progress. `seed-demo --publish` gives
+  a fresh plan.
+
+It sends no texts to customers (Start route from the app would queue delivery codes).
+
 ### Demo login for Google Play review
 
 Play reviewers can't receive our SMS, so the driver app has a demo login: one phone number

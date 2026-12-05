@@ -236,6 +236,38 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
     )
 
 
+async def _simulate_trip(resources: Any, settings: Any, args: argparse.Namespace) -> str:
+    from app import demo, simulate, tracking
+
+    day = _today_ist()
+    try:
+        async with resources.sessions() as session, session.begin():
+            trip = await simulate.choose_trip(
+                session, day=day, featured_phone=demo.FEATURED_DRIVER_PHONE, driver=args.driver,
+                from_depot=args.from_depot,
+            )  # fmt: skip
+        print(
+            f"{trip.driver_name}: {trip.stops} stops, {len(trip.path)} path points; "
+            f"a ping every {args.every_s} s (Ctrl+C stops; the route stays in progress)",
+            flush=True,
+        )
+
+        async def publish(pos: Any) -> None:
+            await tracking.publish(resources.redis, settings.redis_key_prefix, trip.org_id, pos)
+
+        played = await simulate.play(
+            resources.sessions, publish, trip, speed_kmh=args.speed_kmh, every_s=args.every_s,
+            speedup=args.speedup, report=lambda line: print(line, flush=True),
+            max_pings=args.max_pings,
+        )  # fmt: skip
+    except simulate.SimulateError as exc:
+        raise CliError(str(exc)) from None
+    return (
+        f"{'started and ' if played.started else ''}drove {trip.driver_name}'s route: "
+        f"{played.pings} pings, {played.km:.1f} km; the route is still in progress"
+    )
+
+
 def _today_ist() -> date:
     from zoneinfo import ZoneInfo
 
@@ -267,6 +299,10 @@ async def _run(args: argparse.Namespace) -> str:
             raise CliError(f"object storage at {settings.s3_endpoint_url}: {exc}") from None
         return f"{'created' if created else 'ok'}: bucket {settings.s3_bucket}"
 
+    if args.command == "simulate-trip" and settings.app_env != "dev":
+        # Invented positions must never reach a real org's live map.
+        raise CliError(f"simulate-trip runs only in dev (APP_ENV is {settings.app_env})")
+
     # Admin commands work across orgs: connect as the owner role (bypasses RLS).
     resources = create_resources(
         settings.model_copy(update={"database_url": settings.migration_database_url})
@@ -274,6 +310,8 @@ async def _run(args: argparse.Namespace) -> str:
     try:
         if args.command == "seed-demo":
             return await _seed_demo(resources, settings, args)
+        if args.command == "simulate-trip":
+            return await _simulate_trip(resources, settings, args)
         async with resources.sessions() as session, session.begin():
             if args.command == "set-cost-per-km":
                 if args.rupees < 0 or args.rupees > 1000:
@@ -402,6 +440,25 @@ def _parser() -> argparse.ArgumentParser:
         help="do nothing if the day already has a published demo plan (keeps started routes)",
     )  # fmt: skip
 
+    sim = sub.add_parser(
+        "simulate-trip",
+        help="dev only: drive a demo route with fake pings every 10 s (live map demos)",
+    )
+    sim.add_argument(
+        "--driver", help="the demo driver whose route to drive (default: most stops in Gurugram)"
+    )
+    sim.add_argument("--speed-kmh", type=float, default=25.0, help="van speed (default 25)")
+    sim.add_argument("--every-s", type=int, default=10, help="seconds between pings (default 10)")
+    sim.add_argument(
+        "--speedup", type=float, default=1.0,
+        help="cover N times the distance per ping, e.g. 10 to see a route in minutes",
+    )  # fmt: skip
+    sim.add_argument("--max-pings", type=int, default=None, help="stop after this many pings")
+    sim.add_argument(
+        "--from-depot", action="store_true",
+        help="drive from the depot and back (default: from the first stop to the last)",
+    )  # fmt: skip
+
     cost = sub.add_parser("set-cost-per-km", help="the org's running cost per km (Rs saved)")
     cost.add_argument("--org", required=True, help="org slug")
     cost.add_argument("--rupees", required=True, type=float, help="e.g. 8 or 9.5")
@@ -483,6 +540,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:  # simulate-trip runs until stopped
+        print("stopped", file=sys.stderr)
+        return 130
     return 0
 
 
