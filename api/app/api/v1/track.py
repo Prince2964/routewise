@@ -50,6 +50,8 @@ async def track(
         raise AppError("This tracking link has expired", code="link_expired", status_code=410)
     await set_org(session, found.org_id)
     v = await tracking_link.view(session, found, now)
+    if now >= v.expires_at:  # an hour after the stop's outcome
+        raise AppError("This tracking link has expired", code="link_expired", status_code=410)
     return TrackView(
         org_name=v.org_name, order_ref=v.order_ref, date=v.date, timezone=v.timezone,
         status=v.status, stops_before=v.stops_before, eta_s=v.eta_s,

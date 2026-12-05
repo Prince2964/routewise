@@ -257,8 +257,9 @@ Guidance for Claude Code when working in this repo.
     `send_tracking_links` (next to the codes); completing a stop queues `notify_next_stop`.
     Texts go through `SmsSender.send_tracking_link` (console until DLT/WhatsApp approval). The
     token is derived from the stop (HMAC), never stored: `tracking_links` keeps its SHA-256 and
-    the page finds it via `tracking_link_find()` (SECURITY DEFINER). Links expire at the end of
-    the day after the plan's day. The page never shows another customer's details; the van only
+    the page finds it via `tracking_link_find()` (SECURITY DEFINER). Links expire 24 h after they're
+    made (route start, never past the end of the day after the plan's day), and an hour after
+    the stop's outcome. The page never shows another customer's details; the van only
     while the stop is next. `simulate-trip` prints a few demo links.
   - **Delivery photos (#16):** `app/storage.py` (`PhotoStore`: `S3PhotoStore`, tests use
     `FakePhotoStore` via `env.photos`). The phone gets a presigned POST

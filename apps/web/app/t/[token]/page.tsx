@@ -35,7 +35,7 @@ export default async function Page({ params }: { params: Promise<{ token: string
     return <TrackViewPage token={token} initial={view} />;
   } catch (e) {
     if (e instanceof ApiFailure && e.status === 410) {
-      return <Gone title="This link has expired" text="Tracking links work until the end of the day after delivery." />;
+      return <Gone title="This link has expired" text="Tracking links stop working an hour after delivery, or a day after they were sent." />;
     }
     if (e instanceof ApiFailure && e.status === 404)
       return <Gone title="Link not found" text="Check the link in your message." />;

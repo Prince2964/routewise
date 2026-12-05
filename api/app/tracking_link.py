@@ -10,7 +10,10 @@ console sender (it only logs). Demo orgs always use the console sender.
   secret), so it can be texted twice without being stored. The database keeps only its
   SHA-256 (`tracking_links.token_hash`), and the public page finds the link through
   `tracking_link_find()` (SECURITY DEFINER: no org is known before the link is found).
-- **Expiry:** the end of the day after the plan's day (org time zone): 410 after that.
+- **Expiry:** 24 hours after the link is made (when the route starts), and never past the end
+  of the day after the plan's day (org time zone). Once the stop has an outcome (delivered,
+  failed, or not attempted when the route ended) the link stops working an hour later, so the
+  customer can still see "Delivered at ..." but not much more. 410 after that.
 - **What the page shows** (`view`): the company, the order number, the status (scheduled, on
   the way, next, delivered, failed, not delivered), how many stops come before this one, the
   ETA, the time window, the customer's own pin, and the van's position only while this stop is
@@ -61,6 +64,10 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{22}$")
 OPEN_STOP_STATUSES = ("pending", "arrived")
 # The van's last position is shown only if it is at most this old.
 VAN_MAX_AGE = timedelta(minutes=10)
+# A link works this long after it's made (route start) ...
+LINK_TTL = timedelta(hours=24)
+# ... and this long after its stop has an outcome.
+AFTER_OUTCOME = timedelta(hours=1)
 
 TrackStatus = Literal["scheduled", "on_the_way", "next", "delivered", "failed", "not_delivered"]
 
@@ -86,9 +93,15 @@ def midnight(day: date, tz: str) -> datetime:
     return datetime.combine(day, time(), tzinfo=ZoneInfo(tz))
 
 
-def expires_at(plan_date: date, tz: str) -> datetime:
-    """The end of the day after the plan's day."""
-    return midnight(plan_date + timedelta(days=2), tz)
+def expires_at(plan_date: date, tz: str, made_at: datetime) -> datetime:
+    """24 hours after the link is made, and never past the end of the day after the plan's
+    day."""
+    return min(made_at + LINK_TTL, midnight(plan_date + timedelta(days=2), tz))
+
+
+def expiry(stored: datetime, outcome_at: datetime | None) -> datetime:
+    """When a link stops working: its stored expiry, or an hour after its stop's outcome."""
+    return stored if outcome_at is None else min(stored, outcome_at + AFTER_OUTCOME)
 
 
 # --------------------------------------------------------------------------- sending
@@ -161,7 +174,7 @@ async def send_route_links(
                             "org_id": org_id,
                             "route_stop_id": stop_id,
                             "token_hash": token_hash(token_for(settings, org_id, stop_id)),
-                            "expires_at": expires_at(plan_date, tz),
+                            "expires_at": expires_at(plan_date, tz, now),
                         }
                         for stop_id, _, _ in rows
                     ]
@@ -392,6 +405,11 @@ async def view(s: AsyncSession, found: Found, now: datetime) -> View:
     ).all()
     before = sum(1 for st, _, _ in earlier if st in OPEN_STOP_STATUSES)
     status = _status(stop.status, route.status, before)
+    outcome_at = None
+    if stop.status not in OPEN_STOP_STATUSES:
+        outcome_at = stop.completed_at or completed or route.completed_at
+    elif route.status not in ("planned", "in_progress"):
+        outcome_at = route.completed_at
 
     eta = None
     van = None
@@ -433,5 +451,5 @@ async def view(s: AsyncSession, found: Found, now: datetime) -> View:
         eta_s=eta, window=(ws, we) if ws is not None and we is not None else None,
         completed_at=completed if status in ("delivered", "failed") else None,
         destination=(lat, lng) if lat is not None else None, van=van,
-        expires_at=found.expires_at,
+        expires_at=expiry(found.expires_at, outcome_at),
     )  # fmt: skip
