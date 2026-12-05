@@ -7,6 +7,9 @@ const WEB_PORT = 3200;
 
 export default defineConfig({
   testDir: "./e2e/real",
+  // One file at a time: the tests share one org, and orders.spec and plans.spec import the same
+  // sample file (plans.spec moves the undated orders to its own date). In parallel they raced.
+  workers: 1,
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: {
