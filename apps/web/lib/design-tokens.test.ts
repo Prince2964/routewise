@@ -4,6 +4,7 @@ import path from "node:path";
 
 import {
   BRAND,
+  CHART,
   MAP,
   ROUTE_COLORS,
   STATUS,
@@ -46,6 +47,12 @@ describe("globals.css mirrors packages/shared design tokens", () => {
     expect(cssVar("map-land")).toBe(MAP.land);
     expect(cssVar("map-road")).toBe(MAP.road);
     expect(cssVar("map-water")).toBe(MAP.water);
+  });
+
+  it("charts", () => {
+    expect(cssVar("chart-1")).toBe(CHART.series1);
+    expect(cssVar("chart-2")).toBe(CHART.series2);
+    expect(cssVar("chart-grid")).toBe(CHART.grid);
   });
 });
 

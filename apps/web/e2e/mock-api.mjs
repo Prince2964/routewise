@@ -2,6 +2,7 @@
 // Tokens are readable strings ("access:<email>:<n>") so the server can be stateless.
 import http from "node:http";
 
+import { analyticsApi } from "./mock-analytics.mjs";
 import { fleet } from "./mock-fleet.mjs";
 import { ordersApi } from "./mock-orders.mjs";
 import { plansApi } from "./mock-plans.mjs";
@@ -99,6 +100,8 @@ const server = http.createServer(async (req, res) => {
     if (Buffer.isBuffer(out)) return void res.writeHead(status, headers).end(out);
     return send(res, status, out);
   }
+  const analysed = analyticsApi(req.method, url, role);
+  if (analysed) return send(res, analysed[0], analysed[1]);
   const planned = plansApi(req.method, url, body, role, role ? userOf(email) : null);
   if (planned) return send(res, planned[0], planned[1]);
   const handled = fleet(req.method, url, body, role);
