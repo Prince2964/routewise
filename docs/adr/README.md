@@ -9,7 +9,7 @@ the old one, and the old one's status is updated to point at it.
 | [0001](0001-tenancy.md) | Tenancy with Postgres row-level security | accepted |
 | [0002](0002-geocoding-provider.md) | Geocoding provider | proposed |
 | [0003](0003-live-websocket-auth.md) | Live map WebSocket authentication with single-use tickets | accepted |
-| [0004](0004-demo-hosting.md) | Hosting the public demo (India region) | proposed |
+| [0004](0004-demo-hosting.md) | Hosting the public demo (India region) | accepted |
 
 Next: 0005.
 
