@@ -350,6 +350,14 @@ Guidance for Claude Code when working in this repo.
   pinned to the same tag as the `python (api)` CI job; change both together), Redis, OSRM,
   SeaweedFS (`s3`, S3-compatible photo storage; same tag as CI). OSRM
   data lives in `infra/osrm/data` (git-ignored).
+- `infra/deploy/` (#124, ADR 0004): the public demo on one box. `compose.yml` (everything,
+  only Caddy publishes ports; Caddy 172.30.0.10 and web 172.30.0.11 are the
+  `FORWARDED_ALLOW_IPS`), `Caddyfile`, the box's `.env.example` (`DOMAIN` is the one address
+  setting) and POSIX `sh` scripts (LF via `.gitattributes`, shellchecked in CI). Runbook:
+  `infra/deploy/README.md`. `apps/web/Dockerfile` builds the console with
+  `NEXT_OUTPUT=standalone`. `.github/workflows/deploy.yml` (manual or a `demo-*` tag) pushes
+  multi-arch images to GHCR and runs `deploy.sh <commit>` over SSH (secrets in the `demo`
+  environment). Image tags change in `compose.yml`, CI and the README together.
 
 ## Commands
 

@@ -226,9 +226,39 @@ jobs:
           curl -fsS http://localhost:8000/health | grep -F "\"commit\":\"${GITHUB_SHA::7}\""
           curl -fsS http://localhost:8000/ready
 
+      - name: Build the console image (arm64)
+        run: docker build -f apps/web/Dockerfile -t routewise-web:arm64 .
+
+      - name: The console image serves (arm64)
+        run: |
+          docker run -d --name web -p 3000:3000 -e API_URL=http://127.0.0.1:8000 routewise-web:arm64
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' web)
+            [ "$status" = healthy ] && break
+            sleep 2
+          done
+          [ "$status" = healthy ] || { docker logs web; echo "container is $status"; exit 1; }
+          curl -fsS http://localhost:3000/login | grep -q "RouteWise"
+
+      # infra/deploy: the scripts, the Compose file with generated secrets, the Caddyfile.
+      - name: Deploy files are valid
+        working-directory: infra/deploy
+        run: |
+          shellcheck ./*.sh
+          ./gen-env.sh
+          sed -i 's|^DOMAIN=.*|DOMAIN=demo.example.com|' .env
+          docker compose config --quiet
+          for env in "DOMAIN=demo.example.com" "DOMAIN=localhost -e TLS_ISSUER=internal"; do
+            # shellcheck disable=SC2086 # two -e flags in the second
+            docker run --rm -e $env -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
+              caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
+          done
+
       - name: Container logs
         if: failure()
-        run: docker logs api || true
+        run: |
+          docker logs api || true
+          docker logs web || true
 
   infra:
     name: infra (pester)

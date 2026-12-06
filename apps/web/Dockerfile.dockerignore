@@ -1,0 +1,14 @@
+# The build context is the repo root: send only what the console's image needs.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps/web
+!packages/shared
+**/node_modules
+**/.next
+**/.turbo
+apps/web/test-results
+apps/web/playwright-report
+apps/web/tsconfig.tsbuildinfo

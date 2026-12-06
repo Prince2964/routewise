@@ -1,0 +1,48 @@
+# The demo's front door (#124, ADR 0004): HTTPS for the three names under DOMAIN, from
+# Let's Encrypt (or Caddy's own CA with TLS_ISSUER=internal, for a local run).
+# Caddy replaces any X-Forwarded-For a client sends with the client's address, which the
+# console and the API then trust (#118).
+
+(tls-) {
+	# Let's Encrypt (the default)
+}
+
+(tls-internal) {
+	tls internal
+}
+
+(common) {
+	import tls-{$TLS_ISSUER}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+{$DOMAIN} {
+	import common
+	header X-Frame-Options DENY
+	request_body {
+		max_size 10MB # order imports are the largest uploads
+	}
+	reverse_proxy web:3000
+}
+
+api.{$DOMAIN} {
+	import common
+	request_body {
+		max_size 10MB
+	}
+	reverse_proxy api:8000
+}
+
+s3.{$DOMAIN} {
+	import common
+	request_body {
+		max_size 2MB # photos are under 1 MB (the presigned policy enforces it)
+	}
+	reverse_proxy s3:8333
+}
