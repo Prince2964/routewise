@@ -10,7 +10,7 @@ region=$(val OSRM_REGION); urls=$(val OSRM_PBF_URLS); bbox=$(val OSRM_BBOX)
 data=$(val OSRM_DATA_DIR); data=${data:-./osrm-data}
 osrm=ghcr.io/project-osrm/osrm-backend:v6.0.0
 osmium=routewise/osmium:1.15
-[ -n "$region" ] && [ -n "$urls" ] || { echo "set OSRM_REGION and OSRM_PBF_URLS in .env"; exit 1; }
+if [ -z "$region" ] || [ -z "$urls" ]; then echo "set OSRM_REGION and OSRM_PBF_URLS in .env"; exit 1; fi
 
 mkdir -p "$data/sources" "$data/work"
 data=$(cd "$data" && pwd)
