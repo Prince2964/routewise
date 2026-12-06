@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Logo } from "@/components/brand/logo";
 import { MapArt } from "@/components/shell/map-art";
 import { safeNext } from "@/lib/auth/security";
+import { demoEnabled } from "@/lib/demo";
 import { loginErrorMessage } from "@/lib/login-errors";
 
 import { LoginForm } from "./login-form";
@@ -39,6 +40,7 @@ export default async function LoginPage({
           <LoginForm
             next={safeNext(next)}
             initialError={error ? loginErrorMessage(error, null) : undefined}
+            demo={demoEnabled()}
           />
         </div>
         <p className="mt-6 text-sm text-muted-foreground">

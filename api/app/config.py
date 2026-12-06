@@ -95,6 +95,12 @@ class Settings(BaseSettings):
     demo_login_phone: str | None = None
     demo_login_code: SecretStr | None = None
     play_review_build: bool = False
+    # "Try the demo" (#119): `seed-demo` keeps a dispatcher with this email and password in the
+    # demo org, and the console (which reads the same two variables) signs visitors in as it
+    # from its server. Off unless both are set; outside dev and test the password must be
+    # 20+ characters (generate it).
+    demo_console_email: str | None = None
+    demo_console_password: SecretStr | None = None
 
     # --- customer tracking link (#18) ---
     # Where the console is served: links texted to customers are {public_web_url}/t/{token}.
@@ -193,7 +199,7 @@ class Settings(BaseSettings):
     @field_validator(
         "google_maps_api_key", "mappls_rest_key", "mappls_client_id", "mappls_client_secret",
         "geocode_centroid_hint_km", "demo_login_phone", "demo_login_code", "s3_endpoint_url",
-        "s3_public_url", mode="before",
+        "s3_public_url", "demo_console_email", "demo_console_password", mode="before",
     )  # fmt: skip
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:
@@ -211,6 +217,19 @@ class Settings(BaseSettings):
         code = self.demo_login_code.get_secret_value() if self.demo_login_code else None
         if code is not None and not (len(code) == 6 and code.isdigit()):
             raise ValueError("demo_login_code must be 6 digits")
+        return self
+
+    @model_validator(mode="after")
+    def _demo_console(self) -> "Settings":
+        if (self.demo_console_email is None) != (self.demo_console_password is None):
+            raise ValueError("Try the demo needs both DEMO_CONSOLE_EMAIL and DEMO_CONSOLE_PASSWORD")
+        password = self.demo_console_password
+        if (
+            password is not None
+            and self.app_env not in ("dev", "test")
+            and len(password.get_secret_value()) < 20
+        ):
+            raise ValueError("demo_console_password must be at least 20 characters (generate it)")
         return self
 
     @property

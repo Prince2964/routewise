@@ -37,6 +37,16 @@ test("rate limiting shows when to try again", async ({ page }) => {
   await expect(page.locator("form").getByRole("alert")).toHaveText("Too many attempts. Try again in 2 min.");
 });
 
+test("Try the demo signs in as the demo dispatcher, without typing anything (#119)", async ({ page, context }) => {
+  await page.goto("/login?next=%2Fdrivers");
+  await page.getByRole("button", { name: "Try the demo" }).click();
+  await expect(page).toHaveURL(/\/drivers$/);
+  await expect(page.getByTestId("org-name")).toHaveText(ORG_NAME);
+  const html = await page.content();
+  expect(html).not.toContain("correct-horse"); // the password stays on the server
+  expect((await context.cookies()).map((c) => c.name)).toContain("rw_access");
+});
+
 test("drivers are sent to the driver app", async ({ page, context }) => {
   await page.goto("/login");
   await signIn(page, "driver@sharma.test");

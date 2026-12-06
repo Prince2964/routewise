@@ -35,7 +35,12 @@ export default defineConfig({
     {
       command: `pnpm exec next start --port ${WEB_PORT}`,
       url: `http://localhost:${WEB_PORT}/login`,
-      env: { API_URL: `http://localhost:${API_PORT}` },
+      env: {
+        API_URL: `http://localhost:${API_PORT}`,
+        // Try the demo (#119) signs in as the mock's dispatcher.
+        DEMO_CONSOLE_EMAIL: "dispatch@sharma.test",
+        DEMO_CONSOLE_PASSWORD: "correct-horse",
+      },
       reuseExistingServer: !process.env.CI,
     },
   ],

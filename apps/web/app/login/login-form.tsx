@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Loader2, TriangleAlert } from "lucide-react";
+import { Eye, EyeOff, Loader2, Sparkles, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -26,34 +26,57 @@ const schema = z.object({
 });
 type Values = z.infer<typeof schema>;
 
-export function LoginForm({ next, initialError }: { next: string; initialError?: string }) {
+export function LoginForm({
+  next,
+  initialError,
+  demo = false,
+}: {
+  next: string;
+  initialError?: string;
+  /** Show "Try the demo" (#119): the server has the demo dispatcher's credentials. */
+  demo?: boolean;
+}) {
   const router = useRouter();
   const [error, setError] = useState<string | undefined>(initialError);
+  const [trying, setTrying] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { email: "", password: "" },
   });
 
-  async function onSubmit(values: Values) {
+  /** Posts to a sign-in route; true once signed in (and on the way to `next`). */
+  async function signIn(path: string, body: unknown): Promise<boolean> {
     setError(undefined);
     let res: Response;
     try {
-      res = await postJson("/api/auth/login", values);
+      res = await postJson(path, body);
     } catch {
       setError(loginErrorMessage(undefined, null));
-      return;
+      return false;
     }
     if (res.ok) {
       router.replace(next);
       router.refresh();
-      return;
+      return true;
     }
-    const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
-    setError(loginErrorMessage(body?.error?.code, res.headers.get("retry-after")));
+    const data = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
+    setError(loginErrorMessage(data?.error?.code, res.headers.get("retry-after")));
+    return false;
+  }
+
+  async function onSubmit(values: Values) {
+    await signIn("/api/auth/login", values);
+  }
+
+  async function tryDemo() {
+    setTrying(true);
+    // Stay "busy" once signed in: the page is about to change.
+    if (!(await signIn("/api/auth/demo", {}))) setTrying(false);
   }
 
   const submitting = form.formState.isSubmitting;
+  const busy = submitting || trying;
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-5">
@@ -118,10 +141,29 @@ export function LoginForm({ next, initialError }: { next: string; initialError?:
             </FormItem>
           )}
         />
-        <Button type="submit" className="h-10 w-full" disabled={submitting}>
+        <Button type="submit" className="h-10 w-full" disabled={busy}>
           {submitting ? <Loader2 aria-hidden className="animate-spin" /> : null}
           Sign in
         </Button>
+        {demo ? (
+          <div className="flex flex-col gap-3 border-t border-border pt-5">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 w-full"
+              disabled={busy}
+              onClick={tryDemo}
+              aria-describedby="try-demo-note"
+            >
+              {trying ? <Loader2 aria-hidden className="animate-spin" /> : <Sparkles aria-hidden />}
+              Try the demo
+            </Button>
+            <p id="try-demo-note" className="text-center text-xs text-muted-foreground">
+              A sample company with today&apos;s deliveries. Reset every night; don&apos;t enter real
+              customer data.
+            </p>
+          </div>
+        ) : null}
       </form>
     </Form>
   );
