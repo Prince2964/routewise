@@ -54,3 +54,6 @@ apps/web/playwright-report/
 
 # pnpm dev:up logs
 .dev/
+
+# The demo box (#124): road network files prepared by infra/deploy/osrm-prepare.sh
+infra/deploy/osrm-data/

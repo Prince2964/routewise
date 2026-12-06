@@ -1,0 +1,201 @@
+# The public demo on one box (#124, ADR 0004). Everything is configured by `.env` next to this
+# file (copy .env.example; `./gen-env.sh` fills in every secret). The domain is one setting:
+#   https://DOMAIN        the console
+#   https://api.DOMAIN    the API (console server, phones, the live WebSocket)
+#   https://s3.DOMAIN     photo uploads (presigned POSTs from the phones)
+# Only Caddy publishes ports. Runbook: README.md.
+name: routewise
+
+x-api-env: &api-env
+  APP_ENV: staging # never prod: the demo only ever uses the console SMS sender (ADR 0004)
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  DOCS_ENABLED: "false"
+  DATABASE_URL: postgresql+psycopg://routewise_app:${APP_DB_PASSWORD:?}@postgres:5432/routewise
+  MIGRATION_DATABASE_URL: postgresql+psycopg://routewise_owner:${OWNER_DB_PASSWORD:?}@postgres:5432/routewise
+  REDIS_URL: redis://redis:6379/0
+  OSRM_URL: http://osrm:5000
+  API_CORS_ORIGINS: https://${DOMAIN:?}
+  PUBLIC_WEB_URL: https://${DOMAIN:?}
+  JWT_SECRET: ${JWT_SECRET:?}
+  SMS_SENDER: console
+  GEOCODER: pincode
+  S3_ENDPOINT_URL: http://s3:8333
+  S3_PUBLIC_URL: https://s3.${DOMAIN:?}
+  S3_BUCKET: routewise-pod
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
+  DEMO_CONSOLE_EMAIL: ${DEMO_CONSOLE_EMAIL:-}
+  DEMO_CONSOLE_PASSWORD: ${DEMO_CONSOLE_PASSWORD:-}
+  DEMO_LOGIN_PHONE: ${DEMO_LOGIN_PHONE:-}
+  DEMO_LOGIN_CODE: ${DEMO_LOGIN_CODE:-}
+  OPTIMIZE_PER_ORG_PER_HOUR: ${OPTIMIZE_PER_ORG_PER_HOUR:-30}
+  # Per-IP limits see the visitor (#118): X-Forwarded-For is trusted from Caddy and the
+  # console only (their fixed addresses below); nothing else can reach the API.
+  FORWARDED_ALLOW_IPS: 172.30.0.10,172.30.0.11
+
+x-api-image: &api-image
+  image: ${IMAGE_REGISTRY:-ghcr.io/prince2964}/routewise-api:${IMAGE_TAG:-latest}
+  build:
+    context: ../..
+    dockerfile: api/Dockerfile
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+networks:
+  routewise:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
+  caddydata:
+  caddyconfig:
+
+services:
+  postgres:
+    # Same tag as infra/docker-compose.yml and CI (arm64: infra/deploy/README.md).
+    image: timescale/timescaledb-ha:pg16.15-ts2.32.0-r599.1
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: routewise
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: routewise
+      TIMESCALEDB_TELEMETRY: "off"
+    volumes: [pgdata:/home/postgres/pgdata]
+    networks: [routewise]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "routewise", "-d", "routewise"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    <<: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    networks: [routewise]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    <<: *logging
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    restart: unless-stopped
+    # Prepared once on the box: ./osrm-prepare.sh (data in ./osrm-data, git-ignored).
+    command: ["osrm-routed", "--algorithm", "mld", "--max-table-size", "1000", "/data/${OSRM_REGION:-delhi-ncr}.osrm"]
+    volumes: ["${OSRM_DATA_DIR:-./osrm-data}:/data:ro"]
+    networks: [routewise]
+    <<: *logging
+
+  s3:
+    image: chrislusf/seaweedfs:3.97
+    restart: unless-stopped
+    # The S3 identity comes from .env (generated keys), written at start: no keys in git.
+    environment:
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        printf '{"identities":[{"name":"routewise","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" > /tmp/s3.json &&
+        exec weed server -s3 -s3.config=/tmp/s3.json -dir=/data
+        -master.volumePreallocate=false -master.volumeSizeLimitMB=256
+    volumes: [s3data:/data]
+    networks: [routewise]
+    <<: *logging
+
+  # One-shot, before the API and worker start: roles and grants, migrations, the photo bucket.
+  migrate:
+    <<: [*api-image, *logging]
+    environment:
+      <<: *api-env
+      ADMIN_URL: postgresql://routewise:${POSTGRES_PASSWORD:?}@postgres:5432/postgres
+    command:
+      - sh
+      - -c
+      - >-
+        python -m app.cli db-bootstrap --admin-url "$$ADMIN_URL" &&
+        alembic upgrade head &&
+        until python -m app.cli storage-bootstrap; do sleep 2; done
+    healthcheck: { disable: true }
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [routewise]
+
+  api:
+    <<: [*api-image, *logging]
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [routewise]
+
+  worker:
+    <<: [*api-image, *logging]
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    environment: *api-env
+    healthcheck: { disable: true }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [routewise]
+
+  # Demo vans on the live map (#121). Stopped and started around the nightly reset.
+  simulator:
+    <<: [*api-image, *logging]
+    restart: unless-stopped
+    command: ["python", "-m", "app.cli", "simulate-demo", "--routes", "${SIMULATED_ROUTES:-4}"]
+    environment: *api-env
+    healthcheck: { disable: true }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [routewise]
+
+  web:
+    image: ${IMAGE_REGISTRY:-ghcr.io/prince2964}/routewise-web:${IMAGE_TAG:-latest}
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:8000
+      API_PUBLIC_URL: https://api.${DOMAIN:?}
+      DEMO_CONSOLE_EMAIL: ${DEMO_CONSOLE_EMAIL:-}
+      DEMO_CONSOLE_PASSWORD: ${DEMO_CONSOLE_PASSWORD:-}
+    depends_on: [api]
+    networks:
+      routewise: { ipv4_address: 172.30.0.11 }
+    <<: *logging
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      # "internal" for a local run (DOMAIN=localhost): Caddy's own CA instead of Let's Encrypt.
+      TLS_ISSUER: ${TLS_ISSUER:-}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [web, api, s3]
+    networks:
+      routewise: { ipv4_address: 172.30.0.10 }
+    <<: *logging

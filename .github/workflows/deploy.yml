@@ -1,0 +1,114 @@
+# Deploy the public demo (#124, ADR 0004). Run it from the Actions tab (Deploy -> Run workflow,
+# on main) or push a tag `demo-*`. It builds the API and console images natively on amd64 and
+# arm64, pushes them to GHCR as ghcr.io/<owner>/routewise-{api,web}:<commit> (and :latest),
+# then deploys that commit on the box over SSH (infra/deploy/deploy.sh). Without the DEPLOY_*
+# secrets (infra/deploy/README.md) it only builds and pushes.
+name: Deploy
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["demo-*"]
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: build ${{ matrix.image }} (${{ matrix.arch }})
+    strategy:
+      matrix:
+        image: [api, web]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - image: api
+            dockerfile: api/Dockerfile
+          - image: web
+            dockerfile: apps/web/Dockerfile
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          commit="${GITHUB_SHA::7}"
+          ref="ghcr.io/$owner/routewise-${{ matrix.image }}:$commit-${{ matrix.arch }}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -f "${{ matrix.dockerfile }}" \
+            --build-arg GIT_COMMIT="$commit" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$ref" .
+          docker push "$ref"
+
+  manifest:
+    name: multi-arch tags
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.tags.outputs.commit }}
+    steps:
+      - name: Tag <commit> and latest (amd64 + arm64)
+        id: tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          commit="${GITHUB_SHA::7}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for image in api web; do
+            base="ghcr.io/$owner/routewise-$image"
+            docker buildx imagetools create -t "$base:$commit" -t "$base:latest" \
+              "$base:$commit-amd64" "$base:$commit-arm64"
+          done
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: deploy to the box
+    needs: manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: demo
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - name: Secrets present?
+        id: check
+        run: |
+          if [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No DEPLOY_* secrets in the demo environment: images pushed, nothing deployed (infra/deploy/README.md)."
+          fi
+
+      - name: Deploy ${{ needs.manifest.outputs.commit }}
+        if: steps.check.outputs.ok == 'true'
+        env:
+          COMMIT: ${{ needs.manifest.outputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh_box() { ssh -i ~/.ssh/deploy -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" "$@"; }
+          # The box pulls with this run's token (it expires with the run), then deploys.
+          echo "$GH_TOKEN" | ssh_box "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
+          ssh_box "/opt/routewise/infra/deploy/deploy.sh '$COMMIT'"
+          ssh_box "docker logout ghcr.io"
