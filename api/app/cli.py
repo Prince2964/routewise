@@ -9,7 +9,8 @@
     python -m app.cli load-pincodes [data/pincodes.csv.gz]
     python -m app.cli aggregate-pincodes --source geonames IN.txt -o data/pincodes.csv.gz
     python -m app.cli purge-geocode-cache          (expired shared-cache rows; owner role)
-    python -m app.cli seed-demo [--date 2026-11-19] [--password-stdin] [--publish] [--if-no-plan]
+    python -m app.cli seed-demo [--date 2026-11-19] [--password-stdin] [--reset] [--publish]
+        [--if-no-plan]
     python -m app.cli set-cost-per-km --org acme --rupees 9.5
     python -m app.cli set-cost-per-van-day --org acme --rupees 1800
     python -m app.cli geocode-bakeoff --prepare-truth
@@ -213,6 +214,13 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
             if settings.demo_console_email and settings.demo_console_password
             else None
         )
+        reset = None
+        if args.reset:
+            keep = {args.admin_email} | ({dispatcher[0]} if dispatcher else set())
+            try:
+                reset = await demo.reset_demo_org(session, keep_emails=keep)
+            except ValueError as exc:
+                raise CliError(str(exc)) from None
         try:
             r = await demo.seed_demo(
                 session, day=day, admin_email=args.admin_email, password=password,
@@ -226,6 +234,16 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
     )
     if dispatcher is not None:
         out += f" (Try the demo: {dispatcher[0]})"
+    if reset is not None:
+        # After the commit: the photos and the live map's last positions (#122).
+        from app import tracking
+
+        photos = await _photo_store(settings).delete_prefix(f"pod/{reset.org_id}/")
+        await tracking.forget_positions(resources.redis, settings.redis_key_prefix, reset.org_id)
+        out = (
+            f"reset {demo.SLUG}: {reset.rows} rows, {reset.users_removed} visitors' users, "
+            f"{photos} photos deleted; settings back to defaults\n{out}"
+        )
     if not args.publish:
         return out
     if day != _today_ist():
@@ -510,6 +528,10 @@ def _parser() -> argparse.ArgumentParser:
     demo_p.add_argument(
         "--publish", action="store_true",
         help="also optimize and publish today's plan (replaces earlier demo plans, published too)",
+    )  # fmt: skip
+    demo_p.add_argument(
+        "--reset", action="store_true",
+        help="first delete everything in the demo org but its two accounts (the nightly reset)",
     )  # fmt: skip
     demo_p.add_argument(
         "--if-no-plan", action="store_true",

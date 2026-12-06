@@ -4,9 +4,11 @@ import io
 import uuid
 
 import pytest
+import redis
 
 from app import cli, demo
 from tests.apienv import Env
+from tests.apienv import seed as seed_org
 from tests.test_orders_api import Api
 from tests.test_plans_api import fake_osrm
 
@@ -245,3 +247,114 @@ def test_seed_demo_keeps_the_try_the_demo_dispatcher(env, monkeypatch, capsys) -
     assert seed(monkeypatch) == 0
     again = env.login(TRY_EMAIL, TRY_PASSWORD)
     assert again.status_code == 200 and again.json()["user"]["role"] == "dispatcher"
+
+
+def _org_rows(env: Env, org_id) -> dict[str, int]:
+    out = {}
+    for t in ("users", "drivers", "vehicles", "depots", "orders", "plans", "refresh_tokens"):
+        out[t] = env.db.execute(
+            f"SELECT count(*) FROM {t} WHERE org_id = %s", (org_id,)
+        ).fetchone()[0]
+    env.db.commit()
+    return out
+
+
+def test_reset_puts_the_demo_back_as_it_was_and_nothing_else(
+    env, monkeypatch, capsys, quick_solver
+) -> None:
+    """#122: the nightly reset deletes what visitors did (their drivers, vans, users, orders,
+    settings, photos, sessions, live positions) and reseeds; other orgs are untouched."""
+    from app.storage import FakePhotoStore
+
+    photos = FakePhotoStore()
+    monkeypatch.setattr(cli, "_photo_store", lambda _settings: photos)
+    monkeypatch.setenv("REDIS_KEY_PREFIX", env.settings.redis_key_prefix)  # the CLI's Redis keys
+    monkeypatch.setenv("DEMO_CONSOLE_EMAIL", TRY_EMAIL)
+    monkeypatch.setenv("DEMO_CONSOLE_PASSWORD", TRY_PASSWORD)
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    assert cli.main(["seed-demo", "--password-stdin", "--publish"]) == 0
+    capsys.readouterr()
+    org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    env.db.commit()
+    fresh = _org_rows(env, org)
+    other = seed_org(env.db)
+    env.db.commit()
+    other_before = _org_rows(env, other.org_id)
+
+    # A visitor's day: a van, a driver, a user, an order, new settings, a photo, a session.
+    try_access = env.login(TRY_EMAIL, TRY_PASSWORD).json()
+    api = Api(env, TRY_EMAIL, access=try_access["accessToken"])
+    depot = api.get("/v1/depots").json()[0]["id"]
+    assert (
+        api.post(
+            "/v1/vehicles", {"registrationNumber": "DL-9ZZ-0001", "capacity": 5, "depotId": depot}
+        ).status_code
+        == 201
+    )
+    res = api.post("/v1/drivers", {"name": "Visitor Driver", "phone": "+919000099999"})
+    assert res.status_code == 201, res.text
+    env.db.execute(
+        "INSERT INTO users (org_id, name, role, email) VALUES (%s, 'Someone', 'dispatcher', 'someone@visitor.test')",
+        (org,),
+    )
+    env.db.execute(
+        "UPDATE orgs SET gps_retention_days = 1, cost_per_km_paise = 1, late_grace_minutes = 60 WHERE id = %s",
+        (org,),
+    )
+    env.db.commit()
+    photos.put(f"pod/{org}/{uuid.uuid4()}/a.jpg")
+    photos.put(f"pod/{other.org_id}/{uuid.uuid4()}/b.jpg")
+    r = redis.Redis.from_url(str(env.settings.redis_url))
+    live = f"{env.settings.redis_key_prefix}live:last:{org}"
+    r.hset(live, "driver", "{}")
+    assert _org_rows(env, org)["vehicles"] == fresh["vehicles"] + 1
+
+    assert cli.main(["seed-demo", "--reset", "--publish"]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "reset demo-logistics" in out and "2 visitors' users" in out and "1 photos deleted" in out
+    )
+
+    after = _org_rows(env, org)
+    assert after == {**fresh, "refresh_tokens": 0}  # the same rows, and everyone signed out
+    settings = env.db.execute(
+        "SELECT gps_retention_days, pod_photo_retention_days, cost_per_km_paise, late_grace_minutes, is_demo "
+        "FROM orgs WHERE id = %s",
+        (org,),
+    ).fetchone()
+    env.db.commit()
+    assert settings == (90, 90, 800, 5, True)
+    assert env.refresh(try_access["refreshToken"]).status_code == 401
+    assert [k for k in photos.objects] == [
+        k for k in photos.objects if k.startswith(f"pod/{other.org_id}/")
+    ]
+    assert len(photos.objects) == 1
+    assert not r.exists(live)
+    r.close()
+    # Both accounts still sign in; today's plan is published again with all 200 orders.
+    assert env.login(EMAIL, PASSWORD).status_code == 200
+    assert env.login(TRY_EMAIL, TRY_PASSWORD).status_code == 200
+    assert (
+        env.db.execute(
+            "SELECT count(*) FROM orders WHERE org_id = %s AND plan_id IS NOT NULL", (org,)
+        ).fetchone()[0]
+        == 200
+    )
+    env.db.commit()
+    assert _org_rows(env, other.org_id) == other_before
+
+
+def test_reset_refuses_an_org_that_is_not_a_demo(env, monkeypatch, capsys) -> None:
+    assert seed(monkeypatch, "--password-stdin") == 0
+    env.db.execute("UPDATE orgs SET is_demo = false WHERE slug = %s", (demo.SLUG,))
+    env.db.commit()
+    org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    env.db.commit()
+    before = _org_rows(env, org)
+    try:
+        assert cli.main(["seed-demo", "--date", DAY, "--reset"]) == 1
+        assert "isn't a demo org" in capsys.readouterr().err
+        assert _org_rows(env, org) == before
+    finally:
+        env.db.execute("UPDATE orgs SET is_demo = true WHERE slug = %s", (demo.SLUG,))
+        env.db.commit()
