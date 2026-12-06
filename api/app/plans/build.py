@@ -53,10 +53,11 @@ class RouteOut:
 
 
 def time_limit_s(stops: int, override: float | None, cap: float) -> float:
-    """10 s up to 100 stops, 30 s up to 300, 60 s above; an override within the cap."""
+    """10 s up to 100 stops, 30 s above (#30: 500 stops reach 15%+ fewer km than nearest
+    neighbour well within it); an override within the cap."""
     if override is not None:
         return max(1.0, min(override, cap))
-    return 10.0 if stops <= 100 else 30.0 if stops <= 300 else min(60.0, cap)
+    return 10.0 if stops <= 100 else min(30.0, cap)
 
 
 def service_s(order_service_s: int, default_s: int) -> int:

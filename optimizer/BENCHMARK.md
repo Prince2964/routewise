@@ -11,6 +11,7 @@ python -m routewise_optimizer.bench --json          # same, as JSON
 python -m routewise_optimizer.bench --stops 500 --vehicles 20   # stretch; matrix from live OSRM
 python -m routewise_optimizer.bench --write-data    # regenerate dataset + matrix (needs OSRM)
 python -m routewise_optimizer.bench --production    # the API's solver settings (#49, below)
+python -m routewise_optimizer.bench --dataset delhi_ncr_500 --production --time-limit 25   # #30
 ```
 
 ## Results
@@ -166,3 +167,39 @@ no more stops unserved than the baseline, and that both solutions pass `check_so
 laptop the solver passes 15% within 2 s, which leaves a wide margin for slower CI runners.
 `test_acceptance_compact_routes` checks the #49 target (see "Compact routes"). To skip both
 locally: `pytest -m "not bench"`.
+
+## 500 stops / 20 vans (#30)
+
+The stretch goal: at least 15% fewer km than nearest neighbour **in under 30 s**, with no more
+stops unserved. When #30 was opened (one start, distance only) the solver managed 2.7% in 20 s.
+
+**What changed:** nothing in the search itself. The #49 settings (3 starts in parallel, van cost,
+long-leg penalty) already do most of the work; at 500 stops the fixed limit of 500 solutions per
+start just ended the search too early (~10 s, 13-16%). Solutions come more slowly as the search
+goes on, and unevenly, so the limit now grows for large plans: `solution_limit_for(stops,
+base)` keeps 500 up to 300 stops and allows 700 (7/5) above. The API also caps every plan
+over 100 stops at 30 s (it was 60 s above 300 stops). When the cap ends the search, the job
+says so (`hitTimeLimit`) and a rerun may differ slightly; below the cap the plan is
+reproducible as before.
+
+**Zones were not needed** for the target, so they're not built; they remain the next step if
+plans grow past ~800 stops or Phase 2's mid-day re-solves need to be faster.
+
+Run on 2026-12-06 (Ryzen 5 7640HS), production settings, `--time-limit 25`, matrix from OSRM.
+The seed-5 set is committed (`delhi_ncr_500`, with its matrix) and CI runs it
+(`test_acceptance_500_stops_20_vehicles`).
+
+| Dataset | Method | Time | Total km | Vans | Unserved | Avg span | Fewer km |
+|---|---|---|---|---|---|---|---|
+| seed 5 (committed) | Nearest neighbour | 0.0 s | 1,409.4 | 20 | 15 | 11.3 km | |
+| | Before (#49 settings, 500 solutions) | 10.9 s | 1,191.6 | 17 | 0 | 7.4 km | 15.5% |
+| | **#30 (700 solutions, 25 s cap)** | 25.1 s | **1,161.8** | 17 | 0 | 7.1 km | **17.6%** |
+| seed 11 | Nearest neighbour | 0.1 s | 1,627.0 | 20 | 2 | 13.3 km | |
+| | Before | 10.4 s | 1,276.2 | 16 | 0 | 10.1 km | 21.6% |
+| | **#30** | 25.1 s | **1,247.9** | 16 | 0 | 9.9 km | **23.3%** |
+| seed 23 | Nearest neighbour | 0.1 s | 1,594.0 | 20 | 7 | 13.6 km | |
+| | Before | 9.7 s | 1,385.7 | 16 | 0 | 11.5 km | 13.1% (missed) |
+| | **#30** | 21.0 s | **1,306.1** | 16 | 0 | 12.1 km | **18.1%** |
+
+The 200-stop benchmark is unchanged: it stays under 300 stops, so it keeps 500 solutions and
+its #49 numbers above.

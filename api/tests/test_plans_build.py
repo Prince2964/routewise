@@ -21,8 +21,8 @@ def van(capacity=10, shift=(8 * H, 20 * H)):
 def test_time_limits_and_service_time() -> None:
     assert build.time_limit_s(40, None, 120) == 10
     assert build.time_limit_s(250, None, 120) == 30
-    assert build.time_limit_s(500, None, 120) == 60
-    assert build.time_limit_s(500, None, 45) == 45  # capped
+    assert build.time_limit_s(500, None, 120) == 30  # #30: 500 stops fit in 30 s
+    assert build.time_limit_s(500, None, 20) == 20  # capped
     assert build.time_limit_s(10, 500, 120) == 120  # override capped
     assert build.time_limit_s(10, 0.2, 120) == 1  # at least 1 s
     assert build.service_s(0, 300) == 300 and build.service_s(120, 300) == 120

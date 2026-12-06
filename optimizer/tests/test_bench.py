@@ -10,6 +10,7 @@ from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.bench import dataset as ds
 from routewise_optimizer.bench import matrix as mx
 from routewise_optimizer.bench.__main__ import PRODUCTION, main, run
+from routewise_optimizer.vrptw import solution_limit_for
 
 # Delhi NCR bounding box used for the OSRM cut (infra/osrm): west, south, east, north.
 NCR = (76.75, 28.15, 77.65, 28.95)
@@ -277,3 +278,38 @@ def test_acceptance_compact_routes(dataset, saved_matrix) -> None:
     assert solver["vehicles_used"] <= TODAY_VANS
     assert solver["unserved"] <= TODAY_UNSERVED
     assert c["longest_leg_km"] <= 13, c  # was 19.1 km (and R3's cross-city zigzag in the demo)
+
+
+# ------------------------------------------------------------------ #30 500 stops
+
+LARGE_TIME_LIMIT_S = 25.0  # a cap below the 30 s target; the solution limit usually ends it
+
+
+@pytest.mark.bench
+def test_acceptance_500_stops_20_vehicles() -> None:
+    """#30: with the API's settings (solution limit scaled for size), 500 stops / 20 vans reach
+    at least 15% fewer km than nearest neighbour in under 30 s, leaving no more stops
+    unserved, and every route passes check_solution."""
+    large = ds.load("delhi_ncr_500")
+    assert (len(large["stops"]), len(large["vehicles"])) == (500, 20)
+    options = SolveOptions(
+        time_limit_s=LARGE_TIME_LIMIT_S,
+        solution_limit=solution_limit_for(500, PRODUCTION["solution_limit"]),
+        long_leg_threshold_m=PRODUCTION["long_leg_threshold_m"],
+        long_leg_penalty_pct=PRODUCTION["long_leg_penalty_pct"],
+    )
+    r = run(large, mx.load(large), options, van_cost_m=int(PRODUCTION["van_cost_km"] * 1000),
+            starts=PRODUCTION["starts"])  # fmt: skip
+    solver, baseline = r["solver"], r["baseline"]
+    assert solver["status"] == "ok"
+    assert solver["violations"] == [] and baseline["violations"] == []
+    assert solver["solve_time_s"] < 30
+    assert r["serves_at_least_as_many"], (solver["unserved"], baseline["unserved"])
+    assert r["saving_pct"] >= 15, r["saving_pct"]
+
+
+def test_solution_limit_grows_only_for_large_plans() -> None:
+    assert solution_limit_for(200, 500) == 500
+    assert solution_limit_for(300, 500) == 500
+    assert solution_limit_for(301, 500) == 700
+    assert solution_limit_for(500, 0) == 0  # no limit stays none

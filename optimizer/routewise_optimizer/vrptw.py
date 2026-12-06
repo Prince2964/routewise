@@ -51,6 +51,16 @@ METAHEURISTICS = tuple(n for n in _META if n != "UNSET")
 # --------------------------------------------------------------------------- problem
 
 
+# #30: past this many stops, solutions come slower and the base solution limit (500, #49) ends
+# the search too early (13-16% fewer km at 500 stops); 7/5 of it reaches 17-23% in under 25 s.
+LARGE_PLAN_STOPS = 300
+
+
+def solution_limit_for(stops: int, base: int) -> int:
+    """The solution limit for a problem with this many stops (0 = none stays none)."""
+    return base if base == 0 or stops <= LARGE_PLAN_STOPS else base * 7 // 5
+
+
 @dataclass(frozen=True)
 class Stop:
     node: int  # row/column of this stop in the matrices
