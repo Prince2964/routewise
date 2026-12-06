@@ -324,9 +324,14 @@ Guidance for Claude Code when working in this repo.
     run), and the console's login page shows a button that posts to `app/api/auth/demo` (signs
     in on the server; the password never reaches the browser). Dispatchers can't change
     settings or users: keep new admin-only features `org_admin`.
-    `simulate-trip` (`app/simulate.py`, **dev only**: the CLI refuses unless `APP_ENV=dev`, and
+    `simulate-trip` (`app/simulate.py`, dev and staging only: the CLI refuses otherwise, and
     it only touches the demo org) drives a demo route with fake pings through `tracking.ingest`
-    and `tracking.publish`, for live-map demos without a phone.
+    and `tracking.publish`, for live-map demos without a phone. `simulate-demo` (#121, the
+    public demo's Compose service) keeps `--routes` (4) vans on the road: they stand at each stop
+    for its service time, record outcomes through `actions.complete_stop` (`outcome_of`: ~8%
+    failed, fixed per stop; deliveries upload `app/assets/demo-pod.jpg` via `PhotoStore.upload`
+    with the cash due), end routes at the depot, resume routes already on the road, and never
+    take the featured driver's route.
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
     selector event loop). The API depends on `../optimizer`: `pip install -e ../optimizer` before
     `pip install -e ".[dev]"`. `api/Dockerfile` builds the image (API and worker) from the repo

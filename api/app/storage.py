@@ -76,6 +76,11 @@ class PhotoStore(Protocol):
         be reached."""
         ...
 
+    async def upload(self, key: str, data: bytes) -> None:
+        """Store a JPEG from the server itself (the demo simulator's photos, #121; phones
+        upload with a presigned POST)."""
+        ...
+
 
 class S3PhotoStore:
     def __init__(self, settings: Settings) -> None:
@@ -158,6 +163,17 @@ class S3PhotoStore:
     async def delete(self, keys: list[str]) -> set[str]:
         return await asyncio.to_thread(self._delete, keys) if keys else set()
 
+    def _put(self, key: str, data: bytes) -> None:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            self._client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=JPEG)
+        except (BotoCoreError, ClientError) as e:
+            raise StorageUnavailable(str(e)) from e
+
+    async def upload(self, key: str, data: bytes) -> None:
+        await asyncio.to_thread(self._put, key, data)
+
     def ensure_bucket(self) -> bool:
         """Create the bucket if it doesn't exist (dev and CI; `app.cli storage-bootstrap`).
         True if it was created."""
@@ -193,6 +209,11 @@ class FakePhotoStore:
 
     def presign_get(self, key: str, *, ttl_s: int) -> str:
         return f"http://fake-store/pod/{key}?ttl={ttl_s}"
+
+    async def upload(self, key: str, data: bytes) -> None:
+        if self.down:
+            raise StorageUnavailable("fake store is down")
+        self.put(key, len(data))
 
     async def stat(self, key: str) -> StoredObject | None:
         if self.down:
