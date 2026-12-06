@@ -155,11 +155,12 @@ services:
       redis: { condition: service_healthy }
     networks: [routewise]
 
-  # Demo vans on the live map (#121). Stopped and started around the nightly reset.
+  # Demo vans on the live map (#121): every route but the featured driver's, by the plan's
+  # times (#133). Stopped and started around the nightly reset.
   simulator:
     <<: [*api-image, *logging]
     restart: unless-stopped
-    command: ["python", "-m", "app.cli", "simulate-demo", "--routes", "${SIMULATED_ROUTES:-4}"]
+    command: ["python", "-m", "app.cli", "simulate-demo"]
     environment: *api-env
     healthcheck: { disable: true }
     depends_on:
