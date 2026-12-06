@@ -7,7 +7,8 @@ import { formatDay, formatRupees, maskPhone, timeWindow } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Orders for the day. Phones are masked here (personal data); the full number is in the
- * order's detail. The Route column fills in once routes are planned (#12, #14). */
+ * order's detail. The Route column names the order's route in its current plan, links to it in
+ * the planner, and says where a carried-over or failed order was left (#80). */
 const REVIEW = new Set(["low_confidence", "pincode_fallback", "failed"]);
 
 /** Ticking rows for a bulk action (#80: move to a date, cancel). */
@@ -126,8 +127,18 @@ export function OrdersTable({
                   </div>
                   <div className="max-w-56 truncate text-muted-foreground">{carriedOverText(o.carriedOverFrom)}</div>
                 </div>
+              ) : o.route ? (
+                <Link
+                  href={`/route-planner?date=${o.route.date}&plan=${o.route.planId}&route=${o.route.routeId}`}
+                  className="block max-w-48 truncate text-sm font-medium text-brand underline-offset-2 hover:underline"
+                  data-testid="order-route"
+                >
+                  {[o.route.vehicle ?? "Route", o.route.driver].filter(Boolean).join(" · ")}
+                </Link>
               ) : (
-                <span className="text-sm text-muted-foreground italic">Unassigned</span>
+                <span className="text-sm text-muted-foreground italic">
+                  {o.planId ? "Not on a route" : "Unassigned"}
+                </span>
               )}
             </TableCell>
             <TableCell className="pr-5">

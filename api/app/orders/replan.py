@@ -76,6 +76,42 @@ async def last_attempts(
     }
 
 
+@dataclass
+class OnRoute:
+    """The route an order is on in its current plan."""
+
+    plan_id: uuid.UUID
+    date: date
+    route_id: uuid.UUID
+    vehicle: str | None
+    driver: str | None
+
+
+async def current_routes(
+    s: AsyncSession, org_id: uuid.UUID, order_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, OnRoute]:
+    """For each order with a plan, the route it's on in that plan (none if it's unserved)."""
+    if not order_ids:
+        return {}
+    rows = await s.execute(
+        select(
+            RouteStop.order_id, Plan.id, Plan.plan_date, Route.id,
+            Vehicle.registration_number, Vehicle.name, Driver.name,
+        )
+        .join(Route, and_(Route.org_id == RouteStop.org_id, Route.id == RouteStop.route_id))
+        .join(Plan, and_(Plan.org_id == Route.org_id, Plan.id == Route.plan_id))
+        .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id,
+                          Order.plan_id == Plan.id))
+        .join(Vehicle, and_(Vehicle.org_id == Route.org_id, Vehicle.id == Route.vehicle_id))
+        .outerjoin(Driver, and_(Driver.org_id == Route.org_id, Driver.id == Route.driver_id))
+        .where(RouteStop.org_id == org_id, RouteStop.order_id.in_(order_ids))
+    )  # fmt: skip
+    return {
+        oid: OnRoute(plan, day, route, reg or name, driver)
+        for oid, plan, day, route, reg, name, driver in rows
+    }
+
+
 async def org_today(s: AsyncSession, org_id: uuid.UUID, now: datetime) -> date:
     tz = await s.scalar(select(Org.timezone).where(Org.id == org_id))
     return now.astimezone(ZoneInfo(tz or "Asia/Kolkata")).date()

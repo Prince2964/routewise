@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { carriedOverText } from "./orders-table";
+import { OrdersTable, carriedOverText } from "./orders-table";
 import { ReplanOrders } from "./replan-orders";
 
 const router = { push: vi.fn(), replace: vi.fn(), refresh: vi.fn() };
@@ -118,5 +118,26 @@ describe("ReplanOrders (#80)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Move" }));
     expect(screen.getByRole("alert")).toHaveTextContent("changed since you looked");
     expect(router.refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("OrdersTable's Route column", () => {
+  it("names the order's route and links to it in the planner (not 'Unassigned' next to 'Assigned')", () => {
+    const route = { planId: "p-9", date: "2026-12-05", routeId: "r-9", vehicle: "DL-1LA-4502", driver: "Ravi Kumar" };
+    render(
+      <OrdersTable
+        orders={[
+          order("o-1", "AWB1", { status: "assigned", carriedOverFrom: null, route }),
+          order("o-2", "AWB2", { status: "pending", planId: null, carriedOverFrom: null }),
+          order("o-3", "AWB3", { status: "planned", planId: "p-9", carriedOverFrom: null, route: null }),
+        ]}
+      />,
+    );
+    const link = screen.getByTestId("order-route");
+    expect(link).toHaveTextContent("DL-1LA-4502 · Ravi Kumar");
+    expect(link).toHaveAttribute("href", "/route-planner?date=2026-12-05&plan=p-9&route=r-9");
+    const rows = screen.getAllByTestId("order-row");
+    expect(rows[1]).toHaveTextContent("Unassigned");
+    expect(rows[2]).toHaveTextContent("Not on a route");
   });
 });
