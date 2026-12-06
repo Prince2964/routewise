@@ -334,12 +334,12 @@ async def _simulate_demo(resources: Any, settings: Any, args: argparse.Namespace
             demo_sms=console, now=datetime.now(UTC),
         )  # fmt: skip
 
-    print(f"keeping {args.routes} demo vans on the road (Ctrl+C stops)", flush=True)
+    vans = "every demo route" if args.routes is None else f"at most {args.routes} demo vans"
+    print(f"driving {vans} by the plan's times (Ctrl+C stops)", flush=True)
     started = await simulate.run_demo(
         resources.sessions, publish, _photo_store(settings), settings,
         featured_phone=demo.FEATURED_DRIVER_PHONE, routes=args.routes,
-        speed_kmh=args.speed_kmh, every_s=args.every_s, speedup=args.speedup,
-        rounds=args.rounds, max_pings=args.max_pings,
+        speed_kmh=args.speed_kmh, every_s=args.every_s, rounds=args.rounds, max_pings=args.max_pings,
         report=lambda line: print(line, flush=True), on_road=on_road,
     )  # fmt: skip
     return f"started {started} trips"
@@ -540,12 +540,17 @@ def _parser() -> argparse.ArgumentParser:
 
     demo_sim = sub.add_parser(
         "simulate-demo",
-        help="dev/staging: keep several demo vans driving, delivering and ending routes (#121)",
+        help="dev/staging: drive the demo's routes by the plan's times, delivering and ending "
+        "them (#121, #133)",
     )
-    demo_sim.add_argument("--routes", type=int, default=4, help="vans at once (default 4)")
-    demo_sim.add_argument("--speed-kmh", type=float, default=25.0, help="van speed (default 25)")
+    demo_sim.add_argument(
+        "--routes", type=int, default=None, help="at most this many vans at once (default: all)"
+    )
+    demo_sim.add_argument(
+        "--speed-kmh", type=float, default=25.0,
+        help="van speed where the plan has no times (default 25)",
+    )  # fmt: skip
     demo_sim.add_argument("--every-s", type=int, default=10, help="seconds between pings")
-    demo_sim.add_argument("--speedup", type=float, default=1.0, help="N times faster than life")
     demo_sim.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)  # tests
     demo_sim.add_argument("--max-pings", type=int, default=None, help=argparse.SUPPRESS)
 

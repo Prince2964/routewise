@@ -4,6 +4,7 @@ import asyncio
 import io
 import itertools
 import uuid
+from datetime import date, datetime, timedelta
 
 import pytest
 import redis
@@ -12,14 +13,22 @@ from app import cli, demo
 from app.deps import create_resources
 from app.schemas import LatLng
 from app.simulate import (
+    IST,
     SIM_FAILURE_REASONS,
+    Knot,
+    PlannedStop,
     along,
     between,
+    clock,
+    cumulative,
+    day_plan,
     distance_m,
     heading_deg,
     in_gurugram,
     outcome_of,
+    position_at,
     run_demo,
+    seconds_of,
     walk,
 )
 from app.storage import FakePhotoStore
@@ -122,6 +131,68 @@ def test_outcomes_are_fixed_per_stop_and_mostly_delivered() -> None:
     assert set(failed) == set(SIM_FAILURE_REASONS)
 
 
+def test_day_plan_follows_the_plan_and_waits_at_the_door() -> None:
+    """#133: the van leaves at the planned start, drives (at the speed, never late), waits for
+    the planned arrival at the stop, stands until the planned departure, and is back at the
+    end. The outcome is recorded by the window's end."""
+    path = [A, B, A]
+    cum = cumulative(path)
+    ab = distance_m(A, B)
+    stop = PlannedStop(
+        along_m=ab, at=B, arrival_s=1000, departure_s=1300, service_s=300, window_end_s=1200
+    )
+    knots, timed = day_plan(cum[-1], [stop], start_s=0, end_s=3000, speed_mps=10.0)
+    drive = ab / 10
+    assert [(k.t_s, k.along_m) for k in knots] == [
+        (0.0, 0.0),
+        (pytest.approx(drive), ab),
+        (1000.0, ab),
+        (1300.0, ab),
+        (pytest.approx(1300 + drive), pytest.approx(cum[-1])),
+        (3000.0, pytest.approx(cum[-1])),
+    ]
+    assert (timed[0].arrive_s, timed[0].record_s) == (1000.0, 1200.0)  # recorded by window end
+
+    at, heading, mps, m = position_at(path, cum, knots, drive / 2)  # on the way
+    assert mps == pytest.approx(10.0) and m == pytest.approx(ab / 2)
+    assert heading == pytest.approx(0.0, abs=0.5)  # north, A -> B
+    assert distance_m(at, A) == pytest.approx(ab / 2, rel=1e-3)
+    at, _, mps, _ = position_at(path, cum, knots, 1100)  # at the door
+    assert (at, mps) == (B, 0.0)
+    at, _, mps, m = position_at(path, cum, knots, 5000)  # after the end: at the depot
+    assert mps == 0.0 and m == pytest.approx(cum[-1]) and distance_m(at, A) < 1
+    at, _, _, m = position_at(path, cum, knots, -50)  # before the start: at the depot
+    assert m == 0.0 and at == A
+
+
+def test_day_plan_times_what_the_plan_doesnt() -> None:
+    """A stop with no planned times follows the previous point at the speed; a planned
+    arrival before the van can leave the last stop is pushed back, never travelled back to."""
+    ab, bc = distance_m(A, B), distance_m(B, C)
+    stops = [
+        PlannedStop(
+            along_m=ab, at=B, arrival_s=None, departure_s=None, service_s=60, window_end_s=None
+        ),
+        PlannedStop(
+            along_m=ab + bc, at=C, arrival_s=10, departure_s=None, service_s=0, window_end_s=None
+        ),
+    ]
+    knots, timed = day_plan(ab + bc, stops, start_s=100, end_s=None, speed_mps=5.0)
+    assert timed[0].arrive_s == pytest.approx(100 + ab / 5)
+    assert timed[0].record_s == pytest.approx(100 + ab / 5 + 60)  # departure: + service
+    assert timed[1].arrive_s == pytest.approx(timed[0].record_s)  # 10 is long gone
+    assert all(a.t_s <= b.t_s for a, b in itertools.pairwise(knots))
+    assert knots[-1].t_s == pytest.approx(timed[1].arrive_s)  # nothing left to drive
+    assert isinstance(knots[0], Knot)
+
+
+def test_clock_is_ist() -> None:
+    day = date(2026, 12, 7)
+    at = clock(day, 9 * 3600 + 30)
+    assert at.astimezone(IST).hour == 9 and at.utcoffset() == timedelta(hours=5, minutes=30)
+    assert seconds_of(day, at) == 9 * 3600 + 30
+
+
 # --------------------------------------------------------------------------- the demo org
 
 
@@ -201,8 +272,34 @@ def test_names_a_driver_or_says_who_there_is(env, monkeypatch, capsys, quick_sol
     assert "Suresh Yadav" in capsys.readouterr().out
 
 
-def _demo(e, *, routes: int, max_pings: int | None = None) -> tuple[int, list[str], FakePhotoStore]:
-    """run_demo for one round, as fast as it goes (no sleeping), as the owner role like the CLI."""
+class _Clock:
+    """A fake clock that moves only when someone sleeps (every task shares it)."""
+
+    def __init__(self, at: datetime) -> None:
+        self.at = at
+
+    def now(self) -> datetime:
+        return self.at
+
+    async def sleep(self, s: float) -> None:
+        self.at += timedelta(seconds=s)
+        await asyncio.sleep(0)
+
+
+def _plan_day(e) -> date:
+    day = e.db.execute(
+        "SELECT p.plan_date FROM plans p JOIN orgs o ON o.id = p.org_id "
+        "WHERE o.slug = %s AND p.status = 'published'",
+        (demo.SLUG,),
+    ).fetchone()[0]
+    e.db.commit()
+    return day
+
+
+def _demo(
+    e, day: date, clk: _Clock, *, rounds: int, poll_s: float = 900, max_pings: int | None = None
+) -> tuple[int, list[str], FakePhotoStore]:
+    """run_demo on a fake clock, as the owner role like the CLI."""
     lines: list[str] = []
     photos = FakePhotoStore()
     published: list = []
@@ -211,60 +308,81 @@ def _demo(e, *, routes: int, max_pings: int | None = None) -> tuple[int, list[st
     async def go() -> int:
         resources = create_resources(settings)
 
-        async def no_sleep(_s: float) -> None:
-            await asyncio.sleep(0)
-
         async def publish(org_id, pos) -> None:
             published.append((org_id, pos))
 
         try:
             return await run_demo(
                 resources.sessions, publish, photos, e.settings,
-                featured_phone=demo.FEATURED_DRIVER_PHONE, routes=routes, every_s=1,
-                speedup=100, rounds=1, max_pings=max_pings, sleep=no_sleep, report=lines.append,
+                featured_phone=demo.FEATURED_DRIVER_PHONE, every_s=300, poll_s=poll_s,
+                rounds=rounds, max_pings=max_pings, today=lambda: day, now=clk.now,
+                sleep=clk.sleep, report=lines.append,
             )  # fmt: skip
         finally:
             await resources.aclose()
 
     started = asyncio.run(go())
-    assert published, "positions went to the live map"
+    assert not any("skipped" in line or "stopped:" in line for line in lines), lines
     return started, lines, photos
 
 
 def _routes(e) -> dict:
+    """route id -> (status, phone, started_at, completed_at, planned_start_s, planned_end_s)."""
     org = e.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
     rows = e.db.execute(
-        """SELECT r.id, r.status, d.phone,
-                  count(rs.id) FILTER (WHERE rs.status = 'delivered'),
-                  count(rs.id) FILTER (WHERE rs.status = 'failed'),
-                  count(rs.id)
+        """SELECT r.id, r.status, d.phone, r.started_at, r.completed_at,
+                  r.planned_start_s, r.planned_end_s
            FROM routes r JOIN drivers d ON d.id = r.driver_id
-           JOIN route_stops rs ON rs.route_id = r.id
-           WHERE r.org_id = %s GROUP BY r.id, r.status, d.phone""",
+           WHERE r.org_id = %s AND EXISTS (SELECT 1 FROM route_stops rs WHERE rs.route_id = r.id)""",
         (org,),
     ).fetchall()
     e.db.commit()
     return {r[0]: r[1:] for r in rows}
 
 
-@pytest.mark.integration
-def test_demo_vans_deliver_and_end_routes(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
-    """#121: two vans drive their whole routes: they stand at each stop, record an outcome
-    through the app's action (photo and cash as due), and end the route at the depot."""
-    _seed_published(monkeypatch, capsys)
-    started, lines, photos = _demo(env, routes=2)
-    assert started == 2
-    done = {rid: r for rid, r in _routes(env).items() if r[0] == "completed"}
-    assert len(done) == 2
-    assert all(phone != demo.FEATURED_DRIVER_PHONE for _, phone, *_ in done.values())
-    delivered = sum(r[2] for r in done.values())
-    failed = sum(r[3] for r in done.values())
-    assert delivered + failed == sum(r[4] for r in done.values())  # every stop has an outcome
-    assert delivered > failed
-    assert len(photos.objects) == delivered  # each delivery's photo is in the store
-    assert not any("skipped" in line or "stopped:" in line for line in lines), lines
+def _stops(e, route_ids: list) -> list:
+    """(status, arrived_at, completed_at, planned_arrival_s, window_end_s) per stop."""
+    rows = e.db.execute(
+        """SELECT rs.status, rs.arrived_at, rs.completed_at, rs.planned_arrival_s,
+                  o.time_window_end_s
+           FROM route_stops rs JOIN orders o ON o.id = rs.order_id
+           WHERE rs.route_id = ANY(%s)""",
+        (route_ids,),
+    ).fetchall()
+    e.db.commit()
+    return rows
 
-    ids = tuple(done)
+
+@pytest.mark.integration
+def test_demo_vans_follow_the_plan(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
+    """#133: from before the first start to the night, every route but the featured driver's
+    starts at its planned start, arrives at each stop at the planned time, records the outcome
+    by the window's end (photo and cash as due) and ends at the planned end."""
+    _seed_published(monkeypatch, capsys)
+    day = _plan_day(env)
+    clk = _Clock(clock(day, 6 * 3600))
+    started, lines, photos = _demo(env, day, clk, rounds=80)
+    routes = _routes(env)
+    featured = [r for r in routes.values() if r[1] == demo.FEATURED_DRIVER_PHONE]
+    driven = {rid: r for rid, r in routes.items() if r[1] != demo.FEATURED_DRIVER_PHONE}
+    assert started == len(driven) > 1
+    assert [r[0] for r in featured] == ["planned"]  # left for a real phone
+    for status, _, started_at, completed_at, start_s, end_s in driven.values():
+        assert status == "completed"
+        assert started_at == clock(day, start_s)
+        assert completed_at == clock(day, end_s)
+
+    stops = _stops(env, list(driven))
+    delivered = sum(s[0] == "delivered" for s in stops)
+    assert all(s[0] in ("delivered", "failed") for s in stops)  # every stop has an outcome
+    assert delivered > len(stops) - delivered
+    for _, arrived_at, completed_at, arrival_s, window_end_s in stops:
+        assert arrived_at == clock(day, arrival_s)
+        assert arrived_at <= completed_at
+        if window_end_s is not None:
+            assert completed_at <= clock(day, window_end_s)  # never open past its window
+    assert len(photos.objects) == delivered  # each delivery's photo is in the store
+
     pods = env.db.execute(
         """SELECT count(*), count(*) FILTER (WHERE p.photo_key IS NULL),
                   count(*) FILTER (WHERE p.cod_collected_paise IS DISTINCT FROM
@@ -272,32 +390,42 @@ def test_demo_vans_deliver_and_end_routes(env, monkeypatch, capsys, quick_solver
            FROM route_stops rs JOIN pod p ON p.route_stop_id = rs.id
            JOIN orders o ON o.id = rs.order_id
            WHERE rs.route_id = ANY(%s) AND rs.status = 'delivered'""",
-        (list(ids),),
+        (list(driven),),
     ).fetchone()
     # Standing at a stop: pings with no speed (so a van at a door never looks idle elsewhere).
     standing = env.db.execute(
-        "SELECT count(*) FROM gps_pings WHERE route_id = ANY(%s) AND speed_mps = 0", (list(ids),)
+        "SELECT count(*) FROM gps_pings WHERE route_id = ANY(%s) AND speed_mps = 0",
+        (list(driven),),
     ).fetchone()[0]
     env.db.commit()
     assert pods == (delivered, 0, 0)  # a photo each, and the cash due collected
     assert standing > 0
-
-    # The next round takes other routes: ended ones are never driven again.
-    started, _, _ = _demo(env, routes=2)
-    assert started == 2
-    assert sum(r[0] == "completed" for r in _routes(env).values()) == 4
+    assert any("planned start" in line for line in lines)
 
 
 @pytest.mark.integration
-def test_demo_resumes_a_route_on_the_road(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
-    """A restarted simulator (a deploy, the box rebooting) drives on from the last stop done."""
+def test_demo_catches_up_when_started_late(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
+    """Started mid-day (the first deploy, a restart), the simulator records what the plan has
+    done by now with the plan's times, leaves the rest open, and later drives on from there."""
     _seed_published(monkeypatch, capsys)
-    _demo(env, routes=1, max_pings=40)  # stopped part-way
-    on_road = {rid: r for rid, r in _routes(env).items() if r[0] == "in_progress"}
-    assert len(on_road) == 1
-    ((rid, (_, _, delivered, failed, total)),) = on_road.items()
-    assert 0 < delivered + failed < total
+    day = _plan_day(env)
+    noon = 13 * 3600
+    clk = _Clock(clock(day, noon))
+    _demo(env, day, clk, rounds=1, max_pings=1)
 
-    _, lines, _ = _demo(env, routes=1)
-    assert _routes(env)[rid][0] == "completed"  # the same route, first
-    assert not any("skipped" in line for line in lines), lines  # no stop recorded twice
+    routes = _routes(env)
+    due = {rid: r for rid, r in routes.items() if r[1] != demo.FEATURED_DRIVER_PHONE}
+    assert all(r[4] <= noon for r in due.values()), "the demo's routes start in the morning"
+    assert all(r[0] == "in_progress" and r[2] == clock(day, r[4]) for r in due.values())
+    stops = _stops(env, list(due))
+    done = [s for s in stops if s[0] in ("delivered", "failed")]
+    open_ = [s for s in stops if s[0] == "pending"]
+    assert done and open_
+    assert all(s[1] == clock(day, s[3]) and s[2] <= clock(day, noon) for s in done)
+    # Nothing still open whose window has closed (the console's missed-window alert).
+    assert not [s for s in open_ if s[4] is not None and s[4] < noon]
+
+    # Later the same simulator (restarted) finishes the day; no stop is recorded twice.
+    clk.at = clock(day, noon + 600)
+    _demo(env, day, clk, rounds=60)
+    assert all(r[0] == "completed" for rid, r in _routes(env).items() if rid in due)
