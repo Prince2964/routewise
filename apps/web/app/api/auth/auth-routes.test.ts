@@ -19,7 +19,7 @@ function post(path: string, body: unknown, opts: { cookies?: string; headers?: R
       origin: ORIGIN,
       "content-type": "application/json",
       "x-csrf-token": CSRF,
-      "x-forwarded-for": "203.0.113.7, 10.0.0.1",
+      "x-forwarded-for": "198.51.100.66, 203.0.113.7",
       cookie: opts.cookies ?? `rw_csrf=${CSRF}`,
       ...opts.headers,
     },
@@ -57,7 +57,7 @@ describe("POST /api/auth/login", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].body).toEqual({ email: "a@b.test", password: "pw" });
-    expect(calls[0].headers["x-forwarded-for"]).toBe("203.0.113.7");
+    expect(calls[0].headers["x-forwarded-for"]).toBe("203.0.113.7"); // what our proxy added, not the client's claim (#118)
   });
 
   it("marks cookies Secure in production", async () => {

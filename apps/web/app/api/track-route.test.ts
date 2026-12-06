@@ -14,7 +14,7 @@ describe("GET /api/track/{token}", () => {
     const fetchMock = vi.fn(async () => Response.json({ status: "next" }));
     vi.stubGlobal("fetch", fetchMock);
     const req = new NextRequest(`http://localhost:3000/api/track/${TOKEN}`, {
-      headers: { "x-forwarded-for": "203.0.113.9, 10.0.0.1" },
+      headers: { "x-forwarded-for": "198.51.100.66, 203.0.113.9" },
     });
     const res = await GET(req, ctx(TOKEN));
     expect(res.status).toBe(200);
@@ -23,7 +23,7 @@ describe("GET /api/track/{token}", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`http://localhost:8000/v1/track/${TOKEN}`);
     const headers = init.headers as Record<string, string>;
-    expect(headers["x-forwarded-for"]).toBe("203.0.113.9");
+    expect(headers["x-forwarded-for"]).toBe("203.0.113.9"); // what our proxy added, not the client's claim (#118)
     expect(headers.authorization).toBeUndefined();
   });
 

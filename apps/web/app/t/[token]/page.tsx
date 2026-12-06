@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 
 import { TrackViewPage } from "@/components/track/track-view";
-import { ApiFailure, api } from "@/lib/api";
+import { ApiFailure, api, clientIpFrom } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: { absolute: "Track your delivery" },
@@ -29,9 +29,9 @@ function Gone({ title, text }: { title: string; text: string }) {
 export default async function Page({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   if (!TOKEN.test(token)) return <Gone title="Link not found" text="Check the link in your message." />;
-  const forwarded = (await headers()).get("x-forwarded-for");
+  const clientIp = clientIpFrom(await headers());
   try {
-    const view = await api<TrackView>(`/v1/track/${token}`, { clientIp: forwarded?.split(",")[0].trim() || null });
+    const view = await api<TrackView>(`/v1/track/${token}`, { clientIp });
     return <TrackViewPage token={token} initial={view} />;
   } catch (e) {
     if (e instanceof ApiFailure && e.status === 410) {

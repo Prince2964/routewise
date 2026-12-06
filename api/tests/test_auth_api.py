@@ -109,6 +109,34 @@ def test_login_attempts_per_ip_are_configurable(make_env) -> None:
     assert codes == [200, 200, 200, 200, 429]
 
 
+def test_per_ip_limits_trust_forwarded_for_only_from_our_proxies(make_env) -> None:
+    """#118: behind Caddy and the console, the API sees their addresses. uvicorn's proxy headers
+    (on by default; FORWARDED_ALLOW_IPS lists the proxies) put the visitor's IP in its place,
+    but only for requests from those proxies: anyone else's X-Forwarded-For is ignored."""
+    from fastapi.testclient import TestClient
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    env = make_env(login_attempts_per_ip=2)
+    people = seed(env.db)
+    behind = ProxyHeadersMiddleware(env.client.app, trusted_hosts=["172.30.0.10", "172.30.0.11"])
+
+    def login_from(host: str, forwarded: str) -> int:
+        client = TestClient(behind, client=(host, 40000))
+        client.portal = env.client.portal  # the app's loop (its Redis and DB pools live there)
+        body = {"email": people.dispatcher, "password": PASSWORD}
+        return client.post(
+            "/v1/auth/login", json=body, headers={"x-forwarded-for": forwarded}
+        ).status_code
+
+    # Through a proxy, each visitor has their own bucket: one using it up doesn't lock out others.
+    assert [login_from("172.30.0.10", "203.0.113.1") for _ in range(3)] == [200, 200, 429]
+    assert login_from("172.30.0.11", "203.0.113.2") == 200
+    # A client's own claim before the proxy's entry doesn't buy a fresh bucket.
+    assert login_from("172.30.0.10", "198.51.100.9, 203.0.113.1") == 429
+    # Not from a proxy: the header is ignored and the caller is counted as itself.
+    assert [login_from("198.51.100.1", f"203.0.113.{i}") for i in (3, 4, 5)] == [200, 200, 429]
+
+
 # ------------------------------------------------------------------ access tokens and roles
 
 
