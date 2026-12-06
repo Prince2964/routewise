@@ -206,7 +206,9 @@ Guidance for Claude Code when working in this repo.
     - **Solver settings (#49):** the job solves `OPTIMIZE_STARTS` starts in the worker's
       process pool (one process per start) and keeps the cheapest. Each van costs the org's
       `cost_per_vehicle_day_paise` in km (`build.van_cost_m`). The defaults equal the bench's
-      `PRODUCTION` (a test checks them); change both and rerun the bench.
+      `PRODUCTION` (a test checks them); change both and rerun the bench. Above 300 stops the
+      solution limit is 7/5 of it (`vrptw.solution_limit_for`, #30) and plans over 100 stops
+      get 30 s; the 500-stop set (`delhi_ncr_500`) has a CI acceptance test.
     - **Manual edits (#14):** `app/plans/edits.py`. One operation (`POST /v1/plans/{id}/edits`)
       moves an order to a (route, index) or off its route. Every change locks the plan row,
       checks the `version` the client sent (stale: 409 `plan_changed`), bumps it and records a

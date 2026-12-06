@@ -24,7 +24,14 @@ from routewise_optimizer.baseline import nearest_neighbour
 from routewise_optimizer.checks import check_solution
 from routewise_optimizer.matrix_builder import LatLng as MLatLng
 from routewise_optimizer.matrix_builder import Matrix, RoutePath, build_matrix, build_route_path
-from routewise_optimizer.vrptw import VrpProblem, VrpSolution, best_of, solve, start_variants
+from routewise_optimizer.vrptw import (
+    VrpProblem,
+    VrpSolution,
+    best_of,
+    solution_limit_for,
+    solve,
+    start_variants,
+)
 from sqlalchemy import and_, cast, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -338,7 +345,8 @@ async def _run(
             van_cost_m=van_cost,
             long_leg_threshold_m=settings.optimize_long_leg_threshold_m,
             long_leg_penalty_pct=settings.optimize_long_leg_penalty_pct,
-            solution_limit=settings.optimize_solution_limit,
+            # More solutions for large plans (#30): 500 stops need ~700 to reach 15%+.
+            solution_limit=solution_limit_for(len(solve_orders), settings.optimize_solution_limit),
         )
         t0 = time.monotonic()
         solution = await _solve(problem, pool, settings.optimize_starts)

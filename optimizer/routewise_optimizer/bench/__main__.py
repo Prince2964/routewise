@@ -32,6 +32,7 @@ from routewise_optimizer.vrptw import (
     SolveOptions,
     VrpProblem,
     VrpSolution,
+    solution_limit_for,
     solve,
     solve_multi,
 )
@@ -39,7 +40,8 @@ from routewise_optimizer.vrptw import (
 DEFAULT_TIME_LIMIT_S = 20.0
 
 # The API's solver defaults (api/app/config.py; an API test checks they match), for
-# `--production`: 3 starts, each stopped at 500 solutions; a van-day is worth 225 km (Rs 1,800
+# `--production`: 3 starts, each stopped at 500 solutions (700 above 300 stops, #30:
+# `solution_limit_for`); a van-day is worth 225 km (Rs 1,800
 # at Rs 8/km); stop-to-stop legs over 3.5 km cost +600% of the excess (it counts 7x).
 PRODUCTION = {
     "starts": 3,
@@ -204,9 +206,14 @@ def _parser() -> argparse.ArgumentParser:
         help="the API's defaults: " + ", ".join(f"{k}={v}" for k, v in PRODUCTION.items()),
     )
     a.add_argument(
+        "--dataset",
+        help="a committed dataset by name, with its saved matrix (e.g. delhi_ncr_500, #30)",
+    )
+    a.add_argument(
         "--write-data",
         action="store_true",
-        help="regenerate the committed dataset and its OSRM matrix, then exit",
+        help="regenerate a committed dataset and its OSRM matrix (the 200-stop one, or "
+        "--stops/--vehicles/--seed), then exit",
     )
     return a
 
@@ -218,7 +225,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             setattr(args, k, v)
 
     if args.write_data:
-        dataset = ds.generate()
+        dataset = ds.generate(
+            seed=ds.DEFAULT_SEED if args.seed is None else args.seed,
+            n_stops=args.stops or ds.DEFAULT_STOPS,
+            n_vehicles=args.vehicles or ds.DEFAULT_VEHICLES,
+        )
         m = mx.build(dataset, args.osrm_url)
         if m.source != "osrm":
             print(f"OSRM not reachable at {args.osrm_url}; nothing written", file=sys.stderr)
@@ -228,7 +239,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     generated = any(x is not None for x in (args.stops, args.vehicles, args.seed))
-    if generated:
+    if args.dataset:
+        generated = False
+        dataset = ds.load(args.dataset)
+    elif generated:
         dataset = ds.generate(
             seed=ds.DEFAULT_SEED if args.seed is None else args.seed,
             n_stops=args.stops or ds.DEFAULT_STOPS,
@@ -250,6 +264,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"warning: OSRM not reachable at {args.osrm_url}; using haversine", file=sys.stderr
             )
 
+    if args.production:
+        args.solution_limit = solution_limit_for(len(dataset["stops"]), args.solution_limit)
     options = SolveOptions(
         time_limit_s=args.time_limit,
         first_solution=args.first_solution,
