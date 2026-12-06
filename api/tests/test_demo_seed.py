@@ -69,6 +69,8 @@ def test_seed_demo_is_idempotent_and_plannable(env, monkeypatch, capsys) -> None
     # Demo login (#15) works only in a demo org.
     assert env.db.execute("SELECT is_demo FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
     env.db.commit()
+    # The console's demo badge (#120) comes from /v1/me.
+    assert api.get("/v1/me").json()["org"]["isDemo"] is True
 
 
 def test_seed_demo_next_morning_moves_the_orders_to_the_new_day(env, monkeypatch, capsys) -> None:

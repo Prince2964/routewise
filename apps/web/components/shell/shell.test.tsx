@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { me } from "@/test/fixtures";
 
+import { DEMO_NOTE } from "./demo-badge";
 import { IconDock } from "./icon-dock";
+import { TopCluster } from "./top-cluster";
 import { initials, UserMenu } from "./user-menu";
 
 const nav = { pathname: "/live-ops", search: "" };
@@ -109,5 +111,36 @@ describe("UserMenu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Log out" }));
     expect(toastError).toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("TopCluster demo badge (#120)", () => {
+  function renderCluster(isDemo: boolean) {
+    const m = me("dispatcher");
+    return render(
+      <TooltipProvider>
+        <TopCluster me={{ ...m, org: { ...m.org, isDemo } }} depots={[]} />
+      </TooltipProvider>,
+    );
+  }
+
+  it("shows only in a demo org, saying it's public, reset nightly and not for real data", async () => {
+    const { unmount } = renderCluster(false);
+    expect(screen.queryByTestId("demo-badge")).toBeNull();
+    unmount();
+
+    renderCluster(true);
+    const badge = screen.getByRole("note");
+    expect(badge).toHaveAttribute("title", DEMO_NOTE);
+    // The short form ("Demo") still reads the whole note to a screen reader.
+    expect(badge.textContent).toContain(DEMO_NOTE);
+    expect(DEMO_NOTE).toMatch(/reset every night at 05:00 IST/);
+    expect(DEMO_NOTE).toMatch(/Don't enter real customer data/);
+
+    const axe = (await import("axe-core")).default;
+    const res = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false }, region: { enabled: false } },
+    });
+    expect(res.violations.map((v) => v.id)).toEqual([]);
   });
 });

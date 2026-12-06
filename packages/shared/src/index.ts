@@ -116,7 +116,14 @@ export type AuthResponse = {
   user: User;
 };
 
-export type Org = { id: string; name: string; slug: string; timezone: string };
+export type Org = {
+  id: string;
+  name: string;
+  slug: string;
+  timezone: string;
+  /** The public demo's org (#120). */
+  isDemo: boolean;
+};
 
 /** GET /v1/me */
 export type MeResponse = { user: User; org: Org };

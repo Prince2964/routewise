@@ -15,7 +15,7 @@ export function user(role: Role = "org_admin"): User {
 export function me(role: Role = "org_admin"): MeResponse {
   return {
     user: user(role),
-    org: { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata" },
+    org: { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata", isDemo: false },
   };
 }
 
