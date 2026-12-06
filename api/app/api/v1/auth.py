@@ -56,7 +56,8 @@ DemoSms = Annotated[SmsSender, Depends(get_demo_sms)]
 
 
 def client_ip(request: Request) -> str:
-    # Behind a proxy, run uvicorn with --proxy-headers so this is the real client (#20).
+    # The visitor, also behind Caddy and the console (#118): uvicorn's proxy headers (on by
+    # default) take X-Forwarded-For from the addresses in FORWARDED_ALLOW_IPS only.
     return request.client.host if request.client else "unknown"
 
 

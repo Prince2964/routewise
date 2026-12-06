@@ -153,6 +153,9 @@ Guidance for Claude Code when working in this repo.
     before the org is known) lives in `app/auth/repository.py`. SMS goes through `SmsSender`
     (`app/auth/sms.py`, one method per DLT template); dev uses the console sender, tests use
     `FakeSmsSender`. Phones are normalized with `app.phone.normalize_phone` (E.164, +91 default).
+    Per-IP limits use `client_ip()`: uvicorn's proxy headers take `X-Forwarded-For` only from
+    `FORWARDED_ALLOW_IPS` (#118); the console forwards the entry its proxy added (the last,
+    `clientIpFrom` in `lib/api.ts`), never one a client wrote.
   - **Users:** no signup yet; create orgs, users and depots with `python -m app.cli` (see its
     `--help`). Email and phone are unique among **active** users across orgs, and login only
     matches active users. Whenever a user is deactivated (or a driver's phone changes), call

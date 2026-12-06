@@ -53,9 +53,17 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   return data as T;
 }
 
-/** First address of the request's forwarding chain (set by the platform proxy, #20). */
+/**
+ * The visitor's IP: the last entry of `X-Forwarded-For`, the one our own proxy added (#118).
+ * Caddy overwrites whatever a client sends, so in the deployed stack this is the real address;
+ * the entries before it are the client's own claims and are never trusted.
+ */
+export function clientIpFrom(headers: Headers): string | null {
+  const forwarded = headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",").at(-1)?.trim() || null;
+  return headers.get("x-real-ip");
+}
+
 export function clientIpOf(request: Request): string | null {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim() || null;
-  return request.headers.get("x-real-ip");
+  return clientIpFrom(request.headers);
 }
