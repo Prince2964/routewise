@@ -1,5 +1,5 @@
-"""Dev only: play a demo route as if its driver were driving it (#17), for demos and screenshots
-of the live map without a phone.
+"""Play demo routes as if their drivers were driving them (#17, #121), for demos of the live map
+without a phone.
 
 `python -m app.cli simulate-trip` picks today's published demo route with the most stops in
 Gurugram (never the featured driver's: that's the real test phone), starts it if needed, and
@@ -7,13 +7,19 @@ sends a fake ping every 10 s moving along the route's road path (depot -> stops 
 go through the same code as the app's (`tracking.ingest`, then `tracking.publish` to Redis), so
 the console can't tell the difference.
 
-It refuses to run unless APP_ENV is dev (`cli.py`), and only touches the demo org (is_demo):
-nothing here may ever write invented positions for a real driver.
+`simulate-demo` (#121) keeps several demo vans on the road for the public demo: each stands at
+its stops for their service time, records an outcome there through the driver app's own action
+(mostly delivered, with the demo photo and the cash due; some failed), and ends its route back
+at the depot. It picks up new routes as slots free up, so it runs for days (a Compose service).
+
+Both run only in dev and staging (`SIM_ENVS`, checked by `cli.py`), and only touch the demo org
+(is_demo): nothing here may ever write invented positions for a real driver.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 import json
 import math
@@ -21,6 +27,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from geoalchemy2 import Geometry
@@ -28,8 +35,20 @@ from sqlalchemy import cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import tracking
+from app.config import Settings
 from app.db.models import Address, Driver, Order, Org, Plan, Route, RouteStop
-from app.schemas import LatLng, LivePosition, PingBatchIn, PingIn, StartRouteIn
+from app.driver.actions import DONE_STOP_STATUSES
+from app.errors import AppError
+from app.schemas import (
+    CompleteRouteIn,
+    CompleteStopIn,
+    LatLng,
+    LivePosition,
+    PingBatchIn,
+    PingIn,
+    StartRouteIn,
+)
+from app.storage import PhotoStore, new_photo_key
 
 IST = ZoneInfo("Asia/Kolkata")
 EVERY_S = 10
@@ -111,11 +130,39 @@ def between(path: list[LatLng], first: LatLng, last: LatLng) -> list[LatLng]:
     return path[i : j + 1]
 
 
+def along(path: list[LatLng], points: list[LatLng]) -> list[float]:
+    """How far along `path` (meters from its start) each point is reached: the path point
+    nearest it, searching on from the previous point's (a route's road path passes its stops
+    in order)."""
+    if not path:
+        return [0.0] * len(points)
+    cum = [0.0]
+    for a, b in itertools.pairwise(path):
+        cum.append(cum[-1] + distance_m(a, b))
+    out, i = [], 0
+    for p in points:
+        i = min(range(i, len(path)), key=lambda k: distance_m(path[k], p))
+        out.append(cum[i])
+    return out
+
+
 def in_gurugram(p: LatLng) -> bool:
     return p.lat < GURUGRAM["max_lat"] and p.lng < GURUGRAM["max_lng"]
 
 
 # --- The demo route ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StopMark:
+    """A stop still on the trip (#121): where it is and how far along the path it's reached."""
+
+    stop_id: uuid.UUID
+    at: LatLng
+    along_m: float
+    service_s: int
+    cod_paise: int
+    done: bool  # already has an outcome
 
 
 @dataclass(frozen=True)
@@ -128,6 +175,7 @@ class Trip:
     stops: int
     path: list[LatLng]
     started: bool
+    marks: tuple[StopMark, ...] = ()  # simulate-demo: stops to record outcomes at (#121)
 
 
 async def choose_trip(
@@ -244,6 +292,8 @@ class Played:
     pings: int
     km: float
     started: bool
+    # The whole path was driven (not stopped by max_pings): the van is back at the depot.
+    finished: bool = False
 
 
 async def play(
@@ -259,11 +309,16 @@ async def play(
     report: Callable[[str], None] = print,
     max_pings: int | None = None,
     on_road: Callable[[], Awaitable[object]] | None = None,
+    on_stop: Callable[[StopMark], Awaitable[object]] | None = None,
 ) -> Played:
     """Drive the trip: one ping every `every_s` seconds of real time, covering `speedup` times
     the distance a van at `speed_kmh` would. Returns when the path ends (the route stays in
     progress) or after `max_pings`. `on_road` runs once the route is on the road (the CLI makes
-    the customers' tracking links then, #18)."""
+    the customers' tracking links then, #18).
+
+    With `trip.marks` (#121) the van stands at each stop still to do for its service time
+    (pings in place, so it never looks idle away from a stop), then `on_stop` records the
+    outcome. A trip whose stops are partly done drives on from the last one done."""
     if not (1 <= speed_kmh <= 120 and 1 <= every_s <= 300 and 0.1 <= speedup <= 100):
         raise SimulateError("speed 1-120 km/h, every 1-300 s, speedup 0.1-100")
     async with sessions() as s, s.begin():
@@ -272,22 +327,24 @@ async def play(
         await on_road()
     speed = speed_kmh / 3.6
     device = f"simulator-{trip.route_id.hex[:12]}"
-    pings, km = 0, 0.0
-    for i, step in enumerate(walk(trip.path, speed * every_s * speedup)):
-        if i:
+    out = Played(pings=0, km=0.0, started=started)
+
+    async def send(at: LatLng, heading: float, moving: bool) -> bool:
+        """One ping; False once max_pings is reached."""
+        if out.pings:
             await sleep(every_s)
-        battery = max(20, 90 - i // 30)  # about 1% every 5 minutes
+        battery = max(20, 90 - out.pings // 30)  # about 1% every 5 minutes
         batch = PingBatchIn(
             device_id=device,
             route_id=trip.route_id,
             pings=[
                 PingIn(
                     time=now(),
-                    lat=step.at.lat,
-                    lng=step.at.lng,
+                    lat=at.lat,
+                    lng=at.lng,
                     accuracy_m=8.0,
-                    speed_mps=round(speed, 1),
-                    heading_deg=round(step.heading, 1) % 360,
+                    speed_mps=round(speed, 1) if moving else 0.0,
+                    heading_deg=round(heading, 1) % 360,
                     battery_pct=battery,
                 )
             ],
@@ -298,12 +355,252 @@ async def play(
             )
         if got.latest is not None:  # after the commit, like the API
             await publish(got.latest)
-        pings, km = pings + 1, step.done_m / 1000
-        if pings == 1 or pings % 6 == 0:
+        out.pings += 1
+        if out.pings == 1 or out.pings % 6 == 0:
             report(
-                f"{now().astimezone(IST):%H:%M:%S} ping {pings}: "
-                f"{step.at.lat:.5f}, {step.at.lng:.5f} ({km:.1f} km)"
+                f"{now().astimezone(IST):%H:%M:%S} {trip.driver_name} ping {out.pings}: "
+                f"{at.lat:.5f}, {at.lng:.5f} ({out.km:.1f} km)"
             )
-        if max_pings is not None and pings >= max_pings:
-            break
-    return Played(pings=pings, km=km, started=started)
+        return max_pings is None or out.pings < max_pings
+
+    resume_m = max((m.along_m for m in trip.marks if m.done), default=0.0)
+    todo = [m for m in trip.marks if not m.done]
+    k = 0
+    for step in walk(trip.path, speed * every_s * speedup):
+        if step.done_m < resume_m:
+            continue  # done before a restart: drive on from the last stop done
+        out.km = step.done_m / 1000
+        if not await send(step.at, step.heading, moving=True):
+            return out
+        while k < len(todo) and todo[k].along_m <= step.done_m:
+            mark, k = todo[k], k + 1
+            for _ in range(round(min(mark.service_s, MAX_DWELL_S) / speedup / every_s)):
+                if not await send(mark.at, step.heading, moving=False):
+                    return out
+            if on_stop is not None:
+                await on_stop(mark)
+    out.finished = True
+    return out
+
+
+# --- The demo's vans (#121) ----------------------------------------------------------------
+
+# Where `simulate-trip` and `simulate-demo` may run: never prod (invented positions must
+# never reach a real org's live map; both also only touch the demo org).
+SIM_ENVS = ("dev", "staging")
+MAX_DWELL_S = 600
+FAILED_PCT = 8  # of stops, chosen by the stop's id so a rerun gives the same outcome
+SIM_FAILURE_REASONS = ("customer_not_available", "address_not_found", "refused")
+_PHOTO = Path(__file__).parent / "assets" / "demo-pod.jpg"
+
+
+def outcome_of(stop_id: uuid.UUID) -> str | None:
+    """None: delivered; else the failure reason. Fixed per stop (no randomness)."""
+    h = int.from_bytes(hashlib.sha256(stop_id.bytes).digest()[:8], "big")
+    return SIM_FAILURE_REASONS[(h // 100) % 3] if h % 100 < FAILED_PCT else None
+
+
+async def choose_trips(
+    s: AsyncSession,
+    *,
+    day: date,
+    featured_phone: str,
+    count: int,
+    busy: set[uuid.UUID],
+) -> list[Trip]:
+    """Up to `count` of today's demo routes to drive with outcomes: routes not ended and not
+    `busy`, never the featured driver's (a real phone may be on it). Routes already on the road
+    first (a restarted simulator picks them up again), then the longest."""
+    org = await s.scalar(select(Org).where(Org.slug == "demo-logistics"))
+    if org is None or not org.is_demo:
+        raise SimulateError("no demo org: run `python -m app.cli seed-demo --publish` first")
+    rows = (
+        await s.execute(
+            select(Route, Driver)
+            .join(Plan, (Plan.id == Route.plan_id) & (Plan.org_id == Route.org_id))
+            .join(Driver, (Driver.id == Route.driver_id) & (Driver.org_id == Route.org_id))
+            .where(
+                Route.org_id == org.id,
+                Plan.plan_date == day,
+                Plan.status == "published",
+                Route.status.in_(("planned", "in_progress")),
+                Driver.phone != featured_phone,
+                Driver.user_id.is_not(None),
+            )
+        )
+    ).all()
+    stops = {route.id: await _stops(s, route) for route, _ in rows if route.id not in busy}
+    choices = sorted(
+        ((r, d) for r, d in rows if stops.get(r.id)),
+        key=lambda rd: (rd[0].status != "in_progress", -len(stops[rd[0].id]), rd[1].name),
+    )
+    trips = []
+    for route, drv in choices[:count]:
+        rows_ = stops[route.id]
+        points = [p for _, p, *_ in rows_]
+        path = await _road_path(s, route)
+        if len(path) < 2:
+            path = points
+        if len(path) < 2:
+            continue
+        marks = tuple(
+            StopMark(stop_id=sid, at=p, along_m=a, service_s=svc, cod_paise=cod, done=done)
+            for (sid, p, svc, cod, done), a in zip(rows_, along(path, points), strict=True)
+        )
+        trips.append(
+            Trip(
+                org_id=org.id,
+                route_id=route.id,
+                driver_id=drv.id,
+                user_id=drv.user_id,
+                driver_name=drv.name,
+                stops=len(points),
+                path=path,
+                started=route.started_at is not None,
+                marks=marks,
+            )
+        )
+    return trips
+
+
+async def _stops(s: AsyncSession, route: Route) -> list[tuple[uuid.UUID, LatLng, int, int, bool]]:
+    """(stop, location, service seconds, cash due, has an outcome), in route order."""
+    geo = cast(Address.location, Geometry)
+    rows = (
+        await s.execute(
+            select(
+                RouteStop.id,
+                func.ST_Y(geo),
+                func.ST_X(geo),
+                Order.service_time_s,
+                Order.cod_amount_paise,
+                RouteStop.status,
+            )
+            .select_from(RouteStop)
+            .join(Order, (Order.id == RouteStop.order_id) & (Order.org_id == RouteStop.org_id))
+            .join(Address, (Address.id == Order.address_id) & (Address.org_id == Order.org_id))
+            .where(RouteStop.route_id == route.id, Address.location.is_not(None))
+            .order_by(RouteStop.sequence)
+        )
+    ).all()
+    return [
+        (sid, LatLng(lat=lat, lng=lng), svc or 0, cod or 0, status in DONE_STOP_STATUSES)
+        for sid, lat, lng, svc, cod, status in rows
+    ]
+
+
+async def record_outcome(
+    sessions: async_sessionmaker[AsyncSession],
+    photos: PhotoStore,
+    settings: Settings,
+    trip: Trip,
+    mark: StopMark,
+    now: datetime,
+) -> str:
+    """Deliver (photo and cash as due) or fail the stop, through the driver app's action."""
+    from app.driver import actions
+
+    reason = outcome_of(mark.stop_id)
+    if reason is None:
+        key = new_photo_key(trip.org_id, mark.stop_id)
+        await photos.upload(key, _PHOTO.read_bytes())
+        body = CompleteStopIn(
+            client_action_id=uuid.uuid4(), outcome="delivered", photo_key=key,
+            cod_collected_paise=mark.cod_paise or None, arrived_at=now,
+        )  # fmt: skip
+    else:
+        body = CompleteStopIn(
+            client_action_id=uuid.uuid4(), outcome="failed", failure_reason=reason, arrived_at=now
+        )
+    try:
+        async with sessions() as s, s.begin():
+            await actions.complete_stop(
+                s, org_id=trip.org_id, user_id=trip.user_id, driver_id=trip.driver_id,
+                stop_id=mark.stop_id, body=body, now=now, photos=photos, settings=settings,
+            )  # fmt: skip
+    except AppError as e:  # e.g. someone recorded it from the console's side meanwhile
+        return f"skipped ({e.code})"
+    return body.outcome if reason is None else f"failed ({reason})"
+
+
+async def end_route(sessions: async_sessionmaker[AsyncSession], trip: Trip, now: datetime) -> None:
+    """End route, as the driver does back at the depot (#60)."""
+    from app.driver import actions
+
+    body = CompleteRouteIn(client_action_id=uuid.uuid4(), completed_at=now, location=trip.path[-1])
+    async with sessions() as s, s.begin():
+        await actions.complete_route(
+            s, org_id=trip.org_id, user_id=trip.user_id, driver_id=trip.driver_id,
+            route_id=trip.route_id, body=body, now=now,
+        )  # fmt: skip
+
+
+async def run_demo(
+    sessions: async_sessionmaker[AsyncSession],
+    publish: Callable[[uuid.UUID, LivePosition], Awaitable[object]],
+    photos: PhotoStore,
+    settings: Settings,
+    *,
+    featured_phone: str,
+    routes: int = 4,
+    speed_kmh: float = SPEED_KMH,
+    every_s: int = EVERY_S,
+    speedup: float = 1.0,
+    poll_s: float = 60.0,
+    rounds: int | None = None,
+    max_pings: int | None = None,
+    today: Callable[[], date] = lambda: datetime.now(IST).date(),
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+    report: Callable[[str], None] = print,
+    on_road: Callable[[Trip], Awaitable[object]] | None = None,
+) -> int:
+    """Keep `routes` demo vans on the road (`simulate-demo`, #121): every `poll_s` it starts
+    trips for free slots, so it carries on through the day and after the nightly reset. Runs
+    until stopped; `rounds` (tests) stops choosing after that many rounds and waits for the
+    trips. Returns how many trips it started."""
+    busy: dict[uuid.UUID, asyncio.Task[None]] = {}
+    started = 0
+
+    async def drive(trip: Trip) -> None:
+        async def stopped_at(mark: StopMark) -> None:
+            what = await record_outcome(sessions, photos, settings, trip, mark, now())
+            report(f"{trip.driver_name}: stop {mark.stop_id.hex[:8]} {what}")
+
+        try:
+            played = await play(
+                sessions, lambda pos: publish(trip.org_id, pos), trip, speed_kmh=speed_kmh,
+                every_s=every_s, speedup=speedup, now=now, sleep=sleep, report=report,
+                max_pings=max_pings,
+                on_road=(lambda: on_road(trip)) if on_road else None, on_stop=stopped_at,
+            )  # fmt: skip
+            if played.finished:
+                await end_route(sessions, trip, now())
+                report(f"{trip.driver_name}: back at the depot, route ended")
+        except Exception as e:  # noqa: BLE001 - one van's trouble (e.g. the nightly reset) mustn't stop the rest
+            report(f"{trip.driver_name}: stopped: {type(e).__name__}: {str(e)[:200]}")
+
+    n = 0
+    while rounds is None or n < rounds:
+        n += 1
+        for rid in [rid for rid, t in busy.items() if t.done()]:
+            del busy[rid]
+        if (free := routes - len(busy)) > 0:
+            try:
+                async with sessions() as s, s.begin():
+                    trips = await choose_trips(
+                        s, day=today(), featured_phone=featured_phone, count=free, busy=set(busy)
+                    )
+            except SimulateError as e:
+                report(f"waiting: {e}")
+                trips = []
+            for trip in trips:
+                report(
+                    f"{trip.driver_name}: {trip.stops} stops ({sum(m.done for m in trip.marks)} done)"
+                )
+                busy[trip.route_id] = asyncio.create_task(drive(trip))
+                started += 1
+        if rounds is None or n < rounds:
+            await sleep(poll_s)
+    await asyncio.gather(*busy.values())
+    return started

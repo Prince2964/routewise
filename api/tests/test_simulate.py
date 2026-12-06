@@ -1,5 +1,6 @@
 """`python -m app.cli simulate-trip` (#17): dev only, plays a demo route along its road path."""
 
+import asyncio
 import io
 import itertools
 import uuid
@@ -8,8 +9,20 @@ import pytest
 import redis
 
 from app import cli, demo
+from app.deps import create_resources
 from app.schemas import LatLng
-from app.simulate import between, distance_m, heading_deg, in_gurugram, walk
+from app.simulate import (
+    SIM_FAILURE_REASONS,
+    along,
+    between,
+    distance_m,
+    heading_deg,
+    in_gurugram,
+    outcome_of,
+    run_demo,
+    walk,
+)
+from app.storage import FakePhotoStore
 from tests.test_demo_seed import PASSWORD, env, quick_solver  # noqa: F401 (fixtures)
 
 A = LatLng(lat=28.45, lng=77.02)
@@ -73,16 +86,40 @@ def test_gurugram_box() -> None:
     assert not in_gurugram(LatLng(lat=28.632, lng=77.219))  # Connaught Place
 
 
-@pytest.mark.parametrize("app_env", ["test", "staging", "prod"])
-def test_refused_outside_dev(monkeypatch, capsys, app_env) -> None:
+@pytest.mark.parametrize("command", ["simulate-trip", "simulate-demo"])
+@pytest.mark.parametrize("app_env", ["test", "prod"])
+def test_refused_outside_dev_and_staging(monkeypatch, capsys, app_env, command) -> None:
+    """Invented positions never reach a real org: dev and staging (the public demo) only."""
     monkeypatch.setenv("APP_ENV", app_env)
-    monkeypatch.setattr(cli, "create_resources", lambda *_: pytest.fail("connected outside dev"))
+    monkeypatch.setattr(cli, "create_resources", lambda *_: pytest.fail("connected"))
     try:
-        code = cli.main(["simulate-trip"])
+        code = cli.main([command])
     except Exception:  # noqa: BLE001 - prod settings may refuse to load first: refused too
         return
     assert code == 1
-    assert "simulate-trip runs only in dev" in capsys.readouterr().err
+    assert f"{command} runs only in dev and staging" in capsys.readouterr().err
+
+
+def test_along_finds_each_stop_in_order_on_the_path() -> None:
+    depot = LatLng(lat=28.44, lng=77.02)
+    path = [depot, A, B, C, B, A, depot]  # out and back the same way
+    near_b = LatLng(lat=28.4601, lng=77.0201)
+    at = along(path, [B, C, near_b])
+    leg = distance_m(depot, A)
+    # B on the way out, C, then B again on the way back (searching on from C, not the first B).
+    assert at[0] == pytest.approx(leg + distance_m(A, B))
+    assert at[1] == pytest.approx(at[0] + distance_m(B, C))
+    assert at[2] == pytest.approx(at[1] + distance_m(C, B))
+    assert along([], [A]) == [0.0]
+
+
+def test_outcomes_are_fixed_per_stop_and_mostly_delivered() -> None:
+    ids = [uuid.UUID(int=i * 7919) for i in range(2000)]
+    outcomes = [outcome_of(i) for i in ids]
+    assert outcomes == [outcome_of(i) for i in ids]  # the same stop, the same outcome
+    failed = [o for o in outcomes if o is not None]
+    assert 0.05 < len(failed) / len(ids) < 0.11
+    assert set(failed) == set(SIM_FAILURE_REASONS)
 
 
 # --------------------------------------------------------------------------- the demo org
@@ -162,3 +199,105 @@ def test_names_a_driver_or_says_who_there_is(env, monkeypatch, capsys, quick_sol
     # Named, even the featured driver's route can be played.
     assert cli.main(["simulate-trip", "--driver", "suresh yadav", "--max-pings", "1"]) == 0
     assert "Suresh Yadav" in capsys.readouterr().out
+
+
+def _demo(e, *, routes: int, max_pings: int | None = None) -> tuple[int, list[str], FakePhotoStore]:
+    """run_demo for one round, as fast as it goes (no sleeping), as the owner role like the CLI."""
+    lines: list[str] = []
+    photos = FakePhotoStore()
+    published: list = []
+    settings = e.settings.model_copy(update={"database_url": e.settings.migration_database_url})
+
+    async def go() -> int:
+        resources = create_resources(settings)
+
+        async def no_sleep(_s: float) -> None:
+            await asyncio.sleep(0)
+
+        async def publish(org_id, pos) -> None:
+            published.append((org_id, pos))
+
+        try:
+            return await run_demo(
+                resources.sessions, publish, photos, e.settings,
+                featured_phone=demo.FEATURED_DRIVER_PHONE, routes=routes, every_s=1,
+                speedup=100, rounds=1, max_pings=max_pings, sleep=no_sleep, report=lines.append,
+            )  # fmt: skip
+        finally:
+            await resources.aclose()
+
+    started = asyncio.run(go())
+    assert published, "positions went to the live map"
+    return started, lines, photos
+
+
+def _routes(e) -> dict:
+    org = e.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    rows = e.db.execute(
+        """SELECT r.id, r.status, d.phone,
+                  count(rs.id) FILTER (WHERE rs.status = 'delivered'),
+                  count(rs.id) FILTER (WHERE rs.status = 'failed'),
+                  count(rs.id)
+           FROM routes r JOIN drivers d ON d.id = r.driver_id
+           JOIN route_stops rs ON rs.route_id = r.id
+           WHERE r.org_id = %s GROUP BY r.id, r.status, d.phone""",
+        (org,),
+    ).fetchall()
+    e.db.commit()
+    return {r[0]: r[1:] for r in rows}
+
+
+@pytest.mark.integration
+def test_demo_vans_deliver_and_end_routes(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
+    """#121: two vans drive their whole routes: they stand at each stop, record an outcome
+    through the app's action (photo and cash as due), and end the route at the depot."""
+    _seed_published(monkeypatch, capsys)
+    started, lines, photos = _demo(env, routes=2)
+    assert started == 2
+    done = {rid: r for rid, r in _routes(env).items() if r[0] == "completed"}
+    assert len(done) == 2
+    assert all(phone != demo.FEATURED_DRIVER_PHONE for _, phone, *_ in done.values())
+    delivered = sum(r[2] for r in done.values())
+    failed = sum(r[3] for r in done.values())
+    assert delivered + failed == sum(r[4] for r in done.values())  # every stop has an outcome
+    assert delivered > failed
+    assert len(photos.objects) == delivered  # each delivery's photo is in the store
+    assert not any("skipped" in line or "stopped:" in line for line in lines), lines
+
+    ids = tuple(done)
+    pods = env.db.execute(
+        """SELECT count(*), count(*) FILTER (WHERE p.photo_key IS NULL),
+                  count(*) FILTER (WHERE p.cod_collected_paise IS DISTINCT FROM
+                                         NULLIF(o.cod_amount_paise, 0))
+           FROM route_stops rs JOIN pod p ON p.route_stop_id = rs.id
+           JOIN orders o ON o.id = rs.order_id
+           WHERE rs.route_id = ANY(%s) AND rs.status = 'delivered'""",
+        (list(ids),),
+    ).fetchone()
+    # Standing at a stop: pings with no speed (so a van at a door never looks idle elsewhere).
+    standing = env.db.execute(
+        "SELECT count(*) FROM gps_pings WHERE route_id = ANY(%s) AND speed_mps = 0", (list(ids),)
+    ).fetchone()[0]
+    env.db.commit()
+    assert pods == (delivered, 0, 0)  # a photo each, and the cash due collected
+    assert standing > 0
+
+    # The next round takes other routes: ended ones are never driven again.
+    started, _, _ = _demo(env, routes=2)
+    assert started == 2
+    assert sum(r[0] == "completed" for r in _routes(env).values()) == 4
+
+
+@pytest.mark.integration
+def test_demo_resumes_a_route_on_the_road(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
+    """A restarted simulator (a deploy, the box rebooting) drives on from the last stop done."""
+    _seed_published(monkeypatch, capsys)
+    _demo(env, routes=1, max_pings=40)  # stopped part-way
+    on_road = {rid: r for rid, r in _routes(env).items() if r[0] == "in_progress"}
+    assert len(on_road) == 1
+    ((rid, (_, _, delivered, failed, total)),) = on_road.items()
+    assert 0 < delivered + failed < total
+
+    _, lines, _ = _demo(env, routes=1)
+    assert _routes(env)[rid][0] == "completed"  # the same route, first
+    assert not any("skipped" in line for line in lines), lines  # no stop recorded twice

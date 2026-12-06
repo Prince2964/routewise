@@ -294,6 +294,39 @@ async def _simulate_trip(resources: Any, settings: Any, args: argparse.Namespace
     )
 
 
+def _photo_store(settings: Settings) -> Any:
+    from app.storage import create_photo_store
+
+    return create_photo_store(settings)
+
+
+async def _simulate_demo(resources: Any, settings: Any, args: argparse.Namespace) -> str:
+    from app import demo, simulate, tracking, tracking_link
+    from app.auth.sms import ConsoleSmsSender
+
+    async def publish(org_id: Any, pos: Any) -> None:
+        await tracking.publish(resources.redis, settings.redis_key_prefix, org_id, pos)
+
+    console = ConsoleSmsSender()  # a demo org's texts only ever go to the console sender
+
+    async def on_road(trip: Any) -> None:
+        # The customers' tracking links (#18), as the API makes them on a start.
+        await tracking_link.send_route_links(
+            resources.sessions, settings, trip.org_id, trip.route_id, sms=console,
+            demo_sms=console, now=datetime.now(UTC),
+        )  # fmt: skip
+
+    print(f"keeping {args.routes} demo vans on the road (Ctrl+C stops)", flush=True)
+    started = await simulate.run_demo(
+        resources.sessions, publish, _photo_store(settings), settings,
+        featured_phone=demo.FEATURED_DRIVER_PHONE, routes=args.routes,
+        speed_kmh=args.speed_kmh, every_s=args.every_s, speedup=args.speedup,
+        rounds=args.rounds, max_pings=args.max_pings,
+        report=lambda line: print(line, flush=True), on_road=on_road,
+    )  # fmt: skip
+    return f"started {started} trips"
+
+
 def _today_ist() -> date:
     from zoneinfo import ZoneInfo
 
@@ -327,9 +360,14 @@ async def _run(args: argparse.Namespace) -> str:
             raise CliError(f"object storage at {settings.s3_endpoint_url}: {exc}") from None
         return f"{'created' if created else 'ok'}: bucket {settings.s3_bucket}"
 
-    if args.command == "simulate-trip" and settings.app_env != "dev":
-        # Invented positions must never reach a real org's live map.
-        raise CliError(f"simulate-trip runs only in dev (APP_ENV is {settings.app_env})")
+    if args.command in ("simulate-trip", "simulate-demo"):
+        from app.simulate import SIM_ENVS
+
+        if settings.app_env not in SIM_ENVS:
+            # Invented positions must never reach a real org's live map.
+            raise CliError(
+                f"{args.command} runs only in dev and staging (APP_ENV is {settings.app_env})"
+            )
 
     # Admin commands work across orgs: connect as the owner role (bypasses RLS).
     resources = create_resources(
@@ -340,6 +378,8 @@ async def _run(args: argparse.Namespace) -> str:
             return await _seed_demo(resources, settings, args)
         if args.command == "simulate-trip":
             return await _simulate_trip(resources, settings, args)
+        if args.command == "simulate-demo":
+            return await _simulate_demo(resources, settings, args)
         async with resources.sessions() as session, session.begin():
             if args.command == "set-cost-per-km":
                 if args.rupees < 0 or args.rupees > 1000:
@@ -476,9 +516,20 @@ def _parser() -> argparse.ArgumentParser:
         help="do nothing if the day already has a published demo plan (keeps started routes)",
     )  # fmt: skip
 
+    demo_sim = sub.add_parser(
+        "simulate-demo",
+        help="dev/staging: keep several demo vans driving, delivering and ending routes (#121)",
+    )
+    demo_sim.add_argument("--routes", type=int, default=4, help="vans at once (default 4)")
+    demo_sim.add_argument("--speed-kmh", type=float, default=25.0, help="van speed (default 25)")
+    demo_sim.add_argument("--every-s", type=int, default=10, help="seconds between pings")
+    demo_sim.add_argument("--speedup", type=float, default=1.0, help="N times faster than life")
+    demo_sim.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)  # tests
+    demo_sim.add_argument("--max-pings", type=int, default=None, help=argparse.SUPPRESS)
+
     sim = sub.add_parser(
         "simulate-trip",
-        help="dev only: drive a demo route with fake pings every 10 s (live map demos)",
+        help="dev/staging: drive one demo route with fake pings every 10 s (live map demos)",
     )
     sim.add_argument(
         "--driver", help="the demo driver whose route to drive (default: most stops in Gurugram)"
