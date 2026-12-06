@@ -148,6 +148,9 @@ class Settings(BaseSettings):
     # Each start stops after this many solutions, so the same plan always gives the same routes
     # (the time limit is only a cap; 0 = time limit only).
     optimize_solution_limit: int = Field(default=500, ge=0, le=1_000_000)
+    # Optimize requests per org per hour (#120): each run takes up to 30 s of solver time on
+    # every start's core, so one visitor of the public demo can't keep the CPU busy. 0 = no limit.
+    optimize_per_org_per_hour: int = Field(default=60, ge=0)
     # Staged rows (personal data) are deleted this long after upload if never imported.
     import_retention_s: int = Field(default=24 * HOUR, ge=60)
 

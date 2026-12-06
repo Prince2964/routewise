@@ -179,6 +179,7 @@ def test_me_returns_user_and_org(env, people) -> None:
     assert body["user"]["email"] == people.dispatcher
     assert body["org"]["id"] == str(people.org_id)
     assert body["org"]["timezone"] == "Asia/Kolkata"
+    assert body["org"]["isDemo"] is False  # only seed-demo's org shows the demo badge (#120)
 
 
 def test_users_lists_only_the_admins_org(env, people) -> None:

@@ -10,7 +10,7 @@ import { plansApi } from "./mock-plans.mjs";
 import { trackApi } from "./mock-track.mjs";
 
 const PORT = Number(process.env.MOCK_API_PORT ?? 4010);
-const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata" };
+const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata", isDemo: false };
 const USERS = {
   "admin@sharma.test": { name: "Priya Sharma", role: "org_admin" },
   "dispatch@sharma.test": { name: "Rahul Verma", role: "dispatcher" },

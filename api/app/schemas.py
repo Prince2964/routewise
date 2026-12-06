@@ -127,6 +127,8 @@ class OrgOut(ApiModel):
     name: str
     slug: str
     timezone: str
+    # The public demo's org (#120): the console says so on every page.
+    is_demo: bool = False
 
 
 class MeResponse(ApiModel):

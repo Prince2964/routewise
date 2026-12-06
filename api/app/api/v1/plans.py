@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import uuid
 from datetime import date, timedelta
 from typing import Annotated, Any
@@ -39,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.driver import matches as if_none_match
 from app.auth.deps import TenantSession, require_role
+from app.auth.ratelimit import RateLimiter
 from app.auth.tokens import AccessClaims
 from app.db.models import (
     Address,
@@ -513,6 +515,25 @@ async def delete_plan(plan_id: uuid.UUID, claims: Console, session: TenantSessio
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+async def _within_optimize_limit(request: Request, org_id: uuid.UUID) -> None:
+    """At most `optimize_per_org_per_hour` runs per org in each hour (#120); 429 past it, with
+    the wait in the message (the planner shows it as it is)."""
+    settings = request.app.state.settings
+    limit = settings.optimize_per_org_per_hour
+    if not limit:
+        return
+    limiter = RateLimiter(get_resources(request).redis, settings.redis_key_prefix)
+    hit = await limiter.hit(f"optimize:org:{org_id}", limit, 3600)
+    if not hit.allowed:
+        mins = max(1, math.ceil(hit.retry_after_s / 60))
+        raise AppError(
+            f"Optimize can run {limit} times an hour per company. Try again in {mins} min.",
+            code="too_many_requests",
+            status_code=429,
+            headers={"Retry-After": str(hit.retry_after_s)},
+        )
+
+
 @router.post(
     "/plans/{plan_id}/optimize",
     response_model=JobOut,
@@ -555,6 +576,7 @@ async def optimize(
                 raise AppError(
                     "There are no orders to plan for this date", code="no_orders", status_code=422
                 )
+            await _within_optimize_limit(request, claims.org_id)
             job = Job(
                 org_id=claims.org_id,
                 kind="optimize_plan",

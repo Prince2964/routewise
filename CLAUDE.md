@@ -43,6 +43,8 @@ Guidance for Claude Code when working in this repo.
     skips `/t/` entirely, no cookies), `components/track/`, text in `lib/track.ts`. It polls
     `app/api/track/[token]` every 30 s until the delivery is final. `referrer: no-referrer` and
     `noindex` keep the token out of tile requests and search engines.
+  - **Demo badge (#120):** `components/shell/demo-badge.tsx` in the top-right cluster when
+    `me.org.isDemo` (public, reset nightly, no real data), never over a map's controls.
   - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
   - **Live Ops alerts (#87):** rules in `lib/alerts.ts` (pure, recomputed every 15 s and on
     each position, so alerts clear on their own): no signal (> 5 min, route in progress), long
@@ -212,6 +214,8 @@ Guidance for Claude Code when working in this repo.
       `PRODUCTION` (a test checks them); change both and rerun the bench. Above 300 stops the
       solution limit is 7/5 of it (`vrptw.solution_limit_for`, #30) and plans over 100 stops
       get 30 s; the 500-stop set (`delhi_ncr_500`) has a CI acceptance test.
+    - **Hourly limit (#120):** `optimize_per_org_per_hour` (Redis, 429 with the wait in the
+      message, which the planner shows as it is).
     - **Manual edits (#14):** `app/plans/edits.py`. One operation (`POST /v1/plans/{id}/edits`)
       moves an order to a (route, index) or off its route. Every change locks the plan row,
       checks the `version` the client sent (stale: 409 `plan_changed`), bumps it and records a

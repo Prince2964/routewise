@@ -15,7 +15,7 @@ from routewise_optimizer.vrptw import STARTS
 
 from app.jobs import InlineQueue
 from app.plans import polyline, runner
-from tests.apienv import Env, People, seed
+from tests.apienv import Env, People, error_code, seed
 from tests.conftest import sync_url
 from tests.test_orders_api import DATE, Api
 
@@ -77,6 +77,13 @@ def plans_env(make_env) -> Env:
     e = make_env(geocoder="fake")
     e.jobs.ctx["osrm_fetch"] = fake_osrm
     e.client.app.state.osrm_fetch = fake_osrm  # edits recalculate routes in the request (#14)
+    return e
+
+
+def plans_env_with(make_env, **settings) -> Env:
+    e = make_env(geocoder="fake", **settings)
+    e.jobs.ctx["osrm_fetch"] = fake_osrm
+    e.client.app.state.osrm_fetch = fake_osrm
     return e
 
 
@@ -393,6 +400,25 @@ def test_two_concurrent_requests_one_wins(make_env, org) -> None:
         (uuid.UUID(plan["id"]),),
     ).fetchone()[0]
     assert active == 1
+
+
+def test_optimize_is_limited_per_org_per_hour(make_env, org) -> None:
+    """#120: past the hourly limit, 429 with Retry-After and the wait in words; other orgs
+    keep their own allowance."""
+    people, depot, _, _ = org
+    env = plans_env_with(make_env, optimize_per_org_per_hour=2)
+    api = Api(env, people.dispatcher)
+    plan = create_plan(api, depot)
+    assert [optimize(api, plan["id"]).status_code for _ in range(2)] == [202, 202]
+    res = optimize(api, plan["id"])
+    assert res.status_code == 429 and error_code(res) == "too_many_requests"
+    retry = int(res.headers["retry-after"])
+    assert 0 < retry <= 3600
+    assert res.json()["error"]["message"] == (
+        f"Optimize can run 2 times an hour per company. Try again in {-(-retry // 60)} min."
+    )
+    _, other_depot, _, other_api = plans_org(env)
+    assert optimize(other_api, create_plan(other_api, other_depot)["id"]).status_code == 202
 
 
 def test_stale_jobs_are_failed_before_the_conflict_check(make_env, org) -> None:
