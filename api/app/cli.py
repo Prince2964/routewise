@@ -208,10 +208,15 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
             return f"{demo.SLUG} already has a published plan for {day}; left as it is"
         exists = await session.scalar(select(Org).where(Org.slug == demo.SLUG))
         password = _password(args) if (args.password_stdin or exists is None) else None
+        dispatcher = (
+            (settings.demo_console_email, settings.demo_console_password.get_secret_value())
+            if settings.demo_console_email and settings.demo_console_password
+            else None
+        )
         try:
             r = await demo.seed_demo(
                 session, day=day, admin_email=args.admin_email, password=password,
-                replace_published=args.publish,
+                replace_published=args.publish, dispatcher=dispatcher,
             )  # fmt: skip
         except ValueError as exc:
             raise CliError(str(exc)) from None
@@ -219,6 +224,8 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
         f"{'created' if r.created_org else 'refreshed'} {r.org_slug}: {r.vans} vans, "
         f"{r.drivers} drivers, {r.orders} orders for {r.day}; sign in as {r.admin_email}"
     )
+    if dispatcher is not None:
+        out += f" (Try the demo: {dispatcher[0]})"
     if not args.publish:
         return out
     if day != _today_ist():

@@ -202,3 +202,44 @@ def test_if_no_plan_seeds_a_day_without_one(env, monkeypatch, capsys) -> None:
 def test_publish_needs_today(env, monkeypatch, capsys, quick_solver) -> None:
     assert seed(monkeypatch, "--password-stdin", "--publish") == 1  # DAY is in the past
     assert "--publish needs today's date" in capsys.readouterr().err
+
+
+TRY_EMAIL = "try@demo-logistics.test"
+TRY_PASSWORD = "try-the-demo-password-123"
+
+
+def test_seed_demo_keeps_the_try_the_demo_dispatcher(env, monkeypatch, capsys) -> None:
+    """#119: with DEMO_CONSOLE_* set, seed-demo keeps a dispatcher the console signs visitors in
+    as. A dispatcher can plan, but not change the org's settings (retention) or its users."""
+    monkeypatch.setenv("DEMO_CONSOLE_EMAIL", TRY_EMAIL)
+    monkeypatch.setenv("DEMO_CONSOLE_PASSWORD", TRY_PASSWORD)
+    assert seed(monkeypatch, "--password-stdin") == 0
+    assert f"Try the demo: {TRY_EMAIL}" in capsys.readouterr().out
+    assert counts(env)["users"] == 12  # the admin, 10 drivers and the demo dispatcher
+
+    res = env.login(TRY_EMAIL, TRY_PASSWORD)
+    assert res.status_code == 200, res.text
+    assert res.json()["user"]["role"] == "dispatcher"
+    api = Api(env, TRY_EMAIL, access=res.json()["accessToken"])
+    assert api.get("/v1/depots").status_code == 200
+    assert api.get("/v1/org/settings").status_code == 200
+    admin_id = env.db.execute("SELECT id FROM users WHERE email = %s", (EMAIL,)).fetchone()[0]
+    env.db.commit()
+    refused = [
+        api.patch("/v1/org/settings", {"podPhotoRetentionDays": 1}),
+        api.patch("/v1/org/settings", {"gpsRetentionDays": 1}),
+        api.get("/v1/users"),
+        api.patch(f"/v1/users/{admin_id}", {"isActive": False}),
+    ]
+    assert [r.status_code for r in refused] == [403, 403, 403, 403]
+
+    # A visitor can't keep the account: the next seed puts it back (role, active, password).
+    env.db.execute(
+        "UPDATE users SET role = 'org_admin', is_active = false, password_hash = 'x' "
+        "WHERE email = %s",
+        (TRY_EMAIL,),
+    )
+    env.db.commit()
+    assert seed(monkeypatch) == 0
+    again = env.login(TRY_EMAIL, TRY_PASSWORD)
+    assert again.status_code == 200 and again.json()["user"]["role"] == "dispatcher"

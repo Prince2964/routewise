@@ -315,6 +315,11 @@ Guidance for Claude Code when working in this repo.
     Logistics" with the benchmark's 200 orders for today; see docs/DEVELOPMENT.md, "Running a demo".
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes
     (Suresh Yadav, `demo.FEATURED_DRIVER_PHONE`, always gets one).
+    **Try the demo (#119):** with `DEMO_CONSOLE_EMAIL`/`DEMO_CONSOLE_PASSWORD` set, `seed-demo`
+    keeps a `dispatcher` with them in the demo org (role, active and password put back on every
+    run), and the console's login page shows a button that posts to `app/api/auth/demo` (signs
+    in on the server; the password never reaches the browser). Dispatchers can't change
+    settings or users: keep new admin-only features `org_admin`.
     `simulate-trip` (`app/simulate.py`, **dev only**: the CLI refuses unless `APP_ENV=dev`, and
     it only touches the demo org) drives a demo route with fake pings through `tracking.ingest`
     and `tracking.publish`, for live-map demos without a phone.

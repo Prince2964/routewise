@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { auth, fakeApi, json } from "@/test/fixtures";
 
+import { POST as demo } from "./demo/route";
 import { POST as login } from "./login/route";
 import { POST as logout } from "./logout/route";
 import { GET as refresh, POST as refreshSilently } from "./refresh/route";
@@ -222,5 +223,47 @@ describe("POST /api/auth/refresh (forms, after an action reports an expired sess
     const res = await refreshSilently(post("/api/auth/refresh", {}, { cookies: "rw_refresh=r" }));
     expect(res.status).toBe(403);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("POST /api/auth/demo (#119)", () => {
+  it("is a 404 where no demo is set up, without asking the API", async () => {
+    vi.stubEnv("DEMO_CONSOLE_EMAIL", "");
+    vi.stubEnv("DEMO_CONSOLE_PASSWORD", "");
+    const calls = fakeApi({});
+    const res = await demo(post("/api/auth/demo", {}));
+    expect(res.status).toBe(404);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("signs in as the demo dispatcher with the server's credentials, never the request's", async () => {
+    vi.stubEnv("DEMO_CONSOLE_EMAIL", "try@demo.test");
+    vi.stubEnv("DEMO_CONSOLE_PASSWORD", "generated-secret-password");
+    const calls = fakeApi({ "/v1/auth/login": () => json(200, auth("dispatcher")) });
+    const res = await demo(post("/api/auth/demo", { email: "admin@demo.test", password: "guess" }));
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ user: auth("dispatcher").user });
+    expect(JSON.stringify(body)).not.toContain("generated-secret-password");
+    expect(res.cookies.get("rw_access")?.value).toBe("access-1");
+    expect(calls[0].body).toEqual({ email: "try@demo.test", password: "generated-secret-password" });
+    expect(calls[0].headers["x-forwarded-for"]).toBe("203.0.113.7");
+  });
+
+  it("needs the CSRF token and passes API errors on", async () => {
+    vi.stubEnv("DEMO_CONSOLE_EMAIL", "try@demo.test");
+    vi.stubEnv("DEMO_CONSOLE_PASSWORD", "generated-secret-password");
+    const none = fakeApi({});
+    expect((await demo(post("/api/auth/demo", {}, { cookies: "" }))).status).toBe(403);
+    expect(none).toHaveLength(0);
+
+    fakeApi({
+      "/v1/auth/login": () =>
+        json(429, { error: { code: "too_many_requests", message: "Slow down", requestId: "r1" } }, { "retry-after": "60" }),
+    });
+    const res = await demo(post("/api/auth/demo", {}));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("60");
   });
 });

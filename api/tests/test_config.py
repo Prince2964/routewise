@@ -209,3 +209,25 @@ def test_prod_allows_demo_login_only_for_a_play_review_build() -> None:
         load_settings(**prod, play_review_build=True, s3_secret_access_key="a-real-key")
     assert load_settings(app_env="staging", demo_login_phone="+919000000001",
                          demo_login_code="246810").demo_login_enabled  # fmt: skip
+
+
+def test_try_the_demo_needs_both_and_a_generated_password_outside_dev() -> None:
+    """#119: the Try the demo account's email and password come as a pair; anywhere a visitor
+    can reach, the password must be long (it's generated, never chosen)."""
+    with pytest.raises(SettingsError, match="DEMO_CONSOLE_EMAIL"):
+        load_settings(_env_file=None, demo_console_email="try@demo.test")
+    assert (
+        load_settings(
+            _env_file=None, demo_console_email=" ", demo_console_password=""
+        ).demo_console_email
+        is None
+    )
+    short = {"demo_console_email": "try@demo.test", "demo_console_password": "short-password"}
+    assert load_settings(_env_file=None, app_env="dev", **short).demo_console_password is not None
+    with pytest.raises(SettingsError, match="demo_console_password"):
+        load_settings(_env_file=None, app_env="staging", **short)
+    ok = load_settings(
+        _env_file=None, app_env="staging", demo_console_email="try@demo.test",
+        demo_console_password="x" * 20,
+    )  # fmt: skip
+    assert ok.demo_console_email == "try@demo.test"

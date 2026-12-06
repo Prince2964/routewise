@@ -119,6 +119,8 @@ Start-Dev 'worker' $Py @('-m', 'app.worker') $Api
 Start-Dev 'api' $Py @('-m', 'app', '--host', '0.0.0.0', '--port', "$ApiPort") $Api
 if (-not $NoWeb) {
   $pnpm = if ($IsWindows) { 'pnpm.cmd' } else { 'pnpm' }
+  # The web app reads only its own env: hand it the Try the demo account from the root .env (#119).
+  foreach ($k in 'DEMO_CONSOLE_EMAIL', 'DEMO_CONSOLE_PASSWORD') { if ($Env_[$k]) { Set-Item "env:$k" $Env_[$k] } }
   Start-Dev 'web' $pnpm @('--filter', '@routewise/web', 'dev') $RepoRoot
 }
 

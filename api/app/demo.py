@@ -116,10 +116,12 @@ async def seed_demo(
     admin_email: str,
     password: str | None,
     replace_published: bool = False,
+    dispatcher: tuple[str, str] | None = None,
 ) -> DemoResult:
     """Run as the owner role (bypasses RLS), inside one transaction. `replace_published` also
     deletes the demo org's published plans (with their proof of delivery: invented data only),
-    so all 200 orders come back for `day`."""
+    so all 200 orders come back for `day`. `dispatcher` (email, password): the account "Try the
+    demo" signs in as (#119), a `dispatcher`, so it can't change the org's settings or users."""
     data = bench.load()
     org = await s.scalar(select(Org).where(Org.slug == SLUG))
     created = org is None
@@ -137,6 +139,8 @@ async def seed_demo(
                    password_hash=hash_password(password)))  # fmt: skip
     elif password is not None:
         admin.password_hash, admin.is_active = hash_password(password), True
+    if dispatcher is not None:
+        await _demo_dispatcher(s, org.id, *dispatcher)
 
     loc = data["depot"]["location"]
     depot = await s.scalar(select(Depot).where(Depot.org_id == org.id, Depot.name == DEPOT_NAME))
@@ -243,6 +247,18 @@ async def seed_demo(
         )  # fmt: skip
     await s.flush()
     return DemoResult(SLUG, admin_email, created, len(vans), len(vans), added, day)
+
+
+async def _demo_dispatcher(s: AsyncSession, org_id: uuid.UUID, email: str, password: str) -> None:
+    """Create or refresh the Try the demo account (#119): always a dispatcher, always active,
+    always this password (the deploy's `.env` is the source)."""
+    user = await s.scalar(select(User).where(User.org_id == org_id, User.email == email))
+    if user is None:
+        user = User(org_id=org_id, name="Demo Dispatcher", role="dispatcher", email=email)
+        s.add(user)
+    user.role, user.is_active = "dispatcher", True
+    user.password_hash = hash_password(password)
+    await s.flush()
 
 
 @dataclass

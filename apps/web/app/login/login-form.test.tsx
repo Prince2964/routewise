@@ -90,4 +90,37 @@ describe("LoginForm", () => {
     await user.click(screen.getByRole("button", { name: "Hide password" }));
     expect(input).toHaveAttribute("type", "password");
   });
+
+  it("Try the demo (#119): hidden unless the server has a demo; signs in through /api/auth/demo", async () => {
+    const { unmount } = render(<LoginForm next="/" />);
+    expect(screen.queryByRole("button", { name: "Try the demo" })).toBeNull();
+    unmount();
+
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { user: {} }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LoginForm next="/route-planner" demo />);
+    const button = screen.getByRole("button", { name: "Try the demo" });
+    expect(button).toHaveAccessibleDescription(/Reset every night/);
+    await userEvent.setup().click(button);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/auth/demo");
+    expect(init.headers["x-csrf-token"]).toBe("tok-1");
+    expect(JSON.parse(init.body)).toEqual({});
+    expect(router.replace).toHaveBeenCalledWith("/route-planner");
+  });
+
+  it("Try the demo shows a refusal and can be tried again", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(429, { error: { code: "too_many_requests" } }, { "retry-after": "120" }),
+      ),
+    );
+    render(<LoginForm next="/" demo />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try the demo" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many attempts. Try again in 2 min.");
+    expect(screen.getByRole("button", { name: "Try the demo" })).toBeEnabled();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
 });
