@@ -150,6 +150,86 @@ jobs:
         if: failure()
         run: docker logs api || true
 
+  # The public demo runs on Oracle's Ampere VMs (ADR 0004, #123): every image must work on
+  # arm64. A native arm64 runner (free for public repos) builds our images and starts the
+  # third-party ones at the tags we deploy.
+  arm64:
+    name: images (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg16.15-ts2.32.0-r599.1
+        env:
+          POSTGRES_USER: routewise
+          POSTGRES_PASSWORD: routewise
+          POSTGRES_DB: routewise
+          TIMESCALEDB_TELEMETRY: "off"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U routewise -d routewise"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://routewise_app:routewise_app@localhost:5432/routewise
+      MIGRATION_DATABASE_URL: postgresql+psycopg://routewise_owner:routewise_owner@localhost:5432/routewise
+      ADMIN_URL: postgresql://routewise:routewise@localhost:5432/postgres
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Third-party images run on arm64
+        run: |
+          [ "$(uname -m)" = aarch64 ]
+          docker run --rm ghcr.io/project-osrm/osrm-backend:v6.0.0 osrm-routed --version
+          docker run --rm chrislusf/seaweedfs:3.97 version
+          docker run --rm caddy:2.10-alpine caddy version
+          docker run --rm node:22-alpine node --version
+
+      - name: Build the API image (arm64)
+        run: docker build -f api/Dockerfile --build-arg GIT_COMMIT="${GITHUB_SHA::7}" -t routewise-api:arm64 .
+
+      - name: The solver runs natively
+        run: |
+          docker run --rm routewise-api:arm64 python -c "
+          import platform
+          from ortools.constraint_solver import pywrapcp, routing_enums_pb2
+          assert platform.machine() == 'aarch64', platform.machine()
+          d = [[abs(i - j) * 100 for j in range(6)] for i in range(6)]
+          m = pywrapcp.RoutingIndexManager(6, 1, 0)
+          r = pywrapcp.RoutingModel(m)
+          cb = r.RegisterTransitCallback(lambda a, b: d[m.IndexToNode(a)][m.IndexToNode(b)])
+          r.SetArcCostEvaluatorOfAllVehicles(cb)
+          p = pywrapcp.DefaultRoutingSearchParameters()
+          p.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+          s = r.SolveWithParameters(p)
+          assert s and s.ObjectiveValue() == 1000, s and s.ObjectiveValue()
+          print('or-tools ok on', platform.machine())
+          "
+
+      - name: The API image bootstraps, migrates and serves (arm64)
+        run: |
+          docker run --rm --network host routewise-api:arm64 python -m app.cli db-bootstrap --admin-url "$ADMIN_URL"
+          docker run --rm --network host -e MIGRATION_DATABASE_URL routewise-api:arm64 alembic upgrade head
+          docker run -d --name api --network host -e APP_ENV=test -e DATABASE_URL -e MIGRATION_DATABASE_URL -e REDIS_URL routewise-api:arm64
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' api)
+            [ "$status" = healthy ] && break
+            sleep 2
+          done
+          [ "$status" = healthy ] || { docker logs api; echo "container is $status"; exit 1; }
+          curl -fsS http://localhost:8000/health | grep -F "\"commit\":\"${GITHUB_SHA::7}\""
+          curl -fsS http://localhost:8000/ready
+
+      - name: Container logs
+        if: failure()
+        run: docker logs api || true
+
   infra:
     name: infra (pester)
     runs-on: ubuntu-latest
