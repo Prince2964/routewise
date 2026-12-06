@@ -56,6 +56,11 @@ def _times_key(prefix: str, org_id: uuid.UUID) -> str:
     return f"{prefix}live:t:{org_id}"
 
 
+async def forget_positions(redis: Redis, prefix: str, org_id: uuid.UUID) -> None:
+    """Drop the org's last known positions (the demo's nightly reset, #122: no stale vans)."""
+    await redis.delete(last_key(prefix, org_id), _times_key(prefix, org_id))
+
+
 def _aware(t: datetime) -> datetime:
     return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
 

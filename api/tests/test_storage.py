@@ -137,3 +137,22 @@ def test_retention_deletes_from_the_store(store) -> None:
     assert asyncio.run(store.delete([key, missing])) == {key, missing}
     assert store_stat(store, key) is None
     assert asyncio.run(store.delete([])) == set()
+
+
+@pytest.mark.integration
+def test_delete_prefix_clears_one_org_and_leaves_the_rest(store) -> None:
+    """#122: the demo's nightly reset deletes its org's photos, never another org's."""
+    import asyncio
+    import uuid
+
+    org = uuid.uuid4()
+    mine = [new_photo_key(org, uuid.uuid4()) for _ in range(3)]
+    for key in mine:
+        assert _upload(store, key, b"\xff\xd8" + b"x" * 100) in (200, 201, 204)
+    theirs = _stored(store)
+    assert asyncio.run(store.delete_prefix(f"pod/{org}/")) == 3
+    assert [store_stat(store, k) for k in mine] == [None, None, None]
+    assert store_stat(store, theirs) is not None
+    assert asyncio.run(store.delete_prefix(f"pod/{org}/")) == 0
+    with pytest.raises(ValueError):
+        asyncio.run(store.delete_prefix(""))

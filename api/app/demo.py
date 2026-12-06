@@ -6,6 +6,9 @@ drivers (one per van) and the 200 orders of the Delhi NCR benchmark dataset for 
 running it again updates the same rows and replaces that date's demo orders and draft plans
 (published plans are left alone). All names and phone numbers are invented.
 
+`--reset` (#122, the public demo's nightly run) first deletes everything in the demo org except
+its admin and Try the demo accounts, and puts its settings back (`reset_demo_org`).
+
 `--publish` (#15) also optimizes and publishes the day's plan, like a dispatcher would, so the
 driver app has routes: it replaces every earlier demo plan (published ones too) and makes sure
 `FEATURED_DRIVER_PHONE` has a route. `--if-no-plan` does nothing when that day already has a
@@ -23,13 +26,14 @@ from datetime import date, datetime
 from typing import Any
 
 from routewise_optimizer.bench import dataset as bench
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.passwords import hash_password
 from app.config import Settings
 from app.db.models import (
     Address,
+    Base,
     Depot,
     Driver,
     DriverAction,
@@ -259,6 +263,51 @@ async def _demo_dispatcher(s: AsyncSession, org_id: uuid.UUID, email: str, passw
     user.role, user.is_active = "dispatcher", True
     user.password_hash = hash_password(password)
     await s.flush()
+
+
+@dataclass
+class Reset:
+    org_id: uuid.UUID
+    rows: int
+    users_removed: int
+
+
+# Org columns a visitor can change on Settings; the reset puts them back to their defaults.
+_KEEP_ORG_COLUMNS = {"id", "name", "slug", "is_demo", "created_at", "updated_at"}
+
+
+async def reset_demo_org(s: AsyncSession, *, keep_emails: set[str]) -> Reset | None:
+    """The public demo's nightly reset (#122): delete every row of the demo org (whatever
+    visitors added, imported, planned or changed) except its users with `keep_emails`, and put
+    its settings back to their defaults. The org itself stays, so its id (and photo prefix)
+    doesn't change. Run as the owner role (bypasses RLS), then `seed_demo` in the same
+    transaction. Refuses an org that isn't a demo org; None when there's none yet.
+
+    Every table with an `org_id` is cleared, dependents first, so a table added later is
+    covered without a change here. The kept users' sessions (refresh tokens) go too."""
+    org = await s.scalar(select(Org).where(Org.slug == SLUG).with_for_update())
+    if org is None:
+        return None
+    if not org.is_demo:
+        raise ValueError(f"{SLUG} isn't a demo org: refusing to reset it")
+    rows = 0
+    tenant = [t for t in Base.metadata.sorted_tables if "org_id" in t.c and t.name != "users"]
+    for table in reversed(tenant):
+        rows += (await s.execute(delete(table).where(table.c.org_id == org.id))).rowcount
+    gone = await s.execute(
+        delete(User).where(User.org_id == org.id, ~func.coalesce(User.email, "").in_(keep_emails))
+    )
+    defaults = [
+        c.name
+        for c in Org.__table__.columns
+        if c.name not in _KEEP_ORG_COLUMNS and c.server_default is not None
+    ]
+    await s.execute(
+        text(f"UPDATE orgs SET {', '.join(f'{c} = DEFAULT' for c in defaults)} WHERE id = :id"),
+        {"id": org.id},
+    )
+    await s.flush()
+    return Reset(org.id, rows, gone.rowcount)
 
 
 @dataclass

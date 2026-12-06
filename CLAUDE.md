@@ -317,6 +317,11 @@ Guidance for Claude Code when working in this repo.
     cleanup) in the stream, not bare asyncio tasks: Starlette cancels the handler on close.
   - **Demo org:** `python -m app.cli seed-demo` (`app/demo.py`) creates or refreshes "Demo
     Logistics" with the benchmark's 200 orders for today; see docs/DEVELOPMENT.md, "Running a demo".
+    `--reset` (#122, the public demo's nightly run, `infra/deploy/nightly-reset.sh`) first
+    deletes every row of the demo org in every table with an `org_id` (`reset_demo_org`, so new
+    tables are covered), except its admin and Try the demo users (signed out), puts its
+    settings back to their defaults, then deletes `pod/{org}/` in the store
+    (`PhotoStore.delete_prefix`) and its live positions; it refuses a non-demo org.
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes
     (Suresh Yadav, `demo.FEATURED_DRIVER_PHONE`, always gets one).
     **Try the demo (#119):** with `DEMO_CONSOLE_EMAIL`/`DEMO_CONSOLE_PASSWORD` set, `seed-demo`

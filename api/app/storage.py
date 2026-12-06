@@ -81,6 +81,11 @@ class PhotoStore(Protocol):
         upload with a presigned POST)."""
         ...
 
+    async def delete_prefix(self, prefix: str) -> int:
+        """Delete every object whose key starts with `prefix` (the demo's nightly reset, #122:
+        `pod/{org}/`). Returns how many were deleted."""
+        ...
+
 
 class S3PhotoStore:
     def __init__(self, settings: Settings) -> None:
@@ -174,6 +179,26 @@ class S3PhotoStore:
     async def upload(self, key: str, data: bytes) -> None:
         await asyncio.to_thread(self._put, key, data)
 
+    def _keys(self, prefix: str) -> list[str]:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        keys: list[str] = []
+        try:
+            pages = self._client.get_paginator("list_objects_v2").paginate(
+                Bucket=self.bucket, Prefix=prefix
+            )
+            for page in pages:
+                keys += [o["Key"] for o in page.get("Contents", [])]
+        except (BotoCoreError, ClientError) as e:
+            raise StorageUnavailable(str(e)) from e
+        return keys
+
+    async def delete_prefix(self, prefix: str) -> int:
+        if not prefix:
+            raise ValueError("refusing to delete the whole bucket")
+        keys = await asyncio.to_thread(self._keys, prefix)
+        return len(await self.delete(keys))
+
     def ensure_bucket(self) -> bool:
         """Create the bucket if it doesn't exist (dev and CI; `app.cli storage-bootstrap`).
         True if it was created."""
@@ -228,6 +253,11 @@ class FakePhotoStore:
             self.objects.pop(k, None)
         self.deleted.extend(sorted(gone))
         return gone
+
+    async def delete_prefix(self, prefix: str) -> int:
+        if not prefix:
+            raise ValueError("refusing to delete the whole bucket")
+        return len(await self.delete([k for k in self.objects if k.startswith(prefix)]))
 
 
 def create_photo_store(settings: Settings) -> PhotoStore:
