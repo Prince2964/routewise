@@ -350,7 +350,9 @@ Guidance for Claude Code when working in this repo.
     the window's end, so no missed-window alerts) through `actions.complete_stop` (`outcome_of`:
     ~8% failed, fixed per stop; deliveries upload `app/assets/demo-pod.jpg` via
     `PhotoStore.upload` with the cash due), ended at `planned_end_s`. Started late (a deploy, a
-    restart) it catches up: due stops first, then the van where the plan has it.
+    restart) it catches up: due stops first, then the van where the plan has it. A demo plan of today
+    or tomorrow a visitor unpublished and left for 30 min (`REPUBLISH_AFTER_S`) is published again
+    by the system (`republish_left`, no user), unless it can't be.
   - **Running it:** `python -m app` (it also works on Windows, where psycopg's async mode needs a
     selector event loop). The API depends on `../optimizer`: `pip install -e ../optimizer` before
     `pip install -e ".[dev]"`. `api/Dockerfile` builds the image (API and worker) from the repo
