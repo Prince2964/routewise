@@ -332,8 +332,9 @@ Guidance for Claude Code when working in this repo.
     `simulate-trip` (`app/simulate.py`, dev and staging only: the CLI refuses otherwise, and
     it only touches the demo org) drives a demo route with fake pings through `tracking.ingest`
     and `tracking.publish`, for live-map demos without a phone. `simulate-demo` (#121, the
-    public demo's Compose service) drives every route but the featured driver's by the plan's
-    clock (#133, `day_plan` -> `Knot`s, `follow`): started as of `planned_start_s`, at each stop
+    public demo's Compose service) drives every route by the plan's clock (the featured
+    driver's only if no phone started it 30 min after its planned start, and only while every
+    ping on it is the simulator's: `FEATURED_TAKEOVER_S`, `_ours`) (#133, `day_plan` -> `Knot`s, `follow`): started as of `planned_start_s`, at each stop
     from `planned_arrival_s` to `planned_departure_s`, outcomes recorded with those times (by
     the window's end, so no missed-window alerts) through `actions.complete_stop` (`outcome_of`:
     ~8% failed, fixed per stop; deliveries upload `app/assets/demo-pod.jpg` via

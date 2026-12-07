@@ -155,8 +155,8 @@ services:
       redis: { condition: service_healthy }
     networks: [routewise]
 
-  # Demo vans on the live map (#121): every route but the featured driver's, by the plan's
-  # times (#133). Stopped and started around the nightly reset.
+  # Demo vans on the live map (#121): every route by the plan's times (#133); the featured
+  # driver's only if no phone started it 30 minutes after its planned start. Stopped and started around the nightly reset.
   simulator:
     <<: [*api-image, *logging]
     restart: unless-stopped
