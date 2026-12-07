@@ -70,7 +70,7 @@ export function PlannerHeader({
 
   return (
     <div
-      className="pointer-events-none flex min-w-0 flex-wrap items-start gap-3 pr-[min(440px,46vw)]"
+      className="pointer-events-none flex min-w-0 flex-wrap items-start gap-3 pr-[var(--cluster-space)]"
       data-map-avoid="top"
     >
       <FloatingPanel className="pointer-events-auto flex max-w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">

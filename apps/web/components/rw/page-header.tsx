@@ -14,7 +14,7 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        "flex min-h-11 flex-wrap items-start justify-between gap-4 pr-[var(--cluster-space,0px)]",
+        "flex min-h-11 flex-wrap items-start justify-between gap-4 pr-[var(--cluster-space)]",
         className,
       )}
     >

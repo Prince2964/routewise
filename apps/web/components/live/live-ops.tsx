@@ -157,10 +157,10 @@ export function LiveOps({
       </div>
 
       <div className="pointer-events-none relative flex h-full flex-col gap-4">
-        <div className="flex min-w-0 flex-col gap-4 2xl:flex-row 2xl:items-start">
+        <div className="flex min-w-0 flex-col gap-4 2xl:flex-row 2xl:items-start 2xl:pr-[var(--cluster-space)]">
           <FloatingPanel
             data-map-avoid="top"
-            className="pointer-events-auto flex max-w-full min-w-0 items-center gap-3 self-start px-4 py-2.5"
+            className="pointer-events-auto flex max-w-[calc(100%-var(--cluster-space))] min-w-0 flex-wrap items-center gap-3 self-start px-4 py-2.5 2xl:max-w-full"
           >
             <div>
               <div className="flex items-center gap-2">
