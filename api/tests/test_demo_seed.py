@@ -358,3 +358,35 @@ def test_reset_refuses_an_org_that_is_not_a_demo(env, monkeypatch, capsys) -> No
     finally:
         env.db.execute("UPDATE orgs SET is_demo = true WHERE slug = %s", (demo.SLUG,))
         env.db.commit()
+
+
+@pytest.mark.integration
+def test_around_the_clock_adds_night_vans_and_splits_the_orders(env, monkeypatch, capsys) -> None:
+    """#20: staggered day shifts, 4 night vans and drivers, the orders split between the day and
+    the next date's night; a classic seed afterwards takes the night vans out of planning."""
+    assert seed(monkeypatch, "--password-stdin", "--reset", "--around-the-clock") == 0
+    assert "14 vans, 14 drivers, 200 orders" in capsys.readouterr().out  # after the reset
+    org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
+    by_date = dict(
+        env.db.execute(
+            "SELECT delivery_date::text, count(*) FROM orders WHERE org_id = %s GROUP BY 1", (org,)
+        ).fetchall()
+    )
+    assert by_date == {DAY: 160, "2026-11-20": 40}
+    shifts = env.db.execute(
+        "SELECT registration_number, shift_start_s, is_active FROM vehicles WHERE org_id = %s "
+        "ORDER BY registration_number",
+        (org,),
+    ).fetchall()
+    assert [s[1] for s in shifts] == [*demo.DAY_STARTS_S, *demo.NIGHT_STARTS_S]
+    assert all(s[2] for s in shifts)
+    env.db.commit()
+
+    assert seed(monkeypatch) == 0
+    assert "10 vans, 10 drivers, 200 orders" in capsys.readouterr().out
+    active = env.db.execute(
+        "SELECT registration_number, shift_start_s FROM vehicles WHERE org_id = %s AND is_active",
+        (org,),
+    ).fetchall()
+    env.db.commit()
+    assert len(active) == 10 and {s for _r, s in active} == {9 * 3600}

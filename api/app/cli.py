@@ -41,7 +41,7 @@ import getpass
 import selectors
 import sys
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -225,6 +225,7 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
             r = await demo.seed_demo(
                 session, day=day, admin_email=args.admin_email, password=password,
                 replace_published=args.publish, dispatcher=dispatcher,
+                around_the_clock=args.around_the_clock,
             )  # fmt: skip
         except ValueError as exc:
             raise CliError(str(exc)) from None
@@ -251,16 +252,29 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
     # One process per solver start, like the worker.
     with ProcessPoolExecutor(max_workers=settings.optimize_starts) as pool:
         try:
+            clock = args.around_the_clock
+            day_vans = [f"DL-1DM-{1001 + i}" for i in range(len(demo.DAY_STARTS_S))]
             p = await demo.publish_demo_plan(
                 resources.sessions, settings, day=day, admin_email=args.admin_email,
-                now=lambda: datetime.now(UTC), pool=pool,
+                now=lambda: datetime.now(UTC), pool=pool, vans=day_vans if clock else None,
             )  # fmt: skip
+            night = None
+            if clock:  # the next date's 00:00-05:00, so Live Ops has vans until the reset (#20)
+                night = await demo.publish_demo_plan(
+                    resources.sessions, settings, day=day + timedelta(days=1),
+                    admin_email=args.admin_email, now=lambda: datetime.now(UTC), pool=pool,
+                    vans=[demo.night_registration(k) for k in range(len(demo.NIGHT_STARTS_S))],
+                    name="Demo night", featured=False,
+                )  # fmt: skip
         except ValueError as exc:
             raise CliError(str(exc)) from None
-    return (
+    out = (
         f"{out}\npublished: {p.routes} routes, {p.served} stops; {p.featured_driver} "
         f"({demo.FEATURED_DRIVER_PHONE}) has {p.featured_stops} stops"
     )
+    if night is not None:
+        out += f"\nnight of {day + timedelta(days=1)}: {night.routes} routes, {night.served} stops"
+    return out
 
 
 async def _simulate_trip(resources: Any, settings: Any, args: argparse.Namespace) -> str:
@@ -532,6 +546,11 @@ def _parser() -> argparse.ArgumentParser:
     demo_p.add_argument(
         "--reset", action="store_true",
         help="first delete everything in the demo org but its two accounts (the nightly reset)",
+    )  # fmt: skip
+    demo_p.add_argument(
+        "--around-the-clock", action="store_true",
+        help="the public demo's day: staggered shifts 05:05-24:00 and a night plan for the next "
+        "date's 00:00-05:00, so vans are on the road at any hour (#20)",
     )  # fmt: skip
     demo_p.add_argument(
         "--if-no-plan", action="store_true",

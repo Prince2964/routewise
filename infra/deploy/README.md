@@ -14,7 +14,7 @@ demo data only.
 | `deploy.sh <commit>` | Checks out a commit, pulls its images, `up -d`, waits until `/health` reports it, then checks that `https://DOMAIN/` without cookies ends on `https://DOMAIN/login` (no internal address in a redirect). The deploy workflow runs it over SSH. |
 | `setup.sh` | Once, after the first deploy: creates the demo org and publishes today's plan. |
 | `hugepages.sh` | Once, after the first deploy: backs Postgres's shared buffers with huge pages, which also keeps the box out of Oracle's idle reclaim (below). |
-| `nightly-reset.sh` | Cron at 05:00 IST: stop the simulator, `seed-demo --reset --publish`, purge the geocode cache, start it again (#122). |
+| `nightly-reset.sh` | Cron at 05:00 IST: stop the simulator, `seed-demo --reset --publish --around-the-clock` (today's staggered shifts and tomorrow's 00:00–05:00 night plan, so vans are on the road at any hour), purge the geocode cache, start it again (#122). |
 
 Addresses, all from `DOMAIN`:
 
