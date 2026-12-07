@@ -30,7 +30,8 @@ Addresses, all from `DOMAIN`:
 - Home region Mumbai (`ap-mumbai-1`), or Hyderabad (`ap-hyderabad-1`) if A1 has no capacity.
   Upgrade the account to Pay As You Go (still ₹0 within Always Free).
 - Compute -> Instances -> Create: image **Canonical Ubuntu 24.04** (aarch64), shape
-  **VM.Standard.A1.Flex, 4 OCPU, 24 GB**, boot volume 100 GB, a public IPv4 address, your SSH
+  **VM.Standard.A1.Flex, 4 OCPU, 24 GB** (the demo runs on 2 OCPU / 12 GB too: optimizing is
+  slower, see below), boot volume 100 GB, a public IPv4 address, your SSH
   public key.
 - Networking -> the VCN's default security list: add ingress TCP 80 and 443 and UDP 443 from
   `0.0.0.0/0` (22 is there already).
@@ -47,11 +48,17 @@ SSH in as `ubuntu`:
 
 ```sh
 sudo timedatectl set-timezone Asia/Kolkata
-# Ubuntu on Oracle also has its own firewall (iptables) that only lets 22 in:
-sudo iptables -I INPUT 6 -p tcp -m state --state NEW --dport 80 -j ACCEPT
-sudo iptables -I INPUT 6 -p tcp -m state --state NEW --dport 443 -j ACCEPT
-sudo iptables -I INPUT 6 -p udp --dport 443 -j ACCEPT
+# Ubuntu on Oracle also has its own firewall (iptables) that only lets 22 in. The new rules
+# must go above its REJECT line: find that line's number N (5 on the 2026-12 image), insert at N.
+sudo iptables -L INPUT --line-numbers -n
+N=5
+sudo iptables -I INPUT $N -p tcp -m state --state NEW --dport 80 -j ACCEPT
+sudo iptables -I INPUT $N -p tcp -m state --state NEW --dport 443 -j ACCEPT
+sudo iptables -I INPUT $N -p udp --dport 443 -j ACCEPT
 sudo netfilter-persistent save
+# Swap, in case a big optimize and the rest peak together
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile
+sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 # Docker
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker ubuntu && exit   # log in again for the group
@@ -101,6 +108,23 @@ Environments -> New environment `demo` -> add secrets:
 
 Check: `https://DOMAIN` -> Try the demo -> Live Ops shows vans moving (the simulator), and
 `https://api.DOMAIN/health` shows the commit.
+
+## A 2 OCPU / 12 GB VM
+
+The first box (2026-12-07) got 2 OCPU / 12 GB, not 4 / 24. Memory is no concern: the whole
+stack uses about 1.1 GB (OSRM 440 MB), and `osrm-prepare.sh` peaks at about 0.6 GB. CPU is:
+the solver runs `OPTIMIZE_STARTS` processes at once, and the 200-stop benchmark on that box
+took 44.8 s with 3 starts (over the 30 s cap, so `hitTimeLimit`) but 19.9 s with 2, with the
+same routes (643.9 km, 9 vans, 0 unserved). So on 2 OCPU, add `OPTIMIZE_STARTS=2` to `.env`
+and `docker compose up -d`. Measure again with:
+
+```sh
+docker compose run --rm --no-deps -T api python -m routewise_optimizer.bench --starts 2 \
+  --solution-limit 500 --van-cost-km 225 --long-leg-threshold-m 3500 --long-leg-penalty-pct 600 \
+  --time-limit 120
+```
+
+(`--production` sets 3 starts whatever `--starts` says.)
 
 ## Everyday
 
