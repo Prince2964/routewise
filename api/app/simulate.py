@@ -36,10 +36,21 @@ from zoneinfo import ZoneInfo
 from geoalchemy2 import Geometry
 from sqlalchemy import cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from app import tracking
 from app.config import Settings
-from app.db.models import Address, Driver, GpsPing, Order, Org, Plan, Route, RouteStop
+from app.db.models import (
+    Address,
+    Driver,
+    GpsPing,
+    Order,
+    Org,
+    Plan,
+    PlanEvent,
+    Route,
+    RouteStop,
+)
 from app.driver.actions import DONE_STOP_STATUSES
 from app.errors import AppError
 from app.schemas import (
@@ -582,6 +593,8 @@ MAX_DWELL_S = 600
 # The featured driver's route (a real test phone's) is driven only if nothing started it this
 # long after its planned start.
 FEATURED_TAKEOVER_S = 30 * 60
+# A demo plan a visitor unpublished and left this long is published again (`republish_left`).
+REPUBLISH_AFTER_S = 30 * 60
 FAILED_PCT = 8  # of stops, chosen by the stop's id so a rerun gives the same outcome
 SIM_FAILURE_REASONS = ("customer_not_available", "address_not_found", "refused")
 _PHOTO = Path(__file__).parent / "assets" / "demo-pod.jpg"
@@ -704,6 +717,72 @@ async def choose_trips(
             )
         )
     return trips
+
+
+async def republish_left(
+    s: AsyncSession, *, day: date, now: datetime, report: Callable[[str], None] = print
+) -> int:
+    """Keep the always-live demo live (#20): a visitor (Try the demo is a dispatcher) can
+    unpublish a demo plan, and nothing would drive its vans until the 05:00 reset (the night
+    plan runs before it). A plan of today or tomorrow that was published, is unpublished now
+    (`ready`), has been left alone `REPUBLISH_AFTER_S` and has no other published plan on its
+    date is published again by the system (no user), as it stands, accepting warnings. One
+    that can't be (a route without a driver, ...) is left for the reset. Returns how many."""
+    from app.plans import publish
+
+    org = await s.scalar(select(Org).where(Org.slug == "demo-logistics"))
+    if org is None or not org.is_demo:
+        return 0
+    last = (
+        select(func.max(PlanEvent.created_at))
+        .where(PlanEvent.org_id == Plan.org_id, PlanEvent.plan_id == Plan.id)
+        .scalar_subquery()
+    )
+    was_published = (
+        select(PlanEvent.id)
+        .where(
+            PlanEvent.org_id == Plan.org_id,
+            PlanEvent.plan_id == Plan.id,
+            PlanEvent.kind == "publish",
+        )
+        .exists()
+    )
+    other = aliased(Plan)
+    published_twin = (
+        select(other.id)
+        .where(
+            other.org_id == Plan.org_id,
+            other.plan_date == Plan.plan_date,
+            other.status == "published",
+        )
+        .exists()
+    )
+    plans = (
+        await s.scalars(
+            select(Plan)
+            .where(
+                Plan.org_id == org.id,
+                Plan.plan_date.in_((day, day + timedelta(days=1))),
+                Plan.status == "ready",
+                was_published,
+                ~published_twin,
+                last <= now - timedelta(seconds=REPUBLISH_AFTER_S),
+            )
+            .order_by(Plan.plan_date)
+            .with_for_update(of=Plan)
+        )
+    ).all()
+    done = 0
+    for plan in plans:
+        try:
+            async with s.begin_nested():
+                await publish.publish(s, plan, None, now, accept_violations=True)
+        except AppError as e:
+            report(f"{plan.name or 'plan'} {plan.plan_date}: left unpublished: {e.message}")
+            continue
+        report(f"{plan.name or 'plan'} {plan.plan_date}: unpublished and left, published again")
+        done += 1
+    return done
 
 
 def _device(route_id: uuid.UUID) -> str:
@@ -879,6 +958,11 @@ async def run_demo(
         free = None if routes is None else routes - len(busy)
         if free is None or free > 0:
             day = today()
+            try:
+                async with sessions() as s, s.begin():
+                    await republish_left(s, day=day, now=now(), report=report)
+            except Exception as e:  # noqa: BLE001 - never stops the vans
+                report(f"republish failed: {type(e).__name__}: {str(e)[:200]}")
             try:
                 async with sessions() as s, s.begin():
                     trips = await choose_trips(

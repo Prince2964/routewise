@@ -560,3 +560,88 @@ def test_around_the_clock_keeps_vans_on_the_road(env, monkeypatch, capsys, quick
     # Mid-day, some routes are done and some haven't started yet.
     midday = dict(seen)["13:00"]
     assert midday["completed"] >= 1 and midday["planned"] >= 1, seen
+
+
+def _unpublish(e) -> tuple[uuid.UUID, datetime]:
+    """What a Try the demo visitor can do: unpublish today's demo plan. Its id and when."""
+    from sqlalchemy import select
+
+    from app.db.models import Org, Plan, PlanEvent, User
+    from app.plans import publish
+
+    settings = e.settings.model_copy(update={"database_url": e.settings.migration_database_url})
+
+    async def go() -> tuple[uuid.UUID, datetime]:
+        resources = create_resources(settings)
+        try:
+            async with resources.sessions() as s, s.begin():
+                org = await s.scalar(select(Org).where(Org.slug == demo.SLUG))
+                plan = await s.scalar(
+                    select(Plan).where(Plan.org_id == org.id, Plan.status == "published")
+                )
+                user = await s.scalar(select(User).where(User.org_id == org.id))
+                await publish.unpublish(s, plan, user.id)
+                at = await s.scalar(
+                    select(PlanEvent.created_at)
+                    .where(PlanEvent.plan_id == plan.id)
+                    .order_by(PlanEvent.created_at.desc())
+                    .limit(1)
+                )
+                return plan.id, at
+        finally:
+            await resources.aclose()
+
+    return asyncio.run(go())
+
+
+def _plan_state(e, plan_id) -> tuple[str, object]:
+    row = e.db.execute(
+        "SELECT status, published_by FROM plans WHERE id = %s", (plan_id,)
+    ).fetchone()
+    e.db.commit()
+    return row
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("driverless", [False, True])
+def test_republishes_a_demo_plan_a_visitor_unpublished(
+    env,  # noqa: F811
+    monkeypatch,
+    capsys,
+    quick_solver,  # noqa: F811
+    driverless,
+) -> None:
+    """#20: a visitor unpublished the demo's plan and left it: 30 minutes on, the simulator
+    publishes it again (by the system), so the vans drive; one that can't be published stays
+    as it is, for the nightly reset."""
+    _seed_published(monkeypatch, capsys)
+    day = _plan_day(env)
+    plan_id, at = _unpublish(env)
+    if driverless:
+        env.db.execute(
+            """UPDATE routes SET driver_id = NULL WHERE id = (
+                 SELECT r.id FROM routes r WHERE r.plan_id = %s
+                 AND EXISTS (SELECT 1 FROM route_stops rs WHERE rs.route_id = r.id) LIMIT 1)""",
+            (plan_id,),
+        )
+        env.db.commit()
+
+    _, lines, _ = _demo(env, day, _Clock(at + timedelta(minutes=29)), rounds=1, max_pings=1)
+    assert _plan_state(env, plan_id) == ("ready", None)
+    assert not any("published again" in line for line in lines), lines
+
+    started, lines, _ = _demo(env, day, _Clock(at + timedelta(minutes=31)), rounds=1, max_pings=1)
+    assert not any("republish failed" in line for line in lines), lines
+    if driverless:
+        assert _plan_state(env, plan_id) == ("ready", None)
+        assert any("left unpublished" in line for line in lines), lines
+        return
+    assert _plan_state(env, plan_id) == ("published", None)
+    assert any("published again" in line for line in lines), lines
+    kinds = env.db.execute(
+        "SELECT kind, user_id FROM plan_events WHERE plan_id = %s ORDER BY created_at DESC LIMIT 1",
+        (plan_id,),
+    ).fetchone()
+    env.db.commit()
+    assert kinds == ("publish", None)
+    assert started > 0

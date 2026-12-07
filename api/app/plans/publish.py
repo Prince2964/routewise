@@ -114,8 +114,13 @@ async def violations(s: AsyncSession, plan: Plan) -> list[dict[str, Any]]:
 
 
 async def publish(
-    s: AsyncSession, plan: Plan, user_id: uuid.UUID, now: datetime, *, accept_violations: bool
-) -> None:
+    s: AsyncSession,
+    plan: Plan,
+    user_id: uuid.UUID | None,
+    now: datetime,
+    *,
+    accept_violations: bool,
+) -> None:  # user_id None: the system (the demo simulator, #20)
     if plan.status == "published":
         raise AppError("This plan is already published", code="conflict", status_code=409)
     edits.require_editable(plan)
