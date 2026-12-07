@@ -355,18 +355,18 @@ def _stops(e, route_ids: list) -> list:
 
 @pytest.mark.integration
 def test_demo_vans_follow_the_plan(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
-    """#133: from before the first start to the night, every route but the featured driver's
-    starts at its planned start, arrives at each stop at the planned time, records the outcome
-    by the window's end (photo and cash as due) and ends at the planned end."""
+    """#133: from before the first start to the night, every route starts at its planned
+    start, arrives at each stop at the planned time, records the outcome by the window's end
+    (photo and cash as due) and ends at the planned end. The featured driver's too: no phone
+    started it, so it's taken over 30 minutes late and catches up."""
     _seed_published(monkeypatch, capsys)
     day = _plan_day(env)
     clk = _Clock(clock(day, 6 * 3600))
     started, lines, photos = _demo(env, day, clk, rounds=80)
     routes = _routes(env)
-    featured = [r for r in routes.values() if r[1] == demo.FEATURED_DRIVER_PHONE]
-    driven = {rid: r for rid, r in routes.items() if r[1] != demo.FEATURED_DRIVER_PHONE}
+    driven = routes
     assert started == len(driven) > 1
-    assert [r[0] for r in featured] == ["planned"]  # left for a real phone
+    assert any(r[1] == demo.FEATURED_DRIVER_PHONE for r in driven.values())
     for status, _, started_at, completed_at, start_s, end_s in driven.values():
         assert status == "completed"
         assert started_at == clock(day, start_s)
@@ -429,3 +429,84 @@ def test_demo_catches_up_when_started_late(env, monkeypatch, capsys, quick_solve
     clk.at = clock(day, noon + 600)
     _demo(env, day, clk, rounds=60)
     assert all(r[0] == "completed" for rid, r in _routes(env).items() if rid in due)
+
+
+def _featured(e) -> tuple:
+    """The featured driver's route: (id, status, started_at, planned_start_s)."""
+    [(rid, r)] = [(rid, r) for rid, r in _routes(e).items() if r[1] == demo.FEATURED_DRIVER_PHONE]
+    return rid, r[0], r[2], r[4]
+
+
+def _devices(e, route_id) -> set[str]:
+    rows = e.db.execute(
+        "SELECT DISTINCT device_id FROM gps_pings WHERE route_id = %s", (route_id,)
+    ).fetchall()
+    e.db.commit()
+    return {r[0] for r in rows}
+
+
+@pytest.mark.integration
+def test_featured_route_waits_for_a_phone_then_is_driven(
+    env,  # noqa: F811
+    monkeypatch,
+    capsys,
+    quick_solver,  # noqa: F811
+) -> None:
+    """No phone started the featured route: left alone for 30 minutes after its planned start,
+    then taken over as of the planned start; a restarted simulator picks it up again."""
+    _seed_published(monkeypatch, capsys)
+    day = _plan_day(env)
+    rid, _, _, start_s = _featured(env)
+
+    clk = _Clock(clock(day, start_s + 29 * 60))
+    _demo(env, day, clk, rounds=1, max_pings=1)
+    assert _featured(env)[1] == "planned"
+
+    clk.at = clock(day, start_s + 31 * 60)
+    _demo(env, day, clk, rounds=1, max_pings=1)
+    _, status, started_at, _ = _featured(env)
+    assert (status, started_at) == ("in_progress", clock(day, start_s))
+    assert _devices(env, rid) == {f"simulator-{rid.hex[:12]}"}
+
+    clk.at = clock(day, start_s + 40 * 60)  # restarted: it's still ours, so it drives on
+    _demo(env, day, clk, rounds=60)
+    assert _featured(env)[1] == "completed"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("pings", [False, True])
+def test_never_drives_a_route_a_phone_started(
+    env,  # noqa: F811
+    monkeypatch,
+    capsys,
+    quick_solver,  # noqa: F811
+    pings,
+) -> None:
+    """A phone started the featured route (with or without a ping yet, even next to the
+    simulator's own): the simulator never touches it."""
+    _seed_published(monkeypatch, capsys)
+    day = _plan_day(env)
+    rid, _, _, start_s = _featured(env)
+    env.db.execute(
+        "UPDATE routes SET status = 'in_progress', started_at = %s WHERE id = %s",
+        (clock(day, start_s), rid),
+    )
+    if pings:
+        for device, minute in ((f"simulator-{rid.hex[:12]}", 1), ("phone-install-1", 2)):
+            env.db.execute(
+                """INSERT INTO gps_pings (org_id, device_id, time, driver_id, route_id, location)
+                   SELECT r.org_id, %s, %s, r.driver_id, r.id,
+                          ST_SetSRID(ST_MakePoint(77.02, 28.45), 4326)::geography
+                   FROM routes r WHERE r.id = %s""",
+                (device, clock(day, start_s + minute * 60), rid),
+            )
+    env.db.commit()
+    before = _devices(env, rid)
+
+    clk = _Clock(clock(day, start_s + 60 * 60))
+    _demo(env, day, clk, rounds=3)
+    _, status, started_at, _ = _featured(env)
+    assert (status, started_at) == ("in_progress", clock(day, start_s))
+    assert _devices(env, rid) == before
+    stops = _stops(env, [rid])
+    assert all(st[0] == "pending" for st in stops)

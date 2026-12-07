@@ -7,7 +7,8 @@ sends a fake ping every 10 s moving along the route's road path (depot -> stops 
 go through the same code as the app's (`tracking.ingest`, then `tracking.publish` to Redis), so
 the console can't tell the difference.
 
-`simulate-demo` (#121, #133) drives the public demo's routes by the plan's clock: each route
+`simulate-demo` (#121, #133) drives the public demo's routes by the plan's clock (the featured
+driver's only when no phone has started it 30 minutes after its planned start): each route
 starts at its planned start, the van is where the plan has it, stands at each stop from the
 planned arrival to the planned departure, records an outcome there through the driver app's own
 action (mostly delivered, with the demo photo and the cash due; some failed) and ends its route
@@ -38,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import tracking
 from app.config import Settings
-from app.db.models import Address, Driver, Order, Org, Plan, Route, RouteStop
+from app.db.models import Address, Driver, GpsPing, Order, Org, Plan, Route, RouteStop
 from app.driver.actions import DONE_STOP_STATUSES
 from app.errors import AppError
 from app.schemas import (
@@ -448,7 +449,7 @@ async def play(
     if on_road is not None:  # after the start is committed, like the API's background jobs
         await on_road()
     speed = speed_kmh / 3.6
-    device = f"simulator-{trip.route_id.hex[:12]}"
+    device = _device(trip.route_id)
     out = Played(pings=0, km=0.0, started=started)
 
     async def send(at: LatLng, heading: float, moving: bool) -> bool:
@@ -550,7 +551,7 @@ async def follow(
     if on_road is not None:  # after the start is committed, like the API's background jobs
         await on_road()
     cum = cumulative(trip.path)
-    device = f"simulator-{trip.route_id.hex[:12]}"
+    device = _device(trip.route_id)
     out = Played(pings=0, km=0.0, started=started)
     todo = [m for m in trip.marks if not m.done]
     k = 0
@@ -578,6 +579,9 @@ async def follow(
 # never reach a real org's live map; both also only touch the demo org).
 SIM_ENVS = ("dev", "staging")
 MAX_DWELL_S = 600
+# The featured driver's route (a real test phone's) is driven only if nothing started it this
+# long after its planned start.
+FEATURED_TAKEOVER_S = 30 * 60
 FAILED_PCT = 8  # of stops, chosen by the stop's id so a rerun gives the same outcome
 SIM_FAILURE_REASONS = ("customer_not_available", "address_not_found", "refused")
 _PHOTO = Path(__file__).parent / "assets" / "demo-pod.jpg"
@@ -600,9 +604,12 @@ async def choose_trips(
     speed_kmh: float = SPEED_KMH,
 ) -> list[Trip]:
     """Today's demo routes whose time has come (#133): on the road already, or planned to
-    start by `now_s` (seconds since midnight, IST). Not ended, not `busy`, never the featured
-    driver's (a real phone may be on it). Routes on the road first (a restarted simulator picks
-    them up again), then by planned start; at most `count` (None: all)."""
+    start by `now_s` (seconds since midnight, IST). Not ended, not `busy`. The featured
+    driver's route is left for a real phone: it's taken over only when nothing started it
+    `FEATURED_TAKEOVER_S` after its planned start, and picked up again on the road only when
+    every ping on it is the simulator's (`_ours`), never once a phone started it. Routes on
+    the road first (a restarted simulator picks them up again), then by planned start; at most
+    `count` (None: all)."""
     org = await s.scalar(select(Org).where(Org.slug == "demo-logistics"))
     if org is None or not org.is_demo:
         raise SimulateError("no demo org: run `python -m app.cli seed-demo --publish` first")
@@ -616,17 +623,28 @@ async def choose_trips(
                 Plan.plan_date == day,
                 Plan.status == "published",
                 Route.status.in_(("planned", "in_progress")),
-                Driver.phone != featured_phone,
                 Driver.user_id.is_not(None),
             )
         )
     ).all()
-    due = [
-        (r, d)
-        for r, d in rows
-        if r.id not in busy
-        and (r.status == "in_progress" or r.planned_start_s is None or r.planned_start_s <= now_s)
-    ]
+    due = []
+    for r, d in rows:
+        if r.id in busy:
+            continue
+        if d.phone == featured_phone:
+            if r.status == "planned":
+                take = (
+                    r.planned_start_s is not None
+                    and r.planned_start_s + FEATURED_TAKEOVER_S <= now_s
+                )
+            else:
+                take = await _ours(s, r)
+        else:
+            take = (
+                r.status == "in_progress" or r.planned_start_s is None or r.planned_start_s <= now_s
+            )
+        if take:
+            due.append((r, d))
     due.sort(key=lambda rd: (rd[0].status != "in_progress", rd[0].planned_start_s or 0, rd[1].name))
     trips = []
     for route, drv in due:
@@ -686,6 +704,23 @@ async def choose_trips(
             )
         )
     return trips
+
+
+def _device(route_id: uuid.UUID) -> str:
+    return f"simulator-{route_id.hex[:12]}"
+
+
+async def _ours(s: AsyncSession, route: Route) -> bool:
+    """The route is on the road and only the simulator has sent pings for it (it took the route
+    over). A phone's ping, or none at all (a phone started it and hasn't sent one), means no."""
+    devices = (
+        await s.scalars(
+            select(GpsPing.device_id)
+            .where(GpsPing.org_id == route.org_id, GpsPing.route_id == route.id)
+            .distinct()
+        )
+    ).all()
+    return list(devices) == [_device(route.id)]
 
 
 @dataclass(frozen=True)

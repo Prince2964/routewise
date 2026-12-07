@@ -11,6 +11,7 @@ import { api, clientIpOf } from "@/lib/api";
 import { CSRF_COOKIE, REFRESH_COOKIE } from "@/lib/auth/cookies";
 import { clearSession, errorJson, setSession } from "@/lib/auth/responses";
 import { csrfProblem, safeNext } from "@/lib/auth/security";
+import { redirectTo } from "@/lib/redirect";
 
 async function rotate(request: NextRequest): Promise<AuthResponse | null> {
   const refreshToken = request.cookies.get(REFRESH_COOKIE)?.value;
@@ -43,14 +44,14 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const next = safeNext(request.nextUrl.searchParams.get("next"));
-  const loginUrl = new URL(`/login?next=${encodeURIComponent(next)}`, request.url);
+  const login = `/login?next=${encodeURIComponent(next)}`;
   const auth = await rotate(request);
   if (auth) {
-    const res = NextResponse.redirect(new URL(next, request.url));
+    const res = redirectTo(next);
     setSession(res, auth);
     return res;
   }
-  const res = NextResponse.redirect(loginUrl);
+  const res = redirectTo(login);
   clearSession(res);
   return res;
 }

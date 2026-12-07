@@ -166,7 +166,7 @@ describe("GET /api/auth/refresh", () => {
     const calls = fakeApi({ "/v1/auth/refresh": () => json(200, auth("dispatcher", 2)) });
     const res = await refresh(get("/api/auth/refresh?next=%2Forders%3Fstatus%3Dfailed", "rw_refresh=refresh-1"));
     expect(res.status).toBe(307);
-    expect(res.headers.get("location")).toBe(`${ORIGIN}/orders?status=failed`);
+    expect(res.headers.get("location")).toBe(`/orders?status=failed`);
     expect(calls[0].body).toEqual({ refreshToken: "refresh-1" });
     expect(res.cookies.get("rw_access")?.value).toBe("access-2");
     expect(res.cookies.get("rw_refresh")?.value).toBe("refresh-2");
@@ -178,21 +178,41 @@ describe("GET /api/auth/refresh", () => {
         json(401, { error: { code: "invalid_refresh_token", message: "no", requestId: "r" } }),
     });
     const res = await refresh(get("/api/auth/refresh?next=/vehicles", "rw_refresh=old"));
-    expect(res.headers.get("location")).toBe(`${ORIGIN}/login?next=%2Fvehicles`);
+    expect(res.headers.get("location")).toBe(`/login?next=%2Fvehicles`);
     expect(res.cookies.get("rw_refresh")?.maxAge).toBe(0);
   });
 
   it("sends to /login without calling the API when there is no refresh cookie", async () => {
     const calls = fakeApi({});
     const res = await refresh(get("/api/auth/refresh?next=/drivers"));
-    expect(res.headers.get("location")).toBe(`${ORIGIN}/login?next=%2Fdrivers`);
+    expect(res.headers.get("location")).toBe(`/login?next=%2Fdrivers`);
     expect(calls).toHaveLength(0);
   });
 
   it("never redirects off-site", async () => {
     fakeApi({ "/v1/auth/refresh": () => json(200, auth()) });
     const res = await refresh(get("/api/auth/refresh?next=//evil.example/x", "rw_refresh=r"));
-    expect(res.headers.get("location")).toBe(`${ORIGIN}/live-ops`);
+    expect(res.headers.get("location")).toBe(`/live-ops`);
+  });
+
+  it("stays on the public address behind the proxy, never the container's bind address", async () => {
+    // In the console image, request.url is http://0.0.0.0:3000/... (HOSTNAME=0.0.0.0) while
+    // the browser came through Caddy at https://DOMAIN.
+    fakeApi({});
+    const res = await refresh(
+      new NextRequest("http://0.0.0.0:3000/api/auth/refresh?next=%2F", {
+        headers: {
+          host: "routewise-app.duckdns.org",
+          "x-forwarded-host": "routewise-app.duckdns.org",
+          "x-forwarded-proto": "https",
+        },
+      }),
+    );
+    const location = res.headers.get("location") ?? "";
+    expect(location).not.toContain("0.0.0.0");
+    expect(new URL(location, "https://routewise-app.duckdns.org/api/auth/refresh").href).toBe(
+      "https://routewise-app.duckdns.org/login?next=%2F",
+    );
   });
 });
 

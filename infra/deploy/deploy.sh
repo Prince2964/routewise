@@ -23,6 +23,7 @@ main() {
       *"\"commit\":\"$commit\""*)
         echo "deployed $commit"
         docker image prune -f >/dev/null
+        check_redirects
         exit 0
         ;;
     esac
@@ -30,6 +31,22 @@ main() {
   done
   echo "the API doesn't report $commit: $health"
   docker compose logs --tail 50 migrate api
+  exit 1
+}
+
+# Smoke test: the homepage without cookies, through Caddy (on this box), must end on the login
+# page of the public domain, never an internal address such as https://0.0.0.0:3000 (it did once).
+check_redirects() {
+  domain=$(sed -n "s/^DOMAIN=//p" .env | tail -n 1)
+  want="https://$domain/login?next=%2F"
+  got=""
+  for _ in $(seq 1 15); do
+    got=$(curl -sS -o /dev/null -L --max-redirs 5 --max-time 10 \
+      --resolve "$domain:443:127.0.0.1" -w '%{url_effective}' "https://$domain/" 2>/dev/null || true)
+    [ "$got" = "$want" ] && { echo "smoke: https://$domain/ -> $got"; return 0; }
+    sleep 2
+  done
+  echo "smoke: https://$domain/ ended at '$got', not $want"
   exit 1
 }
 

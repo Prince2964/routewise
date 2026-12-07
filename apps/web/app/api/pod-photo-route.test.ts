@@ -47,8 +47,8 @@ describe("GET /api/pod-photo/{stopId}", () => {
   it("signed out or expired: through the session refresh, back to the planner", async () => {
     const res = await get(STOP, "");
     expect(res.status).toBe(307);
-    expect(res.headers.get("location")).toBe(`${ORIGIN}/api/auth/refresh?next=%2Froute-planner`);
+    expect(res.headers.get("location")).toBe(`/api/auth/refresh?next=%2Froute-planner`);
     apiAnswers(401, { error: { code: "token_expired", message: "x", requestId: null } });
-    expect((await get(STOP)).headers.get("location")).toBe(`${ORIGIN}/api/auth/refresh?next=%2Froute-planner`);
+    expect((await get(STOP)).headers.get("location")).toBe(`/api/auth/refresh?next=%2Froute-planner`);
   });
 });

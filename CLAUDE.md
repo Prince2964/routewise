@@ -31,6 +31,8 @@ Guidance for Claude Code when working in this repo.
     (`lib/session.ts`). `proxy.ts` sends requests without an access cookie through
     `/api/auth/refresh` (GET only). Browser POSTs to our own handlers use `postJson`
     (`lib/client-api.ts`), which adds the CSRF header.
+    Route handlers redirect with `redirectTo(path)` (`lib/redirect.ts`, a relative Location),
+    never `new URL(path, request.url)`: in the image `request.url` is `http://0.0.0.0:3000`.
   - **Reads and writes:** server components read with `apiGet()` (`lib/session.ts`). Forms write
     through Server Actions (an `actions.ts` next to the page) that call `callApi()`
     (`lib/server-action.ts`) and return an `ActionResult` with per-field errors from the API's
@@ -332,8 +334,9 @@ Guidance for Claude Code when working in this repo.
     `simulate-trip` (`app/simulate.py`, dev and staging only: the CLI refuses otherwise, and
     it only touches the demo org) drives a demo route with fake pings through `tracking.ingest`
     and `tracking.publish`, for live-map demos without a phone. `simulate-demo` (#121, the
-    public demo's Compose service) drives every route but the featured driver's by the plan's
-    clock (#133, `day_plan` -> `Knot`s, `follow`): started as of `planned_start_s`, at each stop
+    public demo's Compose service) drives every route by the plan's clock (the featured
+    driver's only if no phone started it 30 min after its planned start, and only while every
+    ping on it is the simulator's: `FEATURED_TAKEOVER_S`, `_ours`) (#133, `day_plan` -> `Knot`s, `follow`): started as of `planned_start_s`, at each stop
     from `planned_arrival_s` to `planned_departure_s`, outcomes recorded with those times (by
     the window's end, so no missed-window alerts) through `actions.complete_stop` (`outcome_of`:
     ~8% failed, fixed per stop; deliveries upload `app/assets/demo-pod.jpg` via

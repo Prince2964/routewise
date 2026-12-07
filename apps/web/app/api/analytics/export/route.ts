@@ -7,12 +7,13 @@ import { type NextRequest, NextResponse } from "next/server";
 import { apiUrl } from "@/lib/api";
 import { apiQuery, dailyCsv, driversCsv } from "@/lib/analytics";
 import { ACCESS_COOKIE } from "@/lib/auth/cookies";
+import { redirectTo } from "@/lib/redirect";
 
 export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const token = request.cookies.get(ACCESS_COOKIE)?.value;
   const back = `/api/auth/refresh?next=${encodeURIComponent("/analytics")}`;
-  if (!token) return NextResponse.redirect(new URL(back, request.url));
+  if (!token) return redirectTo(back);
   const q = {
     start: sp.get("start") ?? "",
     end: sp.get("end") ?? "",
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
       status: 503,
     });
   }
-  if (res.status === 401) return NextResponse.redirect(new URL(back, request.url));
+  if (res.status === 401) return redirectTo(back);
   if (!res.ok)
     return new NextResponse("Couldn't export the analytics.", {
       status: res.status,

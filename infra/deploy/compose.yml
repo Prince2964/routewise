@@ -30,6 +30,7 @@ x-api-env: &api-env
   DEMO_LOGIN_PHONE: ${DEMO_LOGIN_PHONE:-}
   DEMO_LOGIN_CODE: ${DEMO_LOGIN_CODE:-}
   OPTIMIZE_PER_ORG_PER_HOUR: ${OPTIMIZE_PER_ORG_PER_HOUR:-30}
+  OPTIMIZE_STARTS: ${OPTIMIZE_STARTS:-3}
   # Per-IP limits see the visitor (#118): X-Forwarded-For is trusted from Caddy and the
   # console only (their fixed addresses below); nothing else can reach the API.
   FORWARDED_ALLOW_IPS: 172.30.0.10,172.30.0.11
@@ -155,8 +156,8 @@ services:
       redis: { condition: service_healthy }
     networks: [routewise]
 
-  # Demo vans on the live map (#121): every route but the featured driver's, by the plan's
-  # times (#133). Stopped and started around the nightly reset.
+  # Demo vans on the live map (#121): every route by the plan's times (#133); the featured
+  # driver's only if no phone started it 30 minutes after its planned start. Stopped and started around the nightly reset.
   simulator:
     <<: [*api-image, *logging]
     restart: unless-stopped

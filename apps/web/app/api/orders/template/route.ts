@@ -4,12 +4,13 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { apiUrl } from "@/lib/api";
 import { ACCESS_COOKIE } from "@/lib/auth/cookies";
+import { redirectTo } from "@/lib/redirect";
 
 export async function GET(request: NextRequest) {
   const format = request.nextUrl.searchParams.get("format") === "csv" ? "csv" : "xlsx";
   const token = request.cookies.get(ACCESS_COOKIE)?.value;
   const back = `/api/auth/refresh?next=${encodeURIComponent("/orders")}`;
-  if (!token) return NextResponse.redirect(new URL(back, request.url));
+  if (!token) return redirectTo(back);
   let res: Response;
   try {
     res = await fetch(`${apiUrl()}/v1/orders/template?format=${format}`, {
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest) {
   } catch {
     return new NextResponse("Can't reach RouteWise right now.", { status: 503 });
   }
-  if (res.status === 401) return NextResponse.redirect(new URL(back, request.url));
+  if (res.status === 401) return redirectTo(back);
   if (!res.ok) return new NextResponse("Couldn't get the template.", { status: res.status });
   return new NextResponse(res.body, {
     headers: {
