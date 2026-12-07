@@ -11,7 +11,7 @@ demo data only.
 | `.env.example` | The box's settings. Copied to `.env` (never committed) by `gen-env.sh`. |
 | `gen-env.sh` | Creates `.env` and fills in every empty secret (random hex), mode 600. |
 | `osrm-prepare.sh` | Downloads and prepares the road network on the box (arm64 images). |
-| `deploy.sh <commit>` | Checks out a commit, pulls its images, `up -d`, waits until `/health` reports it. The deploy workflow runs it over SSH. |
+| `deploy.sh <commit>` | Checks out a commit, pulls its images, `up -d`, waits until `/health` reports it, then checks that `https://DOMAIN/` without cookies ends on `https://DOMAIN/login` (no internal address in a redirect). The deploy workflow runs it over SSH. |
 | `setup.sh` | Once, after the first deploy: creates the demo org and publishes today's plan. |
 | `nightly-reset.sh` | Cron at 05:00 IST: stop the simulator, `seed-demo --reset --publish`, purge the geocode cache, start it again (#122). |
 
