@@ -19,5 +19,5 @@ for _ in $(seq 1 90); do
 done
 [ -n "$ready" ] || { echo "the API isn't ready"; docker compose logs --tail 50 migrate api; exit 1; }
 echo "> the demo org and today's plan"
-val DEMO_ADMIN_PASSWORD | docker compose exec -T api python -m app.cli seed-demo --password-stdin --publish
+val DEMO_ADMIN_PASSWORD | docker compose exec -T api python -m app.cli seed-demo --password-stdin --publish --around-the-clock
 echo "done: https://$(val DOMAIN) (Try the demo). Next: the nightly reset (README.md)."

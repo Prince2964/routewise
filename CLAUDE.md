@@ -325,7 +325,12 @@ Guidance for Claude Code when working in this repo.
     settings back to their defaults, then deletes `pod/{org}/` in the store
     (`PhotoStore.delete_prefix`) and its live positions; it refuses a non-demo org.
     `--publish` also runs the optimize job in-process and publishes, so drivers have routes
-    (Suresh Yadav, `demo.FEATURED_DRIVER_PHONE`, always gets one).
+    (Suresh Yadav, `demo.FEATURED_DRIVER_PHONE`, always gets one). `--around-the-clock` (#20,
+    the public demo's reset and `setup.sh`): the 10 day vans get staggered shifts 05:05-24:00
+    and 4 night vans (`night_registration`) a plan for the next date's 00:00-04:50, the orders
+    split by `clock_slots` (pure: one slice of the map per van, `DAY_SLICES` keeps overlapping
+    vans far apart or the optimizer folds one into another; 1-hour windows spread over the
+    shift), so Live Ops always has vans on the road. Without it the night vans are inactive.
     **Try the demo (#119):** with `DEMO_CONSOLE_EMAIL`/`DEMO_CONSOLE_PASSWORD` set, `seed-demo`
     keeps a `dispatcher` with them in the demo org (role, active and password put back on every
     run), and the console's login page shows a button that posts to `app/api/auth/demo` (signs

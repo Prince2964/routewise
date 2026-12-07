@@ -4,6 +4,7 @@ import asyncio
 import io
 import itertools
 import uuid
+from collections import Counter
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -510,3 +511,52 @@ def test_never_drives_a_route_a_phone_started(
     assert _devices(env, rid) == before
     stops = _stops(env, [rid])
     assert all(st[0] == "pending" for st in stops)
+
+
+def _clock_day(e, d: date, t: int) -> tuple[Counter, int]:
+    """On plan date `d` at `t`: routes by status, and open stops past their window's end (what
+    Live Ops raises missed-window alerts for)."""
+    rows = e.db.execute(
+        """SELECT r.status FROM routes r JOIN plans p ON p.id = r.plan_id
+           JOIN orgs o ON o.id = p.org_id
+           WHERE o.slug = %s AND p.plan_date = %s AND p.status = 'published'
+             AND EXISTS (SELECT 1 FROM route_stops rs WHERE rs.route_id = r.id)""",
+        (demo.SLUG, d),
+    ).fetchall()
+    missed = e.db.execute(
+        """SELECT count(*) FROM route_stops rs JOIN routes r ON r.id = rs.route_id
+           JOIN plans p ON p.id = r.plan_id JOIN orders o ON o.id = rs.order_id
+           JOIN orgs g ON g.id = p.org_id
+           WHERE g.slug = %s AND p.plan_date = %s AND p.status = 'published'
+             AND rs.status = 'pending' AND o.time_window_end_s < %s""",
+        (demo.SLUG, d, t),
+    ).fetchone()[0]
+    e.db.commit()
+    return Counter(r[0] for r in rows), missed
+
+
+@pytest.mark.integration
+def test_around_the_clock_keeps_vans_on_the_road(env, monkeypatch, capsys, quick_solver) -> None:  # noqa: F811
+    """#20: with `--around-the-clock`, at any hour of the day and of the night that follows,
+    vans are on the road, and no open stop is past its window (no missed-window alerts)."""
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    assert cli.main(["seed-demo", "--password-stdin", "--publish", "--around-the-clock"]) == 0
+    out = capsys.readouterr().out
+    day = datetime.now(IST).date()
+    assert f"night of {day + timedelta(days=1)}: 4 routes" in out  # quick solver: some unserved
+
+    seen = []
+    for d, hh, mm in (
+        (day, 6, 0), (day, 9, 30), (day, 13, 0), (day, 16, 0), (day, 19, 0), (day, 22, 30),
+        (day + timedelta(days=1), 0, 45), (day + timedelta(days=1), 2, 30),
+        (day + timedelta(days=1), 4, 0),
+    ):  # fmt: skip
+        t = hh * 3600 + mm * 60
+        _demo(env, d, _Clock(clock(d, t)), rounds=1, max_pings=1)
+        statuses, missed = _clock_day(env, d, t)
+        seen.append((f"{hh:02d}:{mm:02d}", statuses))
+        assert statuses["in_progress"] >= 1, seen
+        assert missed == 0, (f"{hh:02d}:{mm:02d}", missed)
+    # Mid-day, some routes are done and some haven't started yet.
+    midday = dict(seen)["13:00"]
+    assert midday["completed"] >= 1 and midday["planned"] >= 1, seen

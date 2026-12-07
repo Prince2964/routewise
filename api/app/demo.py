@@ -18,11 +18,12 @@ published demo plan, so routes a driver is part-way through survive (`pnpm dev:u
 from __future__ import annotations
 
 import hashlib
+import math
 import uuid
 from collections.abc import Callable
 from concurrent.futures import Executor
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from routewise_optimizer.bench import dataset as bench
@@ -69,9 +70,87 @@ NOTES = {0: "Call before arriving", 3: "Leave with the security guard", 5: "Ring
 # Play review login, which signs in with a fixed code and logs no code.)
 FEATURED_DRIVER_PHONE = "+919000021002"
 
+# --- Around the clock (#20, `--around-the-clock`, the public demo): so Live Ops has vans on the
+# road at any hour, the day's 200 orders are split. The 10 day vans work staggered shifts from
+# 05:05 to midnight (3 early, 4 through the day, 3 late: 2 to 5 on the road at any time), and 4
+# night vans have the next date's plan from 00:00 to 04:50 (the 05:00 reset clears it). Each van
+# serves one slice of the map, and each of its stops a 1-hour window spread over its shift, so
+# it stays out the whole shift; the simulator follows the plan, so no window is missed.
+DAY_SHIFT_S = 6 * 3600 + 45 * 60
+DAY_STARTS_S = tuple(
+    h * 3600 + m * 60
+    for h, m in ((5, 5), (5, 5), (5, 5), (7, 30), (9, 45), (12, 0), (14, 15),
+                 (17, 15), (17, 15), (17, 15))
+)  # fmt: skip
+NIGHT_SHIFT_S = 4 * 3600 + 40 * 60
+NIGHT_STARTS_S = (0, 0, 10 * 60, 10 * 60)
+NIGHT_DRIVERS = ["Rahul Bisht", "Nikhil Das", "Ajay Thakur", "Sameer Qureshi"]
+NIGHT_ORDERS = 40  # every 5th stop around the depot: the night slices are far apart
+SLOT_WINDOW_S = 3600
+# The first window opens this long after the shift starts, the last this long before it ends
+# (time to serve it and drive back to the depot).
+SLOT_LEAD_S = 15 * 60
+SLOT_TAIL_S = 40 * 60
+# Which slice of the map (in bearing order) each van gets: vans whose shifts overlap get slices
+# far apart, so none can take over another's on the way (it would, to save a van).
+DAY_SLICES = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)
+NIGHT_SLICES = (0, 2, 1, 3)
+
+
+@dataclass(frozen=True)
+class Slot:
+    night: bool  # the next date's night plan, else the day plan
+    van: int  # index into DAY_STARTS_S or NIGHT_STARTS_S
+    window: tuple[int, int]
+
+
+def _window(start_s: int, shift_s: int, j: int, n: int) -> tuple[int, int]:
+    """The j-th of n 1-hour windows, their starts spread evenly over a shift, the last one
+    `SLOT_TAIL_S` before its end; none ends after the shift. (The van serves a stop as soon as
+    its window opens, so where the windows start is where the route is.)"""
+    first, last = start_s + SLOT_LEAD_S, start_s + shift_s - SLOT_TAIL_S
+    at = first + (last - first) * j // max(n - 1, 1)
+    return at, min(at + SLOT_WINDOW_S, start_s + shift_s)
+
+
+def clock_slots(data: dict[str, Any]) -> dict[str, Slot]:
+    """Stop id -> its plan, van and window for the around-the-clock demo. Pure and fixed: every
+    5th stop around the depot goes to the night, and each plan's stops are cut into slices by
+    bearing from the depot (one per van: `DAY_SLICES`, `NIGHT_SLICES`); within a slice, windows
+    follow the bearing, so a route
+    sweeps. Slices far apart with 1-hour windows keep every van needed: the optimizer would
+    otherwise fold a slice into a van whose shift overlaps (a van costs a day's km)."""
+    depot = data["depot"]["location"]
+
+    def bearing(st: dict[str, Any]) -> float:
+        loc = st["location"]
+        return math.atan2(loc["lng"] - depot["lng"], loc["lat"] - depot["lat"])
+
+    around = sorted(data["stops"], key=lambda st: (bearing(st), st["id"]))
+    every = len(around) // NIGHT_ORDERS
+    nights = [st for i, st in enumerate(around) if i % every == 0][:NIGHT_ORDERS]
+    night_ids = {st["id"] for st in nights}
+    out: dict[str, Slot] = {}
+    day = [st for st in around if st["id"] not in night_ids]
+    for night, stops, starts, slices, shift_s in (
+        (True, nights, NIGHT_STARTS_S, NIGHT_SLICES, NIGHT_SHIFT_S),
+        (False, day, DAY_STARTS_S, DAY_SLICES, DAY_SHIFT_S),
+    ):
+        n = len(starts)
+        for k, start_s in enumerate(starts):
+            c = slices[k]
+            part = stops[c * len(stops) // n : (c + 1) * len(stops) // n]
+            for j, st in enumerate(part):
+                out[st["id"]] = Slot(night, k, _window(start_s, shift_s, j, len(part)))
+    return out
+
 
 def driver_phone(i: int) -> str:
     return f"+91900002{1001 + i:04d}"
+
+
+def night_registration(k: int) -> str:
+    return f"DL-1DM-{1011 + k}"
 
 
 def customer_phone(i: int) -> str:
@@ -121,11 +200,15 @@ async def seed_demo(
     password: str | None,
     replace_published: bool = False,
     dispatcher: tuple[str, str] | None = None,
+    around_the_clock: bool = False,
 ) -> DemoResult:
     """Run as the owner role (bypasses RLS), inside one transaction. `replace_published` also
     deletes the demo org's published plans (with their proof of delivery: invented data only),
     so all 200 orders come back for `day`. `dispatcher` (email, password): the account "Try the
-    demo" signs in as (#119), a `dispatcher`, so it can't change the org's settings or users."""
+    demo" signs in as (#119), a `dispatcher`, so it can't change the org's settings or users.
+    `around_the_clock` (#20): staggered day shifts, night vans and drivers, and the orders split
+    between `day` and the next date's night (`clock_slots`); without it the night vans are
+    inactive and the day is the benchmark's (every van 09:00-19:00)."""
     data = bench.load()
     org = await s.scalar(select(Org).where(Org.slug == SLUG))
     created = org is None
@@ -166,11 +249,29 @@ async def seed_demo(
             s.add(van)
         van.name, van.vehicle_type = v["name"], VAN_TYPES[i % len(VAN_TYPES)]
         van.capacity, van.depot_id, van.is_active = v["capacity"], depot.id, True
-        van.shift_start_s, van.shift_end_s = v["shift"]
+        van.shift_start_s, van.shift_end_s = (
+            (DAY_STARTS_S[i], DAY_STARTS_S[i] + DAY_SHIFT_S) if around_the_clock else v["shift"]
+        )
         vans.append(van)
+    for k, start_s in enumerate(NIGHT_STARTS_S):
+        reg = night_registration(k)
+        van = await s.scalar(
+            select(Vehicle).where(Vehicle.org_id == org.id, Vehicle.registration_number == reg)
+        )
+        if van is None:
+            if not around_the_clock:
+                continue
+            van = Vehicle(org_id=org.id, registration_number=reg, capacity=0)
+            s.add(van)
+        van.name, van.vehicle_type = f"Night van {k + 1}", VAN_TYPES[k % len(VAN_TYPES)]
+        van.capacity, van.depot_id, van.is_active = 200, depot.id, around_the_clock
+        van.shift_start_s, van.shift_end_s = start_s, start_s + NIGHT_SHIFT_S
+        if around_the_clock:
+            vans.append(van)
     await s.flush()
 
-    for i, name in enumerate(DRIVERS[: len(vans)]):
+    names = DRIVERS[: len(data["vehicles"])] + (NIGHT_DRIVERS if around_the_clock else [])
+    for i, name in enumerate(names):
         phone = driver_phone(i)
         user = await s.scalar(
             select(User).where(User.org_id == org.id, User.phone == phone, User.role == "driver")
@@ -219,6 +320,7 @@ async def seed_demo(
     addresses = {
         a.address_key: a for a in await s.scalars(select(Address).where(Address.org_id == org.id))
     }
+    slots = clock_slots(data) if around_the_clock else {}
     added = 0
     for i, stop in enumerate(data["stops"]):
         key = _key(stop["id"])
@@ -237,12 +339,15 @@ async def seed_demo(
         if ref in kept:
             continue
         window = stop.get("timeWindow")
+        on = day
+        if (slot := slots.get(stop["id"])) is not None:
+            window, on = slot.window, day + timedelta(days=1) if slot.night else day
         added += 1
         s.add(
             Order(
                 org_id=org.id, external_ref=ref,
                 customer_name=CUSTOMERS[i % len(CUSTOMERS)], customer_phone=customer_phone(i),
-                notes=NOTES.get(i % 7), address_id=a.id, delivery_date=day,
+                notes=NOTES.get(i % 7), address_id=a.id, delivery_date=on,
                 demand=stop["demand"], service_time_s=stop.get("serviceTimeSeconds", 0),
                 time_window_start_s=window[0] if window else None,
                 time_window_end_s=window[1] if window else None,
@@ -250,7 +355,7 @@ async def seed_demo(
             )
         )  # fmt: skip
     await s.flush()
-    return DemoResult(SLUG, admin_email, created, len(vans), len(vans), added, day)
+    return DemoResult(SLUG, admin_email, created, len(vans), len(names), added, day)
 
 
 async def _demo_dispatcher(s: AsyncSession, org_id: uuid.UUID, email: str, password: str) -> None:
@@ -329,10 +434,14 @@ async def publish_demo_plan(
     pool: Executor | None = None,
     osrm_fetch: Callable[..., Any] | None = None,
     time_limit: float | None = None,
+    vans: list[str] | None = None,
+    name: str = "Demo day",
+    featured: bool = True,
 ) -> PublishedDemo:
     """What a dispatcher does: a plan for `day` at the demo depot, the real optimize job (each
     route gets its van's default driver), then publish, accepting warnings. Run after
-    `seed_demo(replace_published=True)` has committed."""
+    `seed_demo(replace_published=True)` has committed. `vans`: registrations to plan with
+    (None: every active van); `featured`: make sure `FEATURED_DRIVER_PHONE` has a route."""
     from app.plans import publish, runner
 
     async with sessions() as s, s.begin():
@@ -344,7 +453,14 @@ async def publish_demo_plan(
             select(Depot).where(Depot.org_id == org.id, Depot.name == DEPOT_NAME)
         )
         assert admin is not None and depot is not None
-        plan = Plan(org_id=org.id, depot_id=depot.id, plan_date=day, name="Demo day")
+        plan = Plan(org_id=org.id, depot_id=depot.id, plan_date=day, name=name)
+        if vans is not None:
+            ids = await s.scalars(
+                select(Vehicle.id).where(
+                    Vehicle.org_id == org.id, Vehicle.registration_number.in_(vans)
+                )
+            )
+            plan.vehicle_ids = [str(i) for i in ids]
         s.add(plan)
         await s.flush()
         await runner.sync_orders(s, plan)
@@ -365,10 +481,10 @@ async def publish_demo_plan(
             raise ValueError(f"the demo plan didn't optimize: {job.error or job.status}")
         plan = await s.scalar(select(Plan).where(Plan.id == plan_id).with_for_update())
         assert plan is not None
-        featured = await s.scalar(
+        featured_driver = await s.scalar(
             select(Driver).where(Driver.org_id == org_id, Driver.phone == FEATURED_DRIVER_PHONE)
         )
-        assert featured is not None
+        assert featured_driver is not None
         stops = (
             select(func.count())
             .where(RouteStop.org_id == Route.org_id, RouteStop.route_id == Route.id)
@@ -384,14 +500,19 @@ async def publish_demo_plan(
         used = [(r, n) for r, n in routes if n > 0]
         if not used:
             raise ValueError("the demo plan has no routes with stops")
-        if not any(r.driver_id == featured.id for r, _n in used):
+        if not featured:
+            await publish.publish(s, plan, admin_id, now(), accept_violations=True)
+            return PublishedDemo(plan_id, len(used), sum(n for _r, n in used), "", 0)
+        if not any(r.driver_id == featured_driver.id for r, _n in used):
             # The optimizer didn't use his van: he takes over the longest route.
-            mine = next((r for r, _n in routes if r.driver_id == featured.id), None)
+            mine = next((r for r, _n in routes if r.driver_id == featured_driver.id), None)
             if mine is not None:
                 mine.driver_id = None
             longest = max(used, key=lambda rn: rn[1])[0]
-            longest.driver_id = featured.id
+            longest.driver_id = featured_driver.id
             await s.flush()
         await publish.publish(s, plan, admin_id, now(), accept_violations=True)
-        mine_n = next(n for r, n in used if r.driver_id == featured.id)
-        return PublishedDemo(plan_id, len(used), sum(n for _r, n in used), featured.name, mine_n)
+        mine_n = next(n for r, n in used if r.driver_id == featured_driver.id)
+        return PublishedDemo(
+            plan_id, len(used), sum(n for _r, n in used), featured_driver.name, mine_n
+        )
