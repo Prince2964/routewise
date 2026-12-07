@@ -13,6 +13,7 @@ demo data only.
 | `osrm-prepare.sh` | Downloads and prepares the road network on the box (arm64 images). |
 | `deploy.sh <commit>` | Checks out a commit, pulls its images, `up -d`, waits until `/health` reports it, then checks that `https://DOMAIN/` without cookies ends on `https://DOMAIN/login` (no internal address in a redirect). The deploy workflow runs it over SSH. |
 | `setup.sh` | Once, after the first deploy: creates the demo org and publishes today's plan. |
+| `hugepages.sh` | Once, after the first deploy: backs Postgres's shared buffers with huge pages, which also keeps the box out of Oracle's idle reclaim (below). |
 | `nightly-reset.sh` | Cron at 05:00 IST: stop the simulator, `seed-demo --reset --publish`, purge the geocode cache, start it again (#122). |
 
 Addresses, all from `DOMAIN`:
@@ -97,7 +98,8 @@ Environments -> New environment `demo` -> add secrets:
 1. Actions -> **Deploy** -> Run workflow (branch `main`). It builds both images for amd64 and
    arm64 (~10 min), pushes `ghcr.io/prince2964/routewise-{api,web}:<commit>`, logs the box in
    to GHCR with the run's token and runs `deploy.sh <commit>`.
-2. On the box: `/opt/routewise/infra/deploy/setup.sh` (creates the demo org, publishes today).
+2. On the box: `/opt/routewise/infra/deploy/setup.sh` (creates the demo org, publishes today),
+   then `/opt/routewise/infra/deploy/hugepages.sh` (see Oracle's idle rule below).
 3. The nightly reset, `crontab -e`:
 
    ```
@@ -112,7 +114,7 @@ Check: `https://DOMAIN` -> Try the demo -> Live Ops shows vans moving (the simul
 ## A 2 OCPU / 12 GB VM
 
 The first box (2026-12-07) got 2 OCPU / 12 GB, not 4 / 24. Memory is no concern: the whole
-stack uses about 1.1 GB (OSRM 440 MB), and `osrm-prepare.sh` peaks at about 0.6 GB. CPU is:
+stack uses about 1.1 GB (OSRM 440 MB; ~4.6 GB with the huge pages below), and `osrm-prepare.sh` peaks at about 0.6 GB. CPU is:
 the solver runs `OPTIMIZE_STARTS` processes at once, and the 200-stop benchmark on that box
 took 44.8 s with 3 starts (over the 30 s cap, so `hitTimeLimit`) but 19.9 s with 2, with the
 same routes (643.9 km, 9 vans, 0 unserved). So on 2 OCPU, add `OPTIMIZE_STARTS=2` to `.env`
@@ -125,6 +127,17 @@ docker compose run --rm --no-deps -T api python -m routewise_optimizer.bench --s
 ```
 
 (`--production` sets 3 starts whatever `--starts` says.)
+
+## Oracle's idle rule
+
+Oracle may reclaim an Always Free instance that is idle: over 7 days, CPU (95th percentile),
+network and, on A1, memory all under 20% (checked 2026-12-07 in Oracle's "Always Free
+Resources" page). The demo's CPU and network are far below that, and its memory was about 5%
+by Oracle's metric (`MemoryUtilization`, namespace `oci_computeagent`). `hugepages.sh` puts
+Postgres's shared buffers (a quarter of the box's memory, sized by the image) on huge pages,
+which the kernel reserves up front: about 3 GB on a 12 GB box, so memory use stays near 40%
+whatever the demo does. The setting is in `/etc/sysctl.d/60-routewise-hugepages.conf`; run the
+script again if `shared_buffers` changes (it reads `shared_memory_size_in_huge_pages`).
 
 ## Everyday
 
