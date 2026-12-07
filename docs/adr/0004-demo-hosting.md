@@ -125,8 +125,10 @@ private Docker network: web -> api (server-side), postgres, redis, osrm, worker,
    3. Start the simulator again.
 5. **The map always moves** (#121). A `simulator` service drives the demo routes by the
    plan's times (#133) and records outcomes at the stops through the app's own code, so the
-   KPI ribbon has something to show and the day looks like the plan. It never touches the
-   featured driver's route, which stays free for a real phone. It runs in dev and staging,
+   KPI ribbon has something to show and the day looks like the plan. The featured driver's
+   route stays free for a real phone: the simulator takes it over only if nothing started it
+   30 minutes after its planned start (so it raises no missed-window alerts by evening), and
+   never one a phone started. It runs in dev and staging,
    demo org only.
 6. **Rate limits.**
    - The API already limits OTP requests and verifies per phone and per IP, login failures per
