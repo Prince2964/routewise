@@ -1,19 +1,22 @@
 import type { Depot, MeResponse } from "@routewise/shared";
 import { Building2 } from "lucide-react";
 
-import { DemoBadge } from "@/components/shell/demo-badge";
+import { ClusterSpace } from "@/components/shell/cluster-space";
 import { DepotSelect } from "@/components/shell/depot-select";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { UserMenu } from "@/components/shell/user-menu";
 
 /**
  * Top-right cluster: org name, depot select (#10) and user menu. Below 768px the menu button
- * for the slide-out navigation sits here too. A demo org's badge (#120) comes first.
+ * for the slide-out navigation sits here too. (A demo org's banner, #120, is a strip above the
+ * page: `DemoBanner`.)
  */
 export function TopCluster({ me, depots }: { me: MeResponse; depots: Pick<Depot, "id" | "name">[] }) {
   return (
-    <div className="flex items-center gap-2 rounded-xl bg-panel p-1.5 shadow-panel backdrop-blur-[16px]">
-      {me.org.isDemo ? <DemoBadge /> : null}
+    <div
+      data-testid="top-cluster"
+      className="flex items-center gap-2 rounded-xl bg-panel p-1.5 shadow-panel backdrop-blur-[16px]"
+    >
       <MobileNav orgName={me.org.name} />
       <span
         data-testid="org-name"
@@ -26,6 +29,7 @@ export function TopCluster({ me, depots }: { me: MeResponse; depots: Pick<Depot,
       </span>
       <DepotSelect depots={depots} />
       <UserMenu me={me} />
+      <ClusterSpace target="top-cluster" />
     </div>
   );
 }

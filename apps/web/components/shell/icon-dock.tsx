@@ -40,7 +40,7 @@ export function IconDock() {
   return (
     <nav
       aria-label="Main"
-      className="fixed top-4 bottom-4 left-4 z-40 hidden w-14 flex-col items-center rounded-xl bg-panel py-3 shadow-panel backdrop-blur-[16px] md:flex"
+      className="fixed top-[calc(var(--demo-strip,0px)+1rem)] bottom-4 left-4 z-40 hidden w-14 flex-col items-center rounded-xl bg-panel py-3 shadow-panel backdrop-blur-[16px] md:flex"
     >
       <Link href={withDepot("/live-ops", depot)} aria-label="RouteWise home" className="mb-4 rounded-lg">
         <LogoMark size={32} />

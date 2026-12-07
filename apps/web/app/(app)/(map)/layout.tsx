@@ -7,7 +7,7 @@ import { loadDepots, requireSession } from "@/lib/session";
 export default async function MapLayout({ children }: { children: React.ReactNode }) {
   const [me, depots] = await Promise.all([requireSession(), loadDepots()]);
   return (
-    <div className="relative h-dvh overflow-hidden">
+    <div className="relative h-[calc(100dvh-var(--demo-strip,0px))] overflow-hidden">
       <MapArt routes={false} className="absolute inset-0 size-full" />
       <div className="absolute top-4 right-4 z-30">
         <TopCluster me={me} depots={depots} />

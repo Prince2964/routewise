@@ -9,6 +9,9 @@
  * Route and status colours mirror packages/shared/src/design.ts (tests/tokens.test.ts checks).
  */
 :root {
+  /* Room page headers leave for the top-right cluster (#120); `ClusterSpace` sets the measured
+     width, these are the defaults before it has. */
+  --cluster-space: 64px;
   /* shadcn semantic colours, mapped to the design */
   --background: #f7f5f2; /* content-layout page */
   --foreground: #1c1917;
@@ -123,6 +126,17 @@
 
   --shadow-panel: var(--shadow-panel);
   --shadow-card: var(--shadow-card);
+}
+
+@media (min-width: 40rem) {
+  :root {
+    --cluster-space: 380px;
+  }
+}
+@media (min-width: 64rem) {
+  :root {
+    --cluster-space: 500px;
+  }
 }
 
 @layer base {

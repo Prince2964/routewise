@@ -45,8 +45,12 @@ Guidance for Claude Code when working in this repo.
     skips `/t/` entirely, no cookies), `components/track/`, text in `lib/track.ts`. It polls
     `app/api/track/[token]` every 30 s until the delivery is final. `referrer: no-referrer` and
     `noindex` keep the token out of tile requests and search engines.
-  - **Demo badge (#120):** `components/shell/demo-badge.tsx` in the top-right cluster when
-    `me.org.isDemo` (public, reset nightly, no real data), never over a map's controls.
+  - **Demo banner (#120):** `DemoBanner` (`components/shell/demo-badge.tsx`) is a sticky strip
+    above every console page when `me.org.isDemo` (public, reset nightly, no real data), in the
+    page's flow (`app/(app)/layout.tsx`): `--demo-strip` (its height) moves the dock and the
+    layouts' full-height boxes down. Page headers keep clear of the top-right cluster with
+    `pr-[var(--cluster-space)]`: its measured width (`ClusterSpace`, defaults in `globals.css`),
+    never a fixed guess. `e2e/mock/demo-banner.spec.ts` checks neither covers a control.
   - **Layouts:** `app/(app)/(map)/` for map screens, `app/(app)/(content)/` for the rest.
   - **Live Ops alerts (#87):** rules in `lib/alerts.ts` (pure, recomputed every 15 s and on
     each position, so alerts clear on their own): no signal (> 5 min, route in progress), long

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { me } from "@/test/fixtures";
 
-import { DEMO_NOTE } from "./demo-badge";
+import { DEMO_NOTE, DemoBanner } from "./demo-badge";
 import { IconDock } from "./icon-dock";
 import { TopCluster } from "./top-cluster";
 import { initials, UserMenu } from "./user-menu";
@@ -114,26 +114,23 @@ describe("UserMenu", () => {
   });
 });
 
-describe("TopCluster demo badge (#120)", () => {
-  function renderCluster(isDemo: boolean) {
+describe("demo banner (#120)", () => {
+  it("is a strip with the whole note, outside the top-right cluster", async () => {
     const m = me("dispatcher");
-    return render(
+    const { unmount } = render(
       <TooltipProvider>
-        <TopCluster me={{ ...m, org: { ...m.org, isDemo } }} depots={[]} />
+        <TopCluster me={{ ...m, org: { ...m.org, isDemo: true } }} depots={[]} />
       </TooltipProvider>,
     );
-  }
-
-  it("shows only in a demo org, saying it's public, reset nightly and not for real data", async () => {
-    const { unmount } = renderCluster(false);
-    expect(screen.queryByTestId("demo-badge")).toBeNull();
+    // The cluster stays as wide as in any org: page headers leave it room.
+    expect(screen.queryByRole("note")).toBeNull();
     unmount();
 
-    renderCluster(true);
-    const badge = screen.getByRole("note");
-    expect(badge).toHaveAttribute("title", DEMO_NOTE);
-    // The short form ("Demo") still reads the whole note to a screen reader.
-    expect(badge.textContent).toContain(DEMO_NOTE);
+    render(<DemoBanner />);
+    const banner = screen.getByRole("note");
+    expect(banner).toHaveAttribute("title", DEMO_NOTE);
+    expect(banner.textContent).toContain(DEMO_NOTE);
+    expect(banner.className).toContain("sticky");
     expect(DEMO_NOTE).toMatch(/reset every night at 05:00 IST/);
     expect(DEMO_NOTE).toMatch(/Don't enter real customer data/);
 

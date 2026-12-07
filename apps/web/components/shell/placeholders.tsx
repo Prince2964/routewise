@@ -22,7 +22,7 @@ export function ContentPlaceholder({ title, subtitle, icon, empty, hint }: Props
 export function MapPlaceholder({ title, subtitle, icon, empty, hint }: Props) {
   return (
     <div className="flex h-full flex-col">
-      <div className="pr-[min(380px,45vw)]">
+      <div className="pr-[var(--cluster-space)]">
         <h1 className="text-[26px] leading-8 font-extrabold tracking-[-0.02em]">{title}</h1>
         {subtitle ? <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p> : null}
       </div>

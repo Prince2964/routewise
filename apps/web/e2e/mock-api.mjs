@@ -11,10 +11,14 @@ import { trackApi } from "./mock-track.mjs";
 
 const PORT = Number(process.env.MOCK_API_PORT ?? 4010);
 const ORG = { id: "org-1", name: "Sharma Logistics", slug: "sharma", timezone: "Asia/Kolkata", isDemo: false };
+// A demo org's admin (#120): the same data, with the demo banner and a longer org name.
+const DEMO_EMAIL = "demo-admin@demo-logistics.test";
+const DEMO_ORG = { ...ORG, name: "Demo Logistics", slug: "demo-logistics", isDemo: true };
 const USERS = {
   "admin@sharma.test": { name: "Priya Sharma", role: "org_admin" },
   "dispatch@sharma.test": { name: "Rahul Verma", role: "dispatcher" },
   "driver@sharma.test": { name: "Suresh Kumar", role: "driver" },
+  [DEMO_EMAIL]: { name: "Demo Dispatcher", role: "org_admin" },
 };
 const PASSWORD = "correct-horse";
 
@@ -90,7 +94,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/v1/me") {
     const [kind, email] = (req.headers.authorization ?? "").replace(/^Bearer /, "").split(":");
     if (kind !== "access" || !userOf(email)) return error(res, 401, "unauthorized", "Sign in");
-    return send(res, 200, { user: userOf(email), org: ORG });
+    return send(res, 200, { user: userOf(email), org: email === DEMO_EMAIL ? DEMO_ORG : ORG });
   }
 
   const tracked = trackApi(req.method, url); // public: no token
