@@ -89,6 +89,6 @@ describe("GET /api/orders/template", () => {
   it("goes through the session refresh when signed out", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const res = await template(new NextRequest(`${ORIGIN}/api/orders/template`));
-    expect(res.headers.get("location")).toBe(`${ORIGIN}/api/auth/refresh?next=%2Forders`);
+    expect(res.headers.get("location")).toBe(`/api/auth/refresh?next=%2Forders`);
   });
 });

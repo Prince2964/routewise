@@ -31,6 +31,8 @@ Guidance for Claude Code when working in this repo.
     (`lib/session.ts`). `proxy.ts` sends requests without an access cookie through
     `/api/auth/refresh` (GET only). Browser POSTs to our own handlers use `postJson`
     (`lib/client-api.ts`), which adds the CSRF header.
+    Route handlers redirect with `redirectTo(path)` (`lib/redirect.ts`, a relative Location),
+    never `new URL(path, request.url)`: in the image `request.url` is `http://0.0.0.0:3000`.
   - **Reads and writes:** server components read with `apiGet()` (`lib/session.ts`). Forms write
     through Server Actions (an `actions.ts` next to the page) that call `callApi()`
     (`lib/server-action.ts`) and return an `ActionResult` with per-field errors from the API's

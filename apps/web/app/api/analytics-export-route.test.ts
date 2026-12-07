@@ -68,7 +68,7 @@ describe("GET /api/analytics/export", () => {
     vi.stubGlobal("fetch", vi.fn());
     const none = await GET(req("?start=2026-11-01&end=2026-11-01", ""));
     expect(none.status).toBe(307);
-    expect(none.headers.get("location")).toContain("/api/auth/refresh?next=%2Fanalytics");
+    expect(none.headers.get("location")).toBe("/api/auth/refresh?next=%2Fanalytics");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("{}", { status: 422 })),
