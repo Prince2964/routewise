@@ -447,8 +447,11 @@ def _devices(e, route_id) -> set[str]:
 
 @pytest.mark.integration
 def test_featured_route_waits_for_a_phone_then_is_driven(
-    env, monkeypatch, capsys, quick_solver
-) -> None:  # noqa: F811
+    env,  # noqa: F811
+    monkeypatch,
+    capsys,
+    quick_solver,  # noqa: F811
+) -> None:
     """No phone started the featured route: left alone for 30 minutes after its planned start,
     then taken over as of the planned start; a restarted simulator picks it up again."""
     _seed_published(monkeypatch, capsys)
@@ -473,8 +476,12 @@ def test_featured_route_waits_for_a_phone_then_is_driven(
 @pytest.mark.integration
 @pytest.mark.parametrize("pings", [False, True])
 def test_never_drives_a_route_a_phone_started(
-    env, monkeypatch, capsys, quick_solver, pings
-) -> None:  # noqa: F811
+    env,  # noqa: F811
+    monkeypatch,
+    capsys,
+    quick_solver,  # noqa: F811
+    pings,
+) -> None:
     """A phone started the featured route (with or without a ping yet, even next to the
     simulator's own): the simulator never touches it."""
     _seed_published(monkeypatch, capsys)
