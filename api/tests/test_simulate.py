@@ -5,7 +5,7 @@ import io
 import itertools
 import uuid
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytest
 import redis
@@ -639,7 +639,10 @@ def test_republishes_a_demo_plan_a_visitor_unpublished(
     assert _plan_state(env, plan_id) == ("ready", None)
     assert not any("published again" in line for line in lines), lines
 
-    started, lines, _ = _demo(env, day, _Clock(at + timedelta(minutes=31)), rounds=1, max_pings=1)
+    # 31 minutes on, but never before midday: the vans (09:00-19:00) are due to have started,
+    # whatever the time of day the test runs.
+    later = max(at + timedelta(minutes=31), datetime.combine(day, time(12), IST))
+    started, lines, _ = _demo(env, day, _Clock(later), rounds=1, max_pings=1)
     assert not any("republish failed" in line for line in lines), lines
     if driverless:
         assert _plan_state(env, plan_id) == ("ready", None)
