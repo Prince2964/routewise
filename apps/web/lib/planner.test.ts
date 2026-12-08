@@ -2,6 +2,7 @@ import type { PlanRoute, RouteStop } from "@routewise/shared";
 import { describe, expect, it } from "vitest";
 
 import {
+  choosePlan,
   approxRupees,
   axisPercent,
   formatDuration,
@@ -220,5 +221,23 @@ describe("decodePolyline", () => {
     ]);
     expect(decodePolyline("")).toEqual([]);
     expect(() => decodePolyline("wktlu@")).toThrow(RangeError);
+  });
+});
+
+describe("choosePlan (#20)", () => {
+  const live = { id: "live", demoKind: "live" };
+  const practice = { id: "practice", demoKind: "practice" };
+  const plain = { id: "plain", demoKind: null };
+
+  it("opens the plan in the URL, else the newest that isn't a practice plan", () => {
+    expect(choosePlan([practice, live], "practice")).toBe(practice);
+    expect(choosePlan([practice, live])).toBe(live);
+    expect(choosePlan([plain, live])).toBe(plain);
+  });
+
+  it("falls back to a practice plan, or none", () => {
+    expect(choosePlan([practice])).toBe(practice);
+    expect(choosePlan([practice], "gone")).toBe(practice);
+    expect(choosePlan([])).toBeNull();
   });
 });

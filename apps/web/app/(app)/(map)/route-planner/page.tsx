@@ -6,6 +6,7 @@ import { practicePlanHref } from "@/components/planner/demo-plan-note";
 import { RoutePlanner } from "@/components/planner/route-planner";
 import { MapPlaceholder } from "@/components/shell/placeholders";
 import { ApiFailure } from "@/lib/api";
+import { choosePlan } from "@/lib/planner";
 import { todayIST } from "@/lib/format";
 import { apiGet, loadDepots } from "@/lib/session";
 
@@ -52,11 +53,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
     apiGet<Driver[]>("/v1/drivers?active=true").catch(() => [] as Driver[]),
   ]);
   const forDepot = plans.filter((p) => p.depot.id === depot.id);
-  // The plan in the URL, else the newest for this depot and date.
-  const chosen =
-    (sp.plan && UUID.test(sp.plan) ? forDepot.find((p) => p.id === sp.plan) : undefined) ??
-    forDepot[0] ??
-    null;
+  const chosen = choosePlan(forDepot, sp.plan && UUID.test(sp.plan) ? sp.plan : undefined);
   const detail = chosen
     ? await apiGet<PlanDetail>(`/v1/plans/${chosen.id}`).catch((e: unknown) => {
         if (e instanceof ApiFailure && e.status === 404) return null; // deleted meanwhile

@@ -366,3 +366,20 @@ export function pinStatus(statuses: (RouteStop["status"] | undefined)[]): "deliv
   if (statuses.length && statuses.every((x) => x === "delivered")) return "delivered";
   return null;
 }
+
+/**
+ * The plan the Route Planner opens: the one in the URL, else the newest for the depot and
+ * date (`plans` newest first) that isn't a demo practice plan (#20: the demo opens on its live
+ * plan, whose note links to the practice one), else the newest.
+ */
+export function choosePlan<P extends { id: string; demoKind: string | null }>(
+  plans: P[],
+  wanted?: string,
+): P | null {
+  return (
+    (wanted ? plans.find((p) => p.id === wanted) : undefined) ??
+    plans.find((p) => p.demoKind !== "practice") ??
+    plans[0] ??
+    null
+  );
+}
