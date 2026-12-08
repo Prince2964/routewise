@@ -577,7 +577,11 @@ def _unpublish(e) -> tuple[uuid.UUID, datetime]:
             async with resources.sessions() as s, s.begin():
                 org = await s.scalar(select(Org).where(Org.slug == demo.SLUG))
                 plan = await s.scalar(
-                    select(Plan).where(Plan.org_id == org.id, Plan.status == "published")
+                    select(Plan).where(
+                        Plan.org_id == org.id,
+                        Plan.status == "published",
+                        Plan.demo_kind == "live",
+                    )
                 )
                 user = await s.scalar(select(User).where(User.org_id == org.id))
                 await publish.unpublish(s, plan, user.id)
@@ -624,6 +628,11 @@ def test_republishes_a_demo_plan_a_visitor_unpublished(
                  AND EXISTS (SELECT 1 FROM route_stops rs WHERE rs.route_id = r.id) LIMIT 1)""",
             (plan_id,),
         )
+        env.db.commit()
+    else:
+        # A visitor published the practice plan (#20) meanwhile: it doesn't count as the
+        # day's published plan, so the live one is still published again.
+        env.db.execute("UPDATE plans SET status = 'published' WHERE demo_kind = 'practice'")
         env.db.commit()
 
     _, lines, _ = _demo(env, day, _Clock(at + timedelta(minutes=29)), rounds=1, max_pings=1)

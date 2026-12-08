@@ -2,6 +2,7 @@ import type { Driver, OrderList, PlanDetail, PlanSummary } from "@routewise/shar
 import { Route } from "lucide-react";
 import type { Metadata } from "next";
 
+import { practicePlanHref } from "@/components/planner/demo-plan-note";
 import { RoutePlanner } from "@/components/planner/route-planner";
 import { MapPlaceholder } from "@/components/shell/placeholders";
 import { ApiFailure } from "@/lib/api";
@@ -63,6 +64,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
       })
     : null;
 
+  // The public demo (#20): a live plan is view only for visitors; its note links to the
+  // practice plan (this date's, else today's).
+  let practiceHref: string | null = null;
+  if (detail?.viewOnly) {
+    const onDate = forDepot.find((p) => p.demoKind === "practice");
+    const practice =
+      onDate ??
+      (date === today
+        ? undefined
+        : (await apiGet<PlanSummary[]>(`/v1/plans?date=${today}`).catch(() => [] as PlanSummary[])).find(
+            (p) => p.depot.id === depot.id && p.demoKind === "practice",
+          ));
+    if (practice) practiceHref = practicePlanHref(practice.date, practice.id, sp.depot);
+  }
+
   return (
     <RoutePlanner
       // A new plan (or date / depot) starts fresh: selection, sort, job progress.
@@ -72,6 +88,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
       depot={{ id: depot.id, name: depot.name, location: depot.location }}
       plan={detail}
       ordersForDate={orders.total}
+      practiceHref={practiceHref}
       drivers={drivers
         .map((d) => ({ id: d.id, name: d.name }))
         .sort((a, b) => a.name.localeCompare(b.name))}

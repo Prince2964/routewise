@@ -154,7 +154,11 @@ export function PublishButton({ editor }: { editor: PlanEditor }) {
     if (r.ok) {
       setWarnings(null);
       const n = r.data.routesDetail.length;
-      toast.success(`Published: ${plural(n, "route")} sent to drivers`);
+      toast.success(
+        r.data.demoKind === "practice"
+          ? `Practice plan published: ${plural(n, "route")} (no driver gets them)`
+          : `Published: ${plural(n, "route")} sent to drivers`,
+      );
       return;
     }
     if (r.code === "cannot_publish") setBlocked(r.details ?? [{ loc: ["plan"], message: r.message, type: "x" }]);

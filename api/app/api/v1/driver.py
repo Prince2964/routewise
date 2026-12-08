@@ -116,6 +116,8 @@ async def todays_route(
                 Route.driver_id == driver_id,
                 Plan.status == "published",
                 Plan.plan_date == day,
+                # A demo practice plan (#20) never reaches a driver.
+                Plan.demo_kind.is_distinct_from("practice"),
             )
             .order_by(
                 case((Route.status == "in_progress", 0), (Route.status == "planned", 1), else_=2),

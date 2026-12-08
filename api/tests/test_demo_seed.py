@@ -41,9 +41,12 @@ def counts(env: Env) -> dict[str, int]:
         out[table] = env.db.execute(
             f"SELECT count(*) FROM {table} WHERE org_id = %s", (org,)
         ).fetchone()[0]
-    out["orders"] = env.db.execute(
-        "SELECT count(*) FROM orders WHERE org_id = %s AND delivery_date = %s", (org, DAY)
-    ).fetchone()[0]
+    for key, prefix in (("orders", demo.REF_PREFIX), ("practice", demo.PRACTICE_PREFIX)):
+        out[key] = env.db.execute(
+            "SELECT count(*) FROM orders WHERE org_id = %s AND delivery_date = %s"
+            " AND external_ref LIKE %s",
+            (org, DAY, f"{prefix}%"),
+        ).fetchone()[0]
     env.db.commit()
     return out
 
@@ -54,6 +57,7 @@ def test_seed_demo_is_idempotent_and_plannable(env, monkeypatch, capsys) -> None
     first = counts(env)
     assert first == {
         "depots": 1, "vehicles": 10, "drivers": 10, "users": 11, "addresses": 200, "orders": 200,
+        "practice": 200,
     }  # fmt: skip
 
     api = Api(env, EMAIL, access=env.login(EMAIL, PASSWORD).json()["accessToken"])
@@ -95,7 +99,7 @@ def test_seed_demo_next_morning_moves_the_orders_to_the_new_day(env, monkeypatch
         ).fetchall()
     )
     env.db.commit()
-    assert by_day == {"2026-11-20": 200}
+    assert by_day == {"2026-11-20": 400}  # the day's orders and the practice plan's copies
 
 
 def test_set_cost_per_km(env, monkeypatch, capsys) -> None:
@@ -183,12 +187,13 @@ def test_publish_gives_suresh_a_published_route_for_today(
     assert again is not None and again["id"] != route["id"]
     org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
     plans = env.db.execute(
-        "SELECT status, count(*) FROM plans WHERE org_id = %s GROUP BY 1", (org,)
+        "SELECT status, demo_kind, count(*) FROM plans WHERE org_id = %s GROUP BY 1, 2 ORDER BY 1",
+        (org,),
     ).fetchall()
     orders = env.db.execute("SELECT count(*) FROM orders WHERE org_id = %s", (org,)).fetchone()[0]
     env.db.commit()
-    assert plans == [("published", 1)]
-    assert orders == 200
+    assert plans == [("draft", "practice", 1), ("published", "live", 1)]
+    assert orders == 400  # with the practice plan's copies
 
     # --if-no-plan (pnpm dev:up): today is published, so it's left alone, started routes too.
     assert cli.main(["seed-demo", "--publish", "--if-no-plan"]) == 0
@@ -336,7 +341,9 @@ def test_reset_puts_the_demo_back_as_it_was_and_nothing_else(
     assert env.login(TRY_EMAIL, TRY_PASSWORD).status_code == 200
     assert (
         env.db.execute(
-            "SELECT count(*) FROM orders WHERE org_id = %s AND plan_id IS NOT NULL", (org,)
+            "SELECT count(*) FROM orders WHERE org_id = %s AND plan_id IS NOT NULL"
+            " AND external_ref LIKE 'DEMO-%%'",
+            (org,),
         ).fetchone()[0]
         == 200
     )
@@ -369,10 +376,23 @@ def test_around_the_clock_adds_night_vans_and_splits_the_orders(env, monkeypatch
     org = env.db.execute("SELECT id FROM orgs WHERE slug = %s", (demo.SLUG,)).fetchone()[0]
     by_date = dict(
         env.db.execute(
-            "SELECT delivery_date::text, count(*) FROM orders WHERE org_id = %s GROUP BY 1", (org,)
+            "SELECT delivery_date::text, count(*) FROM orders WHERE org_id = %s"
+            " AND external_ref LIKE 'DEMO-%%' GROUP BY 1",
+            (org,),
         ).fetchall()
     )
     assert by_date == {DAY: 160, "2026-11-20": 40}
+    # The practice plan (#20): its own copy of the day's 160 stops, same windows, day vans only.
+    practice = env.db.execute(
+        "SELECT p.name, p.status, jsonb_array_length(p.vehicle_ids), count(o.id),"
+        " count(*) FILTER (WHERE o.time_window_start_s = d.time_window_start_s)"
+        " FROM plans p JOIN orders o ON o.plan_id = p.id"
+        " JOIN orders d ON d.org_id = o.org_id"
+        "  AND d.external_ref = 'DEMO-' || substr(o.external_ref, length('PRACTICE-') + 1)"
+        " WHERE p.org_id = %s AND p.demo_kind = 'practice' GROUP BY 1, 2, 3",
+        (org,),
+    ).fetchall()
+    assert practice == [(demo.PRACTICE_NAME, "draft", 10, 160, 160)]
     shifts = env.db.execute(
         "SELECT registration_number, shift_start_s, is_active FROM vehicles WHERE org_id = %s "
         "ORDER BY registration_number",
@@ -390,3 +410,85 @@ def test_around_the_clock_adds_night_vans_and_splits_the_orders(env, monkeypatch
     ).fetchall()
     env.db.commit()
     assert len(active) == 10 and {s for _r, s in active} == {9 * 3600}
+
+
+# ------------------------------------------------------------------ live and practice plans (#20)
+
+
+def test_live_plans_are_view_only_for_visitors_and_the_practice_plan_is_theirs(
+    env, monkeypatch, capsys, quick_solver
+) -> None:
+    """Try the demo (a dispatcher) can look at the plans the simulator drives but not change
+    them; it optimizes, edits and publishes the practice plan, which never reaches a driver's
+    app or Analytics. The admin can still change a live plan."""
+    monkeypatch.setenv("DEMO_CONSOLE_EMAIL", TRY_EMAIL)
+    monkeypatch.setenv("DEMO_CONSOLE_PASSWORD", TRY_PASSWORD)
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    assert cli.main(["seed-demo", "--password-stdin", "--publish"]) == 0
+    assert "practice plan: 200 orders" in capsys.readouterr().out
+    driver = env.driver_tokens(demo.FEATURED_DRIVER_PHONE)["accessToken"]
+    live_route = suresh_today(env, driver)["route"]["id"]
+
+    visitor = Api(env, TRY_EMAIL, access=env.login(TRY_EMAIL, TRY_PASSWORD).json()["accessToken"])
+    admin = Api(env, EMAIL, access=env.login(EMAIL, PASSWORD).json()["accessToken"])
+    day = suresh_today(env, driver)["date"]
+    plans = {p["demoKind"]: p for p in visitor.get("/v1/plans", date=day).json()}
+    live, practice = plans["live"], plans["practice"]
+    assert (live["status"], live["viewOnly"]) == ("published", True)
+    assert (practice["name"], practice["status"], practice["viewOnly"]) == (
+        demo.PRACTICE_NAME, "draft", False,
+    )  # fmt: skip
+    assert admin.get(f"/v1/plans/{live['id']}").json()["viewOnly"] is False
+
+    # Every change to the live plan is refused, with the note the planner shows.
+    detail = visitor.get(f"/v1/plans/{live['id']}").json()
+    route = detail["routesDetail"][0]
+    v = {"version": detail["version"]}
+    pid = live["id"]
+    refused = [
+        visitor.post(f"/v1/plans/{pid}/unpublish", v),
+        visitor.post(f"/v1/plans/{pid}/optimize", v),
+        visitor.post(f"/v1/plans/{pid}/publish", {**v, "acceptViolations": True}),
+        visitor.post(f"/v1/plans/{pid}/undo", v),
+        visitor.post(
+            f"/v1/plans/{pid}/edits",
+            {**v, "orderId": route["stops"][0]["orderId"], "toRouteId": None},
+        ),
+        visitor.put(f"/v1/plans/{pid}/routes/{route['id']}/driver", {**v, "driverId": None}),
+        env.client.delete(f"/v1/plans/{pid}", headers=visitor.h),
+    ]
+    assert [r.status_code for r in refused] == [403] * 7
+    assert {r.json()["error"]["code"] for r in refused} == {"demo_view_only"}
+    assert refused[0].json()["error"]["message"].startswith("Live demo plan, view only.")
+    assert visitor.get(f"/v1/plans/{pid}").json()["version"] == detail["version"]
+
+    # The practice plan: optimize, take a stop off a route, publish.
+    job = visitor.post(f"/v1/plans/{practice['id']}/optimize", {"timeLimitS": 2})
+    assert job.status_code == 202, job.text
+    mine = visitor.get(f"/v1/plans/{practice['id']}").json()
+    assert mine["status"] == "ready" and mine["routesDetail"], mine["status"]
+    order = next(r for r in mine["routesDetail"] if r["stops"])["stops"][0]["orderId"]
+    moved = visitor.post(f"/v1/plans/{practice['id']}/edits",
+                         {"version": mine["version"], "orderId": order, "toRouteId": None})  # fmt: skip
+    assert moved.status_code == 200, moved.text
+    published = visitor.post(f"/v1/plans/{practice['id']}/publish",
+                             {"version": moved.json()["version"], "acceptViolations": True})  # fmt: skip
+    assert published.status_code == 200, published.text
+    assert published.json()["status"] == "published"
+
+    # ...and nothing reached the drivers: Suresh still has his live route, Analytics only the
+    # live plan's routes.
+    assert suresh_today(env, driver)["route"]["id"] == live_route
+    stats = admin.get("/v1/analytics", start=day, end=day).json()
+    assert stats["totals"]["routes"] == live["routes"], stats["totals"]
+
+    # A plan a visitor creates is a practice plan too; the admin's is an ordinary one.
+    depot = live["depot"]["id"]
+    assert visitor.post("/v1/plans", {"date": day, "depotId": depot}).json()["demoKind"] == (
+        "practice"
+    )
+    assert admin.post("/v1/plans", {"date": day, "depotId": depot}).json()["demoKind"] is None
+
+    # The owner can still change a live plan (here: unpublish it, nothing has started).
+    v = {"version": admin.get(f"/v1/plans/{pid}").json()["version"]}
+    assert admin.post(f"/v1/plans/{pid}/unpublish", v).status_code == 200

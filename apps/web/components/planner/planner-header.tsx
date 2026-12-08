@@ -11,6 +11,7 @@ import {
   UndoButton,
   UnpublishButton,
 } from "@/components/planner/plan-controls";
+import { DemoPlanNote } from "@/components/planner/demo-plan-note";
 import type { useOptimize } from "@/components/planner/use-optimize";
 import type { PlanEditor } from "@/components/planner/use-plan-editor";
 import { FloatingPanel } from "@/components/rw/floating-panel";
@@ -51,6 +52,7 @@ export function PlannerHeader({
   ordersForDate,
   optimize,
   editor,
+  practiceHref = null,
 }: {
   date: string;
   depotName: string;
@@ -58,6 +60,8 @@ export function PlannerHeader({
   ordersForDate: number;
   optimize: ReturnType<typeof useOptimize>;
   editor: PlanEditor;
+  /** The public demo (#20): where a live plan's note sends visitors. */
+  practiceHref?: string | null;
 }) {
   const router = useRouter();
   const hrefWith = useHrefWith();
@@ -101,21 +105,24 @@ export function PlannerHeader({
             className="h-9 rounded-lg border border-input bg-background px-2 text-sm text-foreground tabular-nums"
           />
         </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <UndoButton editor={editor} />
-          {published ? null : (
-            <OptimizeButton
-              plan={plan}
-              busy={running || starting}
-              disabled={running || starting || nothingToPlan || editor.busy || !!editor.conflict}
-              onStart={(options) => void optimize.start(options)}
-            />
-          )}
-          {running ? null : <PublishButton editor={editor} />}
-          <UnpublishButton editor={editor} />
-        </div>
+        {plan?.viewOnly ? null : (
+          <div className="flex flex-wrap items-center gap-2">
+            <UndoButton editor={editor} />
+            {published ? null : (
+              <OptimizeButton
+                plan={plan}
+                busy={running || starting}
+                disabled={running || starting || nothingToPlan || editor.busy || !!editor.conflict}
+                onStart={(options) => void optimize.start(options)}
+              />
+            )}
+            {running ? null : <PublishButton editor={editor} />}
+            <UnpublishButton editor={editor} />
+          </div>
+        )}
       </FloatingPanel>
 
+      <DemoPlanNote plan={plan} practiceHref={practiceHref} />
       <ConflictBanner editor={editor} />
 
       {job ? (

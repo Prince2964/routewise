@@ -3,6 +3,7 @@ import { Radar } from "lucide-react";
 import type { Metadata } from "next";
 
 import { LiveOps } from "@/components/live/live-ops";
+import { practicePlanHref } from "@/components/planner/demo-plan-note";
 import { MapPlaceholder, istNow } from "@/components/shell/placeholders";
 import { ApiFailure } from "@/lib/api";
 import { todayIST } from "@/lib/format";
@@ -35,7 +36,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
   }
 
   const plans = await apiGet<PlanSummary[]>(`/v1/plans?date=${today}`);
-  const published = plans.find((p) => p.depot.id === depot.id && p.status === "published") ?? null;
+  const forDepot = plans.filter((p) => p.depot.id === depot.id);
+  // A demo's practice plan (#20) never runs on the road, published or not: Live Ops skips it
+  // and links to it instead.
+  const published = forDepot.find((p) => p.status === "published" && p.demoKind !== "practice") ?? null;
+  const practice = forDepot.find((p) => p.demoKind === "practice");
   const plan = published
     ? await apiGet<PlanDetail>(`/v1/plans/${published.id}`).catch((e: unknown) => {
         if (e instanceof ApiFailure && e.status === 404) return null; // deleted meanwhile
@@ -49,6 +54,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
       date={today}
       depot={{ id: depot.id, name: depot.name, location: depot.location }}
       plan={plan}
+      practiceHref={practice ? practicePlanHref(practice.date, practice.id, sp.depot) : null}
     />
   );
 }

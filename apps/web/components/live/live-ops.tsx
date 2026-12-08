@@ -2,7 +2,8 @@
 
 import type { LatLng, LivePosition, PlanDetail, PlanProgress } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
-import { Truck } from "lucide-react";
+import { FlaskConical, Truck } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
@@ -63,10 +64,13 @@ export function LiveOps({
   depot,
   plan: initial,
   live,
+  practiceHref = null,
 }: {
   date: string;
   depot: { id: string; name: string; location: LatLng };
   plan: PlanDetail | null;
+  /** The public demo (#20): the practice plan visitors may change. */
+  practiceHref?: string | null;
   /** Tests: a fake ticket and socket. */
   live?: LiveDeps;
 }) {
@@ -185,6 +189,14 @@ export function LiveOps({
               <Truck aria-hidden />
               Show all vans
             </Button>
+            {practiceHref ? (
+              <Button asChild variant="outline" size="sm" data-testid="practice-plan-link">
+                <Link href={practiceHref}>
+                  <FlaskConical aria-hidden />
+                  Practice planning →
+                </Link>
+              </Button>
+            ) : null}
             {plan ? <AlertsPill count={alerts.length} open={alertsOpen} onToggle={() => setAlertsOpen((o) => !o)} /> : null}
           </FloatingPanel>
           {kpis ? <KpiRibbon kpis={kpis} className="2xl:flex-1" /> : null}

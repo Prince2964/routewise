@@ -117,6 +117,7 @@ FROM routes r
 JOIN plans p ON p.org_id = r.org_id AND p.id = r.plan_id
 LEFT JOIN drivers d ON d.org_id = r.org_id AND d.id = r.driver_id
 WHERE r.org_id = :org AND p.status = 'published' AND p.plan_date BETWEEN :start AND :end
+  AND p.demo_kind IS DISTINCT FROM 'practice'
   AND (CAST(:depot AS uuid) IS NULL OR p.depot_id = :depot)
   AND (CAST(:driver AS uuid) IS NULL OR r.driver_id = :driver)
   AND (CAST(:vehicle AS uuid) IS NULL OR r.vehicle_id = :vehicle)
@@ -180,6 +181,7 @@ SELECT p.id, p.plan_date,
   (SELECT count(*) FROM routes r WHERE r.org_id = p.org_id AND r.plan_id = p.id)
 FROM plans p
 WHERE p.org_id = :org AND p.status = 'published' AND p.plan_date BETWEEN :start AND :end
+  AND p.demo_kind IS DISTINCT FROM 'practice'
   AND (CAST(:depot AS uuid) IS NULL OR p.depot_id = :depot)
 """
 

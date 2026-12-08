@@ -104,7 +104,7 @@ function plan(date, fields) {
     version: 1, optimizedDistanceM: null, manualEditsDistanceM: null, lateGraceMinutes: 5,
     violations: { lateStops: 0, graceStops: 0, overCapacityRoutes: 0, overShiftRoutes: 0 },
     lastChange: null, undo: { possible: false, message: "Nothing to undo" }, publishedAt: null,
-    publishedBy: null, ...fields,
+    publishedBy: null, demoKind: null, viewOnly: false, ...fields,
   };
 }
 
@@ -477,7 +477,12 @@ export function plansApi(method, url, body, role, user) {
       if (date >= "2050-01-01" || date.startsWith("2020-")) PLANS.push(editable(date));
       else if (date >= "2040-01-01") PLANS.push(plan(date, { orders: 18 }));
     }
-    return [200, PLANS.filter((p) => !date || p.date === date).map(summary)];
+    const out = PLANS.filter((p) => !date || p.date === date).map(summary);
+    // The demo org (#20) also has a practice plan for any date (a draft, never on the road).
+    if (date && user?.email === "demo-admin@demo-logistics.test") {
+      out.push(summary(plan(date, { id: `practice-${date}`, name: "Practice plan", demoKind: "practice" })));
+    }
+    return [200, out];
   }
   if (method === "POST" && !parts[2]) {
     const p = plan(body.date, { orders: 0 });

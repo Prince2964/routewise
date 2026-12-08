@@ -608,6 +608,10 @@ class PlanSummary(ApiModel):
     late_grace_minutes: int
     published_at: datetime | None
     published_by: UserRef | None
+    # Demo orgs (#20): "live" (driven by the simulator) or "practice" (changed freely, never
+    # reaches drivers); None elsewhere. `view_only`: this user may not change the plan.
+    demo_kind: Literal["live", "practice"] | None = None
+    view_only: bool = False
 
 
 # How late a stop is (#14): within the org's grace minutes a soft note, beyond it a warning.

@@ -63,7 +63,7 @@ from app.driver.actions import DONE_STOP_STATUSES
 from app.errors import AppError, field_error
 from app.log import get_logger
 from app.orders.address import area_of
-from app.plans import edits, polyline, publish
+from app.plans import demo_access, edits, polyline, publish
 from app.plans.runner import fail_stale_jobs, plan_vehicles, sync_orders, workers_alive
 from app.schemas import (
     DepotRef,
@@ -140,7 +140,7 @@ def savings(
     )
 
 
-async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
+async def _summary(s: AsyncSession, plan: Plan, role: str) -> PlanSummary:
     depot = await s.scalar(
         select(Depot).where(Depot.org_id == plan.org_id, Depot.id == plan.depot_id)
     )
@@ -148,10 +148,13 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
     depot_point = (
         await s.execute(select(func.ST_Y(dg), func.ST_X(dg)).where(Depot.id == plan.depot_id))
     ).first()
-    cost, van_cost, grace = (
+    cost, van_cost, grace, is_demo = (
         await s.execute(
             select(
-                Org.cost_per_km_paise, Org.cost_per_vehicle_day_paise, Org.late_grace_minutes
+                Org.cost_per_km_paise,
+                Org.cost_per_vehicle_day_paise,
+                Org.late_grace_minutes,
+                Org.is_demo,
             ).where(Org.id == plan.org_id)
         )
     ).one()
@@ -198,6 +201,8 @@ async def _summary(s: AsyncSession, plan: Plan) -> PlanSummary:
         late_grace_minutes=grace, published_at=plan.published_at,
         published_by=UserRef(id=plan.published_by, name=publisher)
         if plan.published_by and publisher else None,
+        demo_kind=plan.demo_kind,
+        view_only=demo_access.view_only_in(bool(is_demo), plan, role),
     )  # fmt: skip
 
 
@@ -228,12 +233,13 @@ async def create_plan(body: PlanCreate, claims: Console, session: TenantSession)
         name=body.name,
         vehicle_ids=[str(v) for v in body.vehicle_ids] if body.vehicle_ids else None,
         default_service_s=body.default_service_s,
+        demo_kind=await demo_access.kind_for_new_plan(session, claims.org_id, claims.role),
     )
     session.add(plan)
     await session.flush()
     await sync_orders(session, plan)
     await session.refresh(plan)
-    return await _detail(session, plan, claims.user_id)
+    return await _detail(session, plan, claims)
 
 
 @router.get("/plans", response_model=list[PlanSummary])
@@ -246,7 +252,7 @@ async def list_plans(
     if plan_date:
         stmt = stmt.where(Plan.plan_date == plan_date)
     plans = await session.scalars(stmt.order_by(Plan.plan_date.desc(), Plan.created_at.desc()))
-    return [await _summary(session, p) for p in plans]
+    return [await _summary(session, p, claims.role) for p in plans]
 
 
 PHOTO_LINK_TTL_S = 5 * 60
@@ -340,7 +346,7 @@ async def _progress(s: AsyncSession, plan: Plan) -> PlanProgress:
 
 @router.get("/plans/{plan_id}", response_model=PlanDetail)
 async def get_plan(plan_id: uuid.UUID, claims: Console, session: TenantSession) -> PlanDetail:
-    return await _detail(session, await _plan(session, claims.org_id, plan_id), claims.user_id)
+    return await _detail(session, await _plan(session, claims.org_id, plan_id), claims)
 
 
 def _lateness(late_s: int, grace_minutes: int) -> str | None:
@@ -349,8 +355,9 @@ def _lateness(late_s: int, grace_minutes: int) -> str | None:
     return "grace" if late_s <= grace_minutes * 60 else "late"
 
 
-async def _detail(s: AsyncSession, plan: Plan, user_id: uuid.UUID) -> PlanDetail:
-    summary = await _summary(s, plan)
+async def _detail(s: AsyncSession, plan: Plan, claims: AccessClaims) -> PlanDetail:
+    user_id = claims.user_id
+    summary = await _summary(s, plan, claims.role)
     org = plan.org_id
     grace = summary.late_grace_minutes
     g = cast(Address.location, Geometry)
@@ -504,6 +511,7 @@ def _encoded(geojson: str | None) -> str | None:
 @router.delete("/plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_plan(plan_id: uuid.UUID, claims: Console, session: TenantSession) -> Response:
     plan = await _plan(session, claims.org_id, plan_id)
+    await demo_access.require_changeable(session, plan, claims.role)
     if plan.status in ("published", "optimizing"):
         raise conflict(f"A {plan.status} plan can't be deleted")
     await session.execute(
@@ -555,6 +563,7 @@ async def optimize(
             await fail_stale_jobs(s, settings.optimize_stale_s, fail_queued=not alive)
             await set_org(s, claims.org_id)
             plan = await _plan(s, claims.org_id, plan_id)
+            await demo_access.require_changeable(s, plan, claims.role)
             if body and body.version is not None and body.version != plan.version:
                 await edits.lock_plan(s, claims.org_id, plan_id, body.version)  # raises
             if plan.status == "published":
@@ -643,10 +652,11 @@ async def edit_plan(
     stop off its route (`toRouteId: null`). Changed routes get new times, km and road lines.
     Breaking a time window, the capacity or the shift is allowed and reported."""
     plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await demo_access.require_changeable(session, plan, claims.role)
     url, fetch = _osrm(request)
     await edits.edit(session, plan, claims.user_id, body.order_id, body.to_route_id,
                      body.to_index, url, fetch)  # fmt: skip
-    return await _detail(session, plan, claims.user_id)
+    return await _detail(session, plan, claims)
 
 
 @router.post("/plans/{plan_id}/undo", response_model=PlanDetail, summary="Undo your latest edit")
@@ -655,9 +665,10 @@ async def undo_edit(
     session: TenantSession,
 ) -> PlanDetail:  # fmt: skip
     plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await demo_access.require_changeable(session, plan, claims.role)
     url, fetch = _osrm(request)
     await edits.undo(session, plan, claims.user_id, request.app.state.clock(), url, fetch)
-    return await _detail(session, plan, claims.user_id)
+    return await _detail(session, plan, claims)
 
 
 @router.get("/plans/{plan_id}/events", response_model=list[PlanEventOut])
@@ -693,9 +704,10 @@ async def publish_plan(
     routes or inactive) or `has_violations` (details: late, over capacity, past the shift;
     send `acceptViolations: true` to publish anyway)."""
     plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await demo_access.require_changeable(session, plan, claims.role)
     await publish.publish(session, plan, claims.user_id, request.app.state.clock(),
                           accept_violations=body.accept_violations)  # fmt: skip
-    return await _detail(session, plan, claims.user_id)
+    return await _detail(session, plan, claims)
 
 
 @router.post("/plans/{plan_id}/unpublish", response_model=PlanDetail, summary="Unpublish")
@@ -704,8 +716,9 @@ async def unpublish_plan(
 ) -> PlanDetail:
     """Only before any route starts (409 `route_started` otherwise)."""
     plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await demo_access.require_changeable(session, plan, claims.role)
     await publish.unpublish(session, plan, claims.user_id)
-    return await _detail(session, plan, claims.user_id)
+    return await _detail(session, plan, claims)
 
 
 @router.put("/plans/{plan_id}/routes/{route_id}/driver", response_model=PlanDetail,
@@ -717,5 +730,6 @@ async def set_route_driver(
     """Before publishing: any active driver who isn't on another route, or none. After: until
     the route starts, and the route moves to the new driver's app."""
     plan = await edits.lock_plan(session, claims.org_id, plan_id, body.version)
+    await demo_access.require_changeable(session, plan, claims.role)
     await publish.set_driver(session, plan, route_id, body.driver_id, claims.user_id)
-    return await _detail(session, plan, claims.user_id)
+    return await _detail(session, plan, claims)

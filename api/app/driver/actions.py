@@ -194,7 +194,9 @@ async def _my_route_locked(
         select(Route).where(Route.org_id == org_id, Route.id == route_id).with_for_update()
     )
     if plan is None or route is None or route.driver_id != driver_id:
-        raise not_yours  # someone else's, or moved to another driver
+        raise not_yours
+    if plan.demo_kind == "practice":
+        raise not_yours  # a demo practice plan (#20) never reaches a driver  # someone else's, or moved to another driver
     if plan.status != "published":
         raise AppError(
             "this route was withdrawn by dispatch", code="route_withdrawn", status_code=409

@@ -340,6 +340,15 @@ Guidance for Claude Code when working in this repo.
     run), and the console's login page shows a button that posts to `app/api/auth/demo` (signs
     in on the server; the password never reaches the browser). Dispatchers can't change
     settings or users: keep new admin-only features `org_admin`.
+    **Live and practice plans (#20):** `plans.demo_kind` (`app/plans/demo_access.py`).
+    `seed-demo --publish` makes `live` plans (the simulator's): view only for anyone but the
+    org admin (403 `demo_view_only` on optimize, edits, undo, driver, publish, unpublish,
+    delete; `viewOnly` in plan summaries; the planner shows a note linking to the practice
+    plan). Every seed run (the nightly reset) makes a `practice` plan ("Practice plan", draft,
+    its own `PRACTICE-` copy of the day's stops, the day vans); a plan a visitor creates is
+    one too. Practice plans never reach `/v1/driver/today` or driver actions, the simulator,
+    `republish_left`, Live Ops (which links to it) or Analytics: new queries over published
+    plans must skip them too (`Plan.demo_kind.is_distinct_from("practice")`).
     `simulate-trip` (`app/simulate.py`, dev and staging only: the CLI refuses otherwise, and
     it only touches the demo org) drives a demo route with fake pings through `tracking.ingest`
     and `tracking.publish`, for live-map demos without a phone. `simulate-demo` (#121, the
