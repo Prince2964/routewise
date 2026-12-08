@@ -46,6 +46,7 @@ test("the demo banner and the top-right cluster cover no control, on any page or
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "the widths are set here, tablet ones too");
+  test.setTimeout(120_000); // 25 page loads: over the default 30 s on a busy machine
   await signInFresh(page, DEMO);
   for (const [name, path] of PAGES) {
     for (const width of WIDTHS) {

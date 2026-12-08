@@ -590,7 +590,16 @@ export type PlanSummary = {
   lateGraceMinutes: number;
   publishedAt: string | null;
   publishedBy: UserRef | null;
+  /**
+   * Demo orgs (#20): "live" (the simulator drives it), "practice" (changed and published
+   * freely, never reaches drivers), else null.
+   */
+  demoKind: DemoPlanKind | null;
+  /** This user may look at the plan but not change it (a live demo plan, for a visitor). */
+  viewOnly: boolean;
 };
+
+export type DemoPlanKind = "live" | "practice";
 
 /** How late a stop is: within the org's grace minutes, or beyond them. */
 export type Lateness = "grace" | "late";

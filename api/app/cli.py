@@ -232,6 +232,7 @@ async def _seed_demo(resources: Any, settings: Any, args: argparse.Namespace) ->
     out = (
         f"{'created' if r.created_org else 'refreshed'} {r.org_slug}: {r.vans} vans, "
         f"{r.drivers} drivers, {r.orders} orders for {r.day}; sign in as {r.admin_email}"
+        f"\npractice plan: {r.practice_orders} orders for {r.day}, not optimized"
     )
     if dispatcher is not None:
         out += f" (Try the demo: {dispatcher[0]})"

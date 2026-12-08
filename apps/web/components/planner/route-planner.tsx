@@ -70,6 +70,7 @@ export function RoutePlanner({
   ordersForDate,
   drivers = [],
   actions,
+  practiceHref = null,
 }: {
   date: string;
   today: string;
@@ -78,6 +79,8 @@ export function RoutePlanner({
   ordersForDate: number;
   drivers?: DriverRef[];
   actions: PlannerActions & EditorActions;
+  /** The public demo (#20): the practice plan, linked from a live plan's view-only note. */
+  practiceHref?: string | null;
 }) {
   const params = useSearchParams();
   const router = useRouter();
@@ -196,6 +199,7 @@ export function RoutePlanner({
           ordersForDate={ordersForDate}
           optimize={optimize}
           editor={shown}
+          practiceHref={practiceHref}
         />
 
         <div

@@ -54,6 +54,11 @@ SLUG = "demo-logistics"
 NAME = "Demo Logistics"
 DEPOT_NAME = "Okhla Hub"
 REF_PREFIX = "DEMO-"
+# The practice plan (#20): a draft of the day's stops (the day plan's, as their own orders) that
+# visitors optimize, edit and publish freely; it never reaches a driver, the simulator, Live
+# Ops or Analytics, and every seed-demo run (the nightly reset) makes it again.
+PRACTICE_PREFIX = "PRACTICE-"
+PRACTICE_NAME = "Practice plan"
 DRIVERS = [
     "Ravi Kumar", "Suresh Yadav", "Imran Khan", "Amit Sharma", "Deepak Singh",
     "Mohd. Arif", "Vikram Chauhan", "Sunil Rawat", "Pooja Verma", "Karan Mehta",
@@ -167,6 +172,7 @@ class DemoResult:
     drivers: int
     orders: int
     day: date
+    practice_orders: int = 0
 
 
 def _key(stop_id: str) -> str:
@@ -178,7 +184,12 @@ async def published_plan_on(s: AsyncSession, day: date) -> uuid.UUID | None:
     return await s.scalar(
         select(Plan.id)
         .join(Org, Org.id == Plan.org_id)
-        .where(Org.slug == SLUG, Plan.plan_date == day, Plan.status == "published")
+        .where(
+            Org.slug == SLUG,
+            Plan.plan_date == day,
+            Plan.status == "published",
+            Plan.demo_kind.is_distinct_from("practice"),
+        )
         .limit(1)
     )
 
@@ -328,6 +339,7 @@ async def seed_demo(
         if a is None:
             a = Address(org_id=org.id, raw_text="", address_key=key)
             s.add(a)
+            addresses[key] = a
         a.raw_text = f"House {i + 1}, {stop['label']}, Delhi NCR"
         a.landmark = LANDMARKS[i % len(LANDMARKS)]
         a.normalized_text = a.raw_text.lower()
@@ -355,7 +367,54 @@ async def seed_demo(
             )
         )  # fmt: skip
     await s.flush()
-    return DemoResult(SLUG, admin_email, created, len(vans), len(names), added, day)
+    day_vans = vans[: len(data["vehicles"])]
+    practice = await _practice_plan(s, org.id, depot.id, day, data, slots, addresses, day_vans)
+    return DemoResult(SLUG, admin_email, created, len(vans), len(names), added, day, practice)
+
+
+async def _practice_plan(
+    s: AsyncSession,
+    org_id: uuid.UUID,
+    depot_id: uuid.UUID,
+    day: date,
+    data: dict[str, Any],
+    slots: dict[str, Slot],
+    addresses: dict[str, Address],
+    day_vans: list[Vehicle],
+) -> int:
+    """Replace the practice plan: a draft for `day` with the day vans and its own copy of the
+    day's stops (same windows), not optimized yet. Returns its number of orders."""
+    await _delete_plans(s, org_id, (Plan.org_id == org_id) & (Plan.demo_kind == "practice"))
+    await s.execute(
+        delete(Order).where(Order.org_id == org_id, Order.external_ref.like(f"{PRACTICE_PREFIX}%"))
+    )
+    plan = Plan(
+        org_id=org_id, depot_id=depot_id, plan_date=day, name=PRACTICE_NAME,
+        demo_kind="practice", vehicle_ids=[str(v.id) for v in day_vans],
+    )  # fmt: skip
+    s.add(plan)
+    await s.flush()
+    n = 0
+    for i, stop in enumerate(data["stops"]):
+        slot = slots.get(stop["id"])
+        if slot is not None and slot.night:
+            continue
+        window = slot.window if slot is not None else stop.get("timeWindow")
+        n += 1
+        s.add(
+            Order(
+                org_id=org_id, external_ref=f"{PRACTICE_PREFIX}{stop['id']}", plan_id=plan.id,
+                customer_name=CUSTOMERS[i % len(CUSTOMERS)], customer_phone=customer_phone(i),
+                notes=NOTES.get(i % 7), address_id=addresses[_key(stop["id"])].id,
+                delivery_date=day, demand=stop["demand"],
+                service_time_s=stop.get("serviceTimeSeconds", 0),
+                time_window_start_s=window[0] if window else None,
+                time_window_end_s=window[1] if window else None,
+                cod_amount_paise=(i % 4) * 45000, status="pending",
+            )
+        )  # fmt: skip
+    await s.flush()
+    return n
 
 
 async def _demo_dispatcher(s: AsyncSession, org_id: uuid.UUID, email: str, password: str) -> None:
@@ -453,7 +512,7 @@ async def publish_demo_plan(
             select(Depot).where(Depot.org_id == org.id, Depot.name == DEPOT_NAME)
         )
         assert admin is not None and depot is not None
-        plan = Plan(org_id=org.id, depot_id=depot.id, plan_date=day, name=name)
+        plan = Plan(org_id=org.id, depot_id=depot.id, plan_date=day, name=name, demo_kind="live")
         if vans is not None:
             ids = await s.scalars(
                 select(Vehicle.id).where(

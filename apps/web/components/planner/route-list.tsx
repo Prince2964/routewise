@@ -471,7 +471,7 @@ export function RouteList({
   onDriver?: (routeId: string, driverId: string | null) => void;
 }) {
   const published = plan?.status === "published";
-  const driversEditable = !!plan && (plan.status === "ready" || published);
+  const driversEditable = !!plan && !plan.viewOnly && (plan.status === "ready" || published);
   const sorted = sortRoutes(routes, sort);
   let empty: React.ReactNode = null;
   if (!plan || !routes.length) {

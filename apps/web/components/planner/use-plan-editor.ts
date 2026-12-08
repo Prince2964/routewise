@@ -42,7 +42,8 @@ export function usePlanEditor(serverPlan: PlanDetail | null, actions: EditorActi
   const base =
     local && serverPlan && local.id === serverPlan.id && local.version > serverPlan.version ? local : serverPlan;
   const plan = optimistic ?? base;
-  const editable = base?.status === "ready" && !conflict;
+  // A live demo plan (#20) is view only for visitors: the API refuses every change.
+  const editable = base?.status === "ready" && !base.viewOnly && !conflict;
 
   // The undo in a toast runs later: it needs the plan as it is then.
   const latest = useRef(base);

@@ -63,6 +63,9 @@ ORDER_STATUSES = (
     "carried_over",
 )  # fmt: skip
 PLAN_STATUSES = ("draft", "optimizing", "ready", "published", "failed")
+# Demo org plans (#20): "live" = the plans the simulator drives (view only for visitors),
+# "practice" = a plan visitors may change and publish freely (no driver app, no simulator).
+DEMO_PLAN_KINDS = ("live", "practice")
 JOB_KINDS = ("optimize_plan",)
 JOB_STATUSES = ("queued", "running", "done", "failed")
 ACTIVE_JOB_STATUSES = ("queued", "running")
@@ -373,11 +376,15 @@ class Plan(IdMixin, TenantMixin, TimestampMixin, Base):
     baseline_distance_m: Mapped[int | None] = mapped_column(BigInteger)
     baseline_served: Mapped[int | None] = mapped_column(Integer)
     baseline_vehicles: Mapped[int | None] = mapped_column(Integer)
+    # Demo orgs only (#20): DEMO_PLAN_KINDS, else NULL. A practice plan never reaches a driver's
+    # app, the simulator, Live Ops or Analytics; a live one is view only for non-admins.
+    demo_kind: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         tenant_parent_unique("plans"),
         same_org_fk("depot_id", "depots"),
         one_of("status", PLAN_STATUSES),
+        one_of("demo_kind", DEMO_PLAN_KINDS, name="demo_kind"),
         one_of("matrix_source", MATRIX_SOURCES, name="matrix_source"),
         CheckConstraint("default_service_s BETWEEN 0 AND 7200", name="default_service"),
         CheckConstraint("version >= 1", name="version"),

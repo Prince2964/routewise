@@ -2,7 +2,7 @@
 // van where its driver last was, "last seen", and today's progress.
 import type { LivePosition, PlanDetail, PlanRoute, RouteStop } from "@routewise/shared";
 import { routeStyle } from "@routewise/shared";
-import { act, render, renderHook, screen, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { VanMarker } from "@/components/planner/planner-map";
@@ -226,14 +226,33 @@ function plan(routes: PlanRoute[]): PlanDetail {
 
 const DEPOT = { id: "dep-1", name: "Okhla Hub", location: { lat: 28.53, lng: 77.27 } };
 
-async function showLive(p: PlanDetail | null) {
+async function showLive(p: PlanDetail | null, practiceHref: string | null = null) {
   const getTicket = tickets();
-  render(<LiveOps date="2026-12-05" depot={DEPOT} plan={p} live={{ getTicket, WebSocketImpl: FakeSocket as unknown as typeof WebSocket }} />);
+  render(
+    <LiveOps
+      date="2026-12-05"
+      depot={DEPOT}
+      plan={p}
+      practiceHref={practiceHref}
+      live={{ getTicket, WebSocketImpl: FakeSocket as unknown as typeof WebSocket }}
+    />,
+  );
   await flush();
   return lastSocket();
 }
 
 describe("Live Ops", () => {
+  it("the public demo links to its practice plan (#20); other orgs have no link", async () => {
+    await showLive(plan([route("1")]), "/route-planner?date=2026-12-05&plan=p-practice");
+    expect(screen.getByRole("link", { name: "Practice planning →" })).toHaveAttribute(
+      "href",
+      "/route-planner?date=2026-12-05&plan=p-practice",
+    );
+    cleanup();
+    await showLive(plan([route("1")]));
+    expect(screen.queryByTestId("practice-plan-link")).toBeNull();
+  });
+
   it("each started route's van, in its route's colour, and when its driver was last seen", async () => {
     const ws = await showLive(
       plan([
