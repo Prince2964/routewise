@@ -5,7 +5,7 @@ import { routeStyle } from "@routewise/shared";
 import { FlaskConical, Truck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { AlertsPanel, AlertsPill } from "@/components/live/alerts-panel";
 import { KpiRibbon } from "@/components/live/kpi-ribbon";
@@ -57,6 +57,35 @@ export function positionFor(route: NumberedRoute["route"], positions: Record<str
   const p = route.driver ? positions[route.driver.id] : undefined;
   if (!p) return null;
   return p.routeId === null || p.routeId === route.id ? p : null;
+}
+
+const HEAD_GAP_PX = 16; // gap-4
+
+/** Whether the KPI ribbon fits whole beside the title, left of the top-right cluster (#86):
+ * there from wide screens, on its own row below otherwise (never squeezed: it cut "DELIVE…" at
+ * 1600px). Measured, as the title's and the cluster's widths vary. */
+function useFitsBeside(
+  row: RefObject<HTMLElement | null>,
+  title: RefObject<HTMLElement | null>,
+  ribbon: RefObject<HTMLElement | null>,
+  shown: boolean,
+): boolean {
+  const [beside, setBeside] = useState(false);
+  useEffect(() => {
+    const r = row.current;
+    const t = title.current;
+    const k = ribbon.current;
+    if (!shown || !r || !t || !k) return;
+    const measure = () => {
+      const cluster = parseFloat(getComputedStyle(r).getPropertyValue("--cluster-space")) || 0;
+      setBeside(r.clientWidth - cluster - t.offsetWidth - HEAD_GAP_PX >= k.scrollWidth);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    for (const el of [r, t, k, document.querySelector('[data-testid="top-cluster"]')]) if (el) ro.observe(el);
+    return () => ro.disconnect();
+  }, [row, title, ribbon, shown]);
+  return beside;
 }
 
 export function LiveOps({
@@ -120,6 +149,10 @@ export function LiveOps({
         : null,
     [plan, date, now],
   );
+  const headRow = useRef<HTMLDivElement>(null);
+  const headTitle = useRef<HTMLElement>(null);
+  const ribbon = useRef<HTMLElement>(null);
+  const beside = useFitsBeside(headRow, headTitle, ribbon, kpis !== null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [alertsOpen, setAlertsOpen] = useState(false);
   const alerts = useMemo(
@@ -161,10 +194,21 @@ export function LiveOps({
       </div>
 
       <div className="pointer-events-none relative flex h-full flex-col gap-4">
-        <div className="flex min-w-0 flex-col gap-4 2xl:flex-row 2xl:items-start 2xl:pr-[var(--cluster-space)]">
+        <div
+          ref={headRow}
+          data-kpis-beside={beside ? "" : undefined}
+          className={cn(
+            "flex min-w-0 gap-4",
+            beside ? "flex-row items-start pr-[var(--cluster-space)]" : "flex-col",
+          )}
+        >
           <FloatingPanel
+            ref={headTitle}
             data-map-avoid="top"
-            className="pointer-events-auto flex max-w-[calc(100%-var(--cluster-space))] min-w-0 flex-wrap items-center gap-3 self-start px-4 py-2.5 2xl:max-w-full"
+            className={cn(
+              "pointer-events-auto flex min-w-0 flex-wrap items-center gap-3 self-start px-4 py-2.5",
+              beside ? "max-w-full" : "max-w-[calc(100%-var(--cluster-space))]",
+            )}
           >
             <div>
               <div className="flex items-center gap-2">
@@ -199,7 +243,7 @@ export function LiveOps({
             ) : null}
             {plan ? <AlertsPill count={alerts.length} open={alertsOpen} onToggle={() => setAlertsOpen((o) => !o)} /> : null}
           </FloatingPanel>
-          {kpis ? <KpiRibbon kpis={kpis} className="2xl:flex-1" /> : null}
+          {kpis ? <KpiRibbon ref={ribbon} kpis={kpis} /> : null}
         </div>
         <div className="relative flex min-h-0 flex-1 items-start">
           <FloatingPanel

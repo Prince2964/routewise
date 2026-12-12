@@ -70,24 +70,36 @@ export function kpiTiles(k: Kpis): Tile[] {
   ];
 }
 
-/** Today's numbers at a glance (#86), each with a sparkline in 15-minute buckets. One line per
- * caption at every width: tiles scroll sideways on a phone rather than wrap. */
-export function KpiRibbon({ kpis, className }: { kpis: Kpis; className?: string }) {
+/** Today's numbers at a glance (#86), each with a sparkline in 15-minute buckets. Every label
+ * and caption is whole on one line: tiles are as wide as their text, and the ribbon is as wide
+ * as its tiles, scrolling sideways (on a phone) rather than cutting or wrapping them. */
+export function KpiRibbon({
+  kpis,
+  className,
+  ref,
+}: {
+  kpis: Kpis;
+  className?: string;
+  ref?: React.Ref<HTMLElement>;
+}) {
   return (
     <FloatingPanel
+      ref={ref}
       aria-label="Today's numbers"
       data-map-avoid="top"
       data-testid="kpi-ribbon"
-      className={cn("pointer-events-auto min-w-0 overflow-x-auto", className)}
+      className={cn("pointer-events-auto w-fit max-w-full min-w-0 overflow-x-auto", className)}
     >
-      <dl className="grid min-w-[720px] grid-cols-5 divide-x divide-border">
+      <dl className="flex w-max divide-x divide-border">
         {kpiTiles(kpis).map((t) => (
           // The sparkline sits in the <dd> (a <dl> takes only <dt>/<dd> pairs), at the tile's right.
-          <div key={t.key} className="relative min-w-0 py-2.5 pr-[72px] pl-3 xl:pl-4" data-testid={`kpi-${t.key}`}>
-            <dt className="truncate text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">{t.label}</dt>
+          <div key={t.key} className="relative py-2.5 pr-[72px] pl-3 xl:pl-4" data-testid={`kpi-${t.key}`}>
+            <dt className="text-[11px] font-semibold tracking-[0.06em] whitespace-nowrap text-muted-foreground uppercase">
+              {t.label}
+            </dt>
             <dd className="flex items-baseline gap-1.5 whitespace-nowrap">
               <span className="text-lg leading-6 font-bold tabular-nums">{t.value}</span>
-              <span className="truncate text-xs text-muted-foreground" data-testid="kpi-caption">
+              <span className="text-xs text-muted-foreground" data-testid="kpi-caption">
                 {t.caption}
               </span>
               <span className="absolute top-1/2 right-3 -translate-y-1/2">
