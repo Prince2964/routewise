@@ -61,8 +61,9 @@ Guidance for Claude Code when working in this repo.
   - **KPI ribbon (#86):** `lib/kpis.ts` (pure) from the plan + its progress poll (no request of
     its own): delivered / stops, failed, on time (Analytics' rule: `arrivedAt` or `completedAt`
     by window end + the org's grace), vans out, cash collected; cumulative sparklines in
-    15-minute buckets from 06:00 IST. `components/live/kpi-ribbon.tsx` (a `<dl>`; captions never
-    wrap; beside the title from 1536px, its own row below). Stops carry `arrivedAt`, routes
+    15-minute buckets from 06:00 IST. `components/live/kpi-ribbon.tsx` (a `<dl>`; tiles as wide as
+    their text, never cut or wrapped; beside the title only when it measurably fits there
+    (`useFitsBeside`), its own row otherwise; `e2e/mock/kpi-ribbon.spec.ts`). Stops carry `arrivedAt`, routes
     `completedAt` (plan detail and progress).
   - **Analytics (#19):** `app/(app)/(content)/analytics/`, maths and CSV in `lib/analytics.ts`,
     charts in `components/analytics/` (hand-drawn SVG: one axis, gaps for missing days, hover and

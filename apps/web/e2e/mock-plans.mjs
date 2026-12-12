@@ -176,6 +176,34 @@ function unservedOrder(ref, name, area, dLat, dLng, demand = 2) {
 }
 
 /** A fresh plan to edit: 3 routes (4, 5 and 6 stops), R2 full, 2 unserved orders. */
+/** The demo org's live plan for today (kept apart from PLANS: other users never see it). Two of
+ * its five routes are on the road, with stops delivered, failed and cash collected. */
+const DEMO_LIVE = new Map();
+function demoLive(date) {
+  const id = `live-${date}`;
+  if (!DEMO_LIVE.has(id)) {
+    const p = withRoutes(plan(date, { id, demoKind: "live" }), makeRoutes(5, 8), []);
+    for (const r of p.routesDetail) recalc(r, p.lateGraceMinutes);
+    totals(p);
+    const now = new Date().toISOString();
+    for (const r of p.routesDetail.slice(0, 2)) {
+      Object.assign(r, { status: "in_progress", startedAt: now, done: 3 });
+      r.stops.forEach((st, i) => {
+        st.codAmountPaise = i % 2 ? 0 : 125_000;
+        if (i < 3) {
+          Object.assign(st, { status: i === 1 ? "failed" : "delivered", completedAt: now, arrivedAt: now });
+          if (i === 1) st.failureReason = "customer_not_available";
+          else st.codCollectedPaise = st.codAmountPaise;
+        }
+      });
+    }
+    Object.assign(p, { status: "published", publishedAt: now, started: true,
+      publishedBy: { id: "user-demo", name: "Demo Admin" } });
+    DEMO_LIVE.set(id, p);
+  }
+  return DEMO_LIVE.get(id);
+}
+
 function editable(date) {
   const p = withRoutes(plan(date, {}), makeRoutes(3, 4), [
     unservedOrder("AWB9101", "Kavita Rao", "Sarita Vihar", -0.012, 0.018),
@@ -478,8 +506,10 @@ export function plansApi(method, url, body, role, user) {
       else if (date >= "2040-01-01") PLANS.push(plan(date, { orders: 18 }));
     }
     const out = PLANS.filter((p) => !date || p.date === date).map(summary);
-    // The demo org (#20) also has a practice plan for any date (a draft, never on the road).
+    // The demo org (#20) also has a practice plan for any date (a draft, never on the road),
+    // and today a live plan on the road, so Live Ops has vans and KPIs (#86).
     if (date && user?.email === "demo-admin@demo-logistics.test") {
+      if (date === todayIST()) out.push(summary(demoLive(date)));
       out.push(summary(plan(date, { id: `practice-${date}`, name: "Practice plan", demoKind: "practice" })));
     }
     return [200, out];
@@ -489,7 +519,7 @@ export function plansApi(method, url, body, role, user) {
     PLANS.unshift(p);
     return [201, p];
   }
-  const p = PLANS.find((x) => x.id === parts[2]);
+  const p = PLANS.find((x) => x.id === parts[2]) ?? DEMO_LIVE.get(parts[2]);
   if (!p) return fail(404, "not_found", "plan not found");
   if (method === "GET" && !parts[3]) return [200, view(p, user)];
   if (method === "GET" && parts[3] === "progress") return [200, progressOf(p)];
