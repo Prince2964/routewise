@@ -155,6 +155,15 @@ All from `/opt/routewise/infra/deploy` (`docker compose` reads `.env` and `compo
 - **Driver app on the demo:** a build with `EXPO_PUBLIC_API_URL=https://api.DOMAIN`. For the
   Play review login set `DEMO_LOGIN_PHONE` in `.env` (e.g. `+919000021001`), `./gen-env.sh`
   (generates `DEMO_LOGIN_CODE`), `docker compose up -d`.
+- **Try the driver app (#146):** the login screen offers it while `DRIVER_DEMO_ENABLED=true`
+  (the default here; the API refuses it with `APP_ENV=prod`). Each tap makes a visitor driver,
+  a van `VISIT-n` and 6 invented stops in the day's "Visitors" plan (its own depot on Live
+  Ops). Caps: 20 sessions at once (then "try again in a few minutes"), 3 per IP per hour, 100
+  a day. The simulator ends a session after 2 hours (route completed, tokens revoked) and
+  places the van at its last stop; no GPS from a demo driver is stored, and the nightly reset
+  deletes the rest. To turn it off: `DRIVER_DEMO_ENABLED=false` in `.env`,
+  `docker compose up -d`. Sessions in the last day (all, still on):
+  `docker compose exec postgres psql -U routewise -d routewise -c "SELECT count(*), count(*) FILTER (WHERE is_active) FROM users WHERE phone LIKE '+9190009%' AND created_at > now() - interval '1 day'"`.
 
 ## Moving to the fallback (x86 VM, student credits)
 
