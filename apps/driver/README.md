@@ -215,5 +215,6 @@ but its notification is hidden).
 It doesn't run in Expo Go (that banner shows there); use the development build.
 
 `eas.json` profiles: `development` (dev client, APK, `APP_VARIANT=development`), `preview`
-(a release-mode APK for testers), `production` (Play Store, later). No local Android SDK is
+(a release-mode APK for testers, pointed at the public demo's API: on it, the login screen
+offers "Try the driver app", #146), `production` (Play Store, later). No local Android SDK is
 needed; `npx expo run:android` also works if you have Android Studio.

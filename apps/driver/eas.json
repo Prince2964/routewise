@@ -12,7 +12,8 @@
     },
     "preview": {
       "distribution": "internal",
-      "android": { "buildType": "apk" }
+      "android": { "buildType": "apk" },
+      "env": { "EXPO_PUBLIC_API_URL": "https://api.routewise-app.duckdns.org" }
     },
     "production": {}
   }
