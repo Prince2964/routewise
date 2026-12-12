@@ -30,13 +30,14 @@ import hmac
 import secrets
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from geoalchemy2 import Geometry
 from redis.asyncio import Redis
 from sqlalchemy import and_, cast, func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.repository import revoke_all_for_user
 from app.config import Settings
 from app.db.models import (
     DAY_S,
@@ -52,10 +53,11 @@ from app.db.models import (
     Vehicle,
 )
 from app.deps import set_org
-from app.driver import codes
+from app.driver import actions, codes
 from app.errors import AppError
 from app.log import get_logger
 from app.plans.edits import recalculate
+from app.schemas import CompleteRouteIn, LatLng, LivePosition
 
 log = get_logger("app.driver.visitor")
 
@@ -81,9 +83,12 @@ def visitor_code(settings: Settings, org_id: uuid.UUID, stop_id: uuid.UUID) -> s
     return f"{int.from_bytes(mac[:8], 'big') % 10**codes.CODE_LENGTH:0{codes.CODE_LENGTH}d}"
 
 
+PHONE_PREFIX = "+9190009"
+
+
 def visitor_phone(n: int) -> str:
     """Invented, like every demo number: +91 90009 00001 and up (no other demo range)."""
-    return f"+9190009{n % 100_000:05d}"
+    return f"{PHONE_PREFIX}{n % 100_000:05d}"
 
 
 async def demo_org(s: AsyncSession) -> uuid.UUID | None:
@@ -321,3 +326,107 @@ async def is_visitor_plan(s: AsyncSession, org_id: uuid.UUID, route_id: uuid.UUI
         .where(Route.org_id == org_id, Route.id == route_id)
     )
     return kind == "visitor"
+
+
+# --------------------------------------------------------------------------- the simulator's round
+
+
+async def end_expired(
+    sessions: async_sessionmaker[AsyncSession], settings: Settings, now: datetime
+) -> int:
+    """End the sessions older than `driver_demo_session_s`: the route ends (open stops not
+    attempted, their orders cancelled), the visitor's tokens are revoked and the visitor and
+    their driver deactivated. Returns how many ended. Run by the demo simulator every round."""
+    cutoff = now - timedelta(seconds=settings.driver_demo_session_s)
+    async with sessions() as s, s.begin():
+        org_id = await demo_org(s)
+        if org_id is None:
+            return 0
+        await set_org(s, org_id)
+        rows = (
+            await s.execute(
+                select(User, Driver)
+                .join(Driver, and_(Driver.org_id == User.org_id, Driver.user_id == User.id))
+                .where(
+                    User.org_id == org_id,
+                    User.role == "driver",
+                    User.is_active,
+                    User.phone.like(f"{PHONE_PREFIX}%"),
+                    User.created_at < cutoff,
+                )
+            )
+        ).all()
+        for user, driver in rows:
+            routes = (
+                await s.scalars(
+                    select(Route)
+                    .join(Plan, and_(Plan.org_id == Route.org_id, Plan.id == Route.plan_id))
+                    .where(
+                        Route.org_id == org_id,
+                        Route.driver_id == driver.id,
+                        Plan.demo_kind == "visitor",
+                        Route.status != "completed",
+                    )
+                )
+            ).all()
+            for route in routes:
+                route.started_at = route.started_at or now  # never started: ends all the same
+                await s.flush()
+                await actions.complete_route(
+                    s, org_id=org_id, user_id=user.id, driver_id=driver.id, route_id=route.id,
+                    body=CompleteRouteIn(client_action_id=uuid.uuid4(), completed_at=now),
+                    now=now,
+                )  # fmt: skip
+            await revoke_all_for_user(s, user.id, now)
+            user.is_active = driver.is_active = False
+        if rows:
+            log.info("visitor sessions ended", count=len(rows))
+        return len(rows)
+
+
+async def van_positions(s: AsyncSession, now: datetime) -> tuple[uuid.UUID | None, list]:
+    """Where each visitor van on the road is, for Live Ops: no GPS is ever taken from a visitor,
+    so the van is at its last completed stop, or at the depot before the first (#146)."""
+    org_id = await demo_org(s)
+    if org_id is None:
+        return None, []
+    await set_org(s, org_id)
+    g, dg = cast(Address.location, Geometry), cast(Depot.location, Geometry)
+    routes = (
+        await s.execute(
+            select(Route, func.ST_Y(dg), func.ST_X(dg))
+            .join(Plan, and_(Plan.org_id == Route.org_id, Plan.id == Route.plan_id))
+            .join(Depot, and_(Depot.org_id == Plan.org_id, Depot.id == Plan.depot_id))
+            .where(
+                Route.org_id == org_id,
+                Plan.demo_kind == "visitor",
+                Route.status == "in_progress",
+            )
+        )
+    ).all()
+    out: list[LivePosition] = []
+    for route, d_lat, d_lng in routes:
+        last = (
+            await s.execute(
+                select(func.ST_Y(g), func.ST_X(g))
+                .select_from(RouteStop)
+                .join(Order, and_(Order.org_id == RouteStop.org_id, Order.id == RouteStop.order_id))
+                .join(Address, and_(Address.org_id == Order.org_id, Address.id == Order.address_id))
+                .where(
+                    RouteStop.org_id == org_id,
+                    RouteStop.route_id == route.id,
+                    RouteStop.status.in_(codes.DONE_STOP_STATUSES),
+                )
+                .order_by(RouteStop.completed_at.desc().nulls_last(), RouteStop.sequence.desc())
+                .limit(1)
+            )
+        ).first()
+        lat, lng = last if last is not None else (d_lat, d_lng)
+        out.append(
+            LivePosition(
+                driver_id=route.driver_id, route_id=route.id, vehicle_id=route.vehicle_id,
+                time=now, location=LatLng(lat=lat, lng=lng), accuracy_m=None, speed_mps=None,
+                heading_deg=None, battery_pct=None,
+            )
+        )  # fmt: skip
+    return org_id, out

@@ -304,11 +304,13 @@ async def complete_route(
     replay = await _replay(s, org_id, body.client_action_id, kind, route_id)
     if replay is not None:
         return replay
-    _, route = await _my_route_locked(s, org_id, driver_id, route_id)
+    plan, route = await _my_route_locked(s, org_id, driver_id, route_id)
     if route.started_at is None:
         raise AppError(
             "start the route before ending it", code="route_not_started", status_code=409
         )
+    # A visitor's invented orders (#146) are never replanned: cancelled, not carried over.
+    left_status = "cancelled" if plan.demo_kind == "visitor" else "carried_over"
 
     if route.status == "completed":
         completed_at = route.completed_at or now
@@ -332,7 +334,7 @@ async def complete_route(
                     )
                 ),
             )
-            .values(status="carried_over")
+            .values(status=left_status)
         )
         left = (
             await s.execute(
