@@ -247,7 +247,8 @@ Guidance for Claude Code when working in this repo.
     published plans by plan date; actual km from `gps_pings` legs (>= 50 m, <= 50 m/s, accuracy
     <= 100 m) compared with the planned km of the *tracked* routes; on time = arrived by window
     end + `late_grace_minutes`; km saved reuses the planner's `savings()` (per plan, so `null`
-    when filtering by driver or vehicle).
+    when filtering by driver or vehicle), like for like: only plans that served exactly the
+    baseline's stop count add km; plans that served more add `extraStops` instead.
   - **Driver app API (#15):** `app/api/v1/driver.py`, under `/v1/driver/` (driver role).
     `GET /v1/driver/today` follows the contract in Publish above and sends an ETag (the app
     sends `If-None-Match`; unchanged gives 304). Never put the customer's delivery code (#16)

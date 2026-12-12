@@ -122,9 +122,9 @@ def build(env: Env, people: People) -> Fixture:
     depot, other = db.depot(), db.depot()
     van1, van2, van3 = db.van(depot), db.van(depot), db.van(other)
 
-    # Day 1: 40 km planned vs a 50 km nearest-neighbour baseline that served 3 stops.
+    # Day 1: 40 km planned vs a 50 km nearest-neighbour baseline that served the same 7 stops.
     p1 = db.plan(depot, D1, total_distance_m=40_000, baseline_distance_m=50_000,
-                 baseline_served=3, baseline_vehicles=2)  # fmt: skip
+                 baseline_served=7, baseline_vehicles=2)  # fmt: skip
     r1 = db.route(p1, van1, ravi, 20_000)
     db.stop(r1, 1, "delivered", window=NINE_TO_TEN, arrived=at(D1, 9, 30), captured=at(D1, 9, 35))
     db.stop(r1, 2, "delivered", window=NINE_TO_TEN, captured=at(D1, 10, 4))  # in the 5 min grace
@@ -201,7 +201,8 @@ def test_totals_count_each_metric(env, data, ops) -> None:
     }  # fmt: skip
     # Day 1's plan only (day 2's has no baseline): 10 km saved, at the default ₹8/km.
     assert body["savings"] == {
-        "plans": 1, "baselineDistanceM": 50_000, "distanceM": 10_000, "rupeesPaise": 8_000
+        "plans": 1, "baselineDistanceM": 50_000, "distanceM": 10_000, "rupeesPaise": 8_000,
+        "extraPlans": 0, "extraStops": 0,
     }  # fmt: skip
     assert sorted(body["failureReasons"], key=lambda f: f["reason"]) == [
         {"reason": "customer_not_available", "count": 1},
@@ -209,12 +210,41 @@ def test_totals_count_each_metric(env, data, ops) -> None:
     ]
 
 
+def test_km_saved_is_like_for_like(env, people, ops) -> None:
+    """A plan that served more stops than the baseline drove more km for more work: it is
+    left out of the km and counted as extra stops instead (#139's tight windows made the demo
+    show -116%). One that served fewer counts nowhere."""
+    db = Rows(env, people.org_id)
+    ravi = driver_of(env, people)
+    depot = db.depot()
+    same = db.plan(depot, D1, total_distance_m=40_000, baseline_distance_m=50_000,
+                   baseline_served=2)  # fmt: skip
+    more = db.plan(depot, D1, total_distance_m=90_000, baseline_distance_m=30_000,
+                   baseline_served=1)  # fmt: skip
+    fewer = db.plan(depot, D1, total_distance_m=10_000, baseline_distance_m=60_000,
+                    baseline_served=3)  # fmt: skip
+    for plan in (same, more, fewer):
+        r = db.route(plan, db.van(depot), ravi, 1_000)
+        db.stop(r, 1, "delivered")
+        db.stop(r, 2, "delivered")
+    env.db.commit()
+
+    body = get(env, ops, depotId=depot).json()
+    assert body["savings"] == {
+        "plans": 1, "baselineDistanceM": 50_000, "distanceM": 10_000, "rupeesPaise": 8_000,
+        "extraPlans": 1, "extraStops": 1,
+    }  # fmt: skip
+    day = next(d for d in body["daily"] if d["date"] == str(D1))
+    assert (day["savings"]["extraPlans"], day["savings"]["extraStops"]) == (1, 1)
+
+
 def test_daily_covers_every_day_of_the_range(env, data, ops) -> None:
     days = {d["date"]: d for d in get(env, ops).json()["daily"]}
     assert list(days) == ["2026-11-09", "2026-11-10", "2026-11-11"]
     assert days["2026-11-09"]["routes"] == 0  # the plan before the range isn't in it
     assert days["2026-11-09"]["savings"] == {
-        "plans": 0, "baselineDistanceM": 0, "distanceM": 0, "rupeesPaise": 0
+        "plans": 0, "baselineDistanceM": 0, "distanceM": 0, "rupeesPaise": 0,
+        "extraPlans": 0, "extraStops": 0,
     }  # fmt: skip
     assert (days["2026-11-10"]["routes"], days["2026-11-10"]["plannedDistanceM"]) == (2, 40_000)
     assert days["2026-11-10"]["savings"]["distanceM"] == 10_000

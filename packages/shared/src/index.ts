@@ -1000,6 +1000,9 @@ export type AnalyticsSavings = {
   /** Baseline minus planned (negative if the baseline was shorter). */
   distanceM: number;
   rupeesPaise: Paise;
+  /** Plans that served more stops than the baseline: left out of the km, counted here. */
+  extraPlans: number;
+  extraStops: number;
 };
 
 export type AnalyticsDay = AnalyticsCounts & {

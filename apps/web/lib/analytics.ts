@@ -200,13 +200,16 @@ function countCells(c: AnalyticsCounts): (string | number | null)[] {
 
 /** One row per day of the range. */
 export function dailyCsv(a: Analytics): string {
-  const head = ["date", ...COUNT_HEADERS, "baseline_km", "km_saved", "km_saved_pct"];
+  const head = [
+    "date", ...COUNT_HEADERS, "baseline_km", "km_saved", "km_saved_pct", "extra_stops_served",
+  ];
   const rows = a.daily.map((d) => [
     d.date,
     ...countCells(d),
     d.savings ? d.savings.baselineDistanceM / 1000 : null,
     d.savings ? d.savings.distanceM / 1000 : null,
     d.savings ? pct(d.savings.distanceM, d.savings.baselineDistanceM) : null,
+    d.savings ? d.savings.extraStops : null,
   ]);
   return csv([head, ...rows]);
 }

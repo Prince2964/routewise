@@ -17,9 +17,11 @@ plan date, not when things happened, so a day's numbers stay with that day). Fil
   `late_grace_minutes`, the planner's own "grace" (#14). Early is on time. Stops without a window
   and failed stops don't count either way.
 - **Km saved:** the plan's total km vs the nearest-neighbour baseline on the same problem
-  (#13; the benchmark's baseline), per plan exactly as the planner shows it (`plans.savings`):
-  only plans that served at least as many stops as the baseline count. It is a plan-level
-  number, so it isn't given when filtering by driver or vehicle.
+  (#13; the benchmark's baseline), per plan as the planner works it out (`plans.savings`), but
+  like for like: only plans that served exactly as many stops as the baseline count towards
+  km. A plan that served more is counted in `extra_stops` instead (its km cover stops the
+  baseline left out, so comparing them would show a "loss"); one that served fewer counts
+  nowhere. It is a plan-level number, so it isn't given when filtering by driver or vehicle.
 
 No personal data: drivers are named, customers never appear.
 """
@@ -98,6 +100,8 @@ class Saved:
     baseline_distance_m: int = 0
     distance_m: int = 0
     rupees_paise: int = 0  # km saved x cost per km, plus vans saved x cost per van-day
+    extra_plans: int = 0  # plans that served more stops than the baseline (not in the km)
+    extra_stops: int = 0  # how many more, over those plans
 
 
 @dataclass
@@ -238,6 +242,11 @@ async def report(
             plan = await s.get(Plan, pid)
             got = savings(plan, served, vans, org.cost_per_km_paise, org.cost_per_vehicle_day_paise)
             if got is None:
+                continue
+            if got.extra_stops > 0:
+                for acc in (saved, daily_saved[day]):
+                    acc.extra_plans += 1
+                    acc.extra_stops += got.extra_stops
                 continue
             for acc in (saved, daily_saved[day]):
                 acc.plans += 1
