@@ -51,6 +51,7 @@ from app.db.models import (
     Route,
     RouteStop,
 )
+from app.driver import visitor
 from app.driver.actions import DONE_STOP_STATUSES
 from app.errors import AppError
 from app.plans import demo_access
@@ -910,6 +911,27 @@ async def end_route(sessions: async_sessionmaker[AsyncSession], trip: Trip, now:
         )  # fmt: skip
 
 
+async def visitor_round(
+    sessions: async_sessionmaker[AsyncSession],
+    publish: Callable[[uuid.UUID, LivePosition], Awaitable[object]],
+    settings: Settings,
+    now: datetime,
+    report: Callable[[str], None],
+) -> None:
+    """Try the driver app (#146): end visitor sessions past their time, and put each visitor
+    van on the road on Live Ops (at its last stop: visitors never send GPS). Never stops the
+    vans."""
+    try:
+        if ended := await visitor.end_expired(sessions, settings, now):
+            report(f"visitors: {ended} session(s) ended")
+        async with sessions() as s, s.begin():
+            org_id, positions = await visitor.van_positions(s, now)
+        for pos in positions:
+            await publish(org_id, pos)  # type: ignore[arg-type]
+    except Exception as e:  # noqa: BLE001
+        report(f"visitors: {type(e).__name__}: {str(e)[:200]}")
+
+
 async def run_demo(
     sessions: async_sessionmaker[AsyncSession],
     publish: Callable[[uuid.UUID, LivePosition], Awaitable[object]],
@@ -958,6 +980,8 @@ async def run_demo(
     n = 0
     while rounds is None or n < rounds:
         n += 1
+        if settings.driver_demo_enabled:
+            await visitor_round(sessions, publish, settings, now(), report)
         for rid in [rid for rid, t in busy.items() if t.done()]:
             del busy[rid]
         free = None if routes is None else routes - len(busy)

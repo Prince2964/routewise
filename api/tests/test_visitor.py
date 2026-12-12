@@ -1,6 +1,7 @@
 """Visitor sessions, "Try the driver app" (#146): demo only, capped, invented customers whose
 codes the app shows, cash to collect, no GPS stored, and kept out of the demo's operations."""
 
+import asyncio
 import io
 import re
 import uuid
@@ -9,8 +10,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import cli, demo
+from app import cli, demo, simulate
 from app.config import SettingsError, load_settings
+from app.deps import create_resources
 from app.driver import visitor
 from tests.apienv import Env, error_code
 from tests.test_config import PROD_DB, PROD_OWNER_DB, PROD_SECRET
@@ -218,3 +220,61 @@ def test_visitor_routes_stay_out_of_the_demos_operations(make_env, seeded) -> No
         f"/v1/plans/{plans[0][0]}", headers={"Authorization": f"Bearer {admin}"}
     ).json()
     assert dispatcher["demoKind"] == "visitor"
+
+
+def visitor_round(env: Env, now: datetime) -> tuple[list, list[str]]:
+    """The simulator's visitor round (#146), as the API role."""
+    published: list = []
+    lines: list[str] = []
+
+    async def go() -> None:
+        resources = create_resources(env.settings)
+
+        async def publish(org_id, pos) -> None:
+            published.append(pos)
+
+        try:
+            await simulate.visitor_round(resources.sessions, publish, env.settings, now,
+                                         lines.append)  # fmt: skip
+        finally:
+            await resources.aclose()
+
+    asyncio.run(go())
+    return published, lines
+
+
+def test_the_van_is_at_its_last_stop_and_the_session_ends_on_time(make_env, seeded) -> None:
+    env = visitor_env(make_env)
+    tokens = env.client.post(URL).json()
+    access = tokens["accessToken"]
+    route = today(env, access)
+    now = datetime.now(UTC)
+    assert visitor_round(env, now)[0] == []  # not on the road yet: not on the map
+
+    post(env, access, f"/v1/driver/routes/{route['id']}/start",
+         {"clientActionId": str(uuid.uuid4()), "startedAt": now.isoformat()})  # fmt: skip
+    (van,), _ = visitor_round(env, now)
+    depot = route["depot"]["location"]
+    assert (van.location.lat, van.location.lng) == pytest.approx((depot["lat"], depot["lng"]))
+    first = route["stops"][0]
+    res = post(env, access, f"/v1/driver/stops/{first['id']}/complete", {
+        "clientActionId": str(uuid.uuid4()), "outcome": "failed",
+        "failureReason": "customer_not_available", "capturedAt": now.isoformat(),
+    })  # fmt: skip
+    assert res.status_code == 200, res.text
+    (van,), _ = visitor_round(env, now)
+    at = first["location"]
+    assert (van.location.lat, van.location.lng) == pytest.approx((at["lat"], at["lng"]))
+
+    later = now + timedelta(seconds=env.settings.driver_demo_session_s + 60)
+    published, lines = visitor_round(env, later)
+    assert published == [] and any("session(s) ended" in line for line in lines), lines
+    status, open_orders = env.db.execute(
+        "SELECT r.status, (SELECT count(*) FROM route_stops s JOIN orders o ON o.id = s.order_id "
+        "WHERE s.route_id = r.id AND o.status NOT IN ('cancelled', 'failed')) "
+        "FROM routes r WHERE r.id = %s",
+        (route["id"],),
+    ).fetchone()
+    env.db.commit()
+    assert (status, open_orders) == ("completed", 0)  # cancelled, never "needs replanning"
+    assert env.refresh(tokens["refreshToken"]).status_code == 401
