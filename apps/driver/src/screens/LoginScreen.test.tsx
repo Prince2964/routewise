@@ -24,7 +24,7 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
     headers: { "Content-Type": "application/json", ...headers },
   });
 
-type Handler = (path: string, body: Record<string, string>) => Response;
+type Handler = (path: string, body: Record<string, string>, method: string) => Response;
 
 function memoryStore(): TokenStore & { current: Session | null } {
   const s = {
@@ -56,8 +56,10 @@ async function renderLogin(handler: Handler = defaultHandler) {
   const fetchImpl = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = String(url).replace("http://api.test", "");
     const body = init?.body ? JSON.parse(String(init.body)) : {};
-    calls.push({ path, body });
-    return handler(path, body);
+    const method = init?.method ?? "GET";
+    // Asking whether "Try the driver app" is offered (#146) happens on every render of the screen.
+    if (!(path === "/v1/auth/demo-driver" && method === "GET")) calls.push({ path, body });
+    return handler(path, body, method);
   }) as unknown as typeof fetch;
   const tokens = memoryStore();
   await render(
@@ -206,4 +208,45 @@ test("a phone set to Hindi starts in Hindi; anything else starts in English", ()
   expect(deviceLanguage()).toBe("en");
   getLocales.mockReturnValueOnce([]);
   expect(deviceLanguage()).toBe("en");
+});
+
+// --------------------------------------------------------------------------- Try the driver app (#146)
+
+const demoHandler =
+  (start: () => Response): Handler =>
+  (path, body, method) => {
+    if (path === "/v1/auth/demo-driver")
+      return method === "GET" ? json(200, { available: true }) : start();
+    return defaultHandler(path, body, method);
+  };
+
+test("the demo card shows only when the API offers it", async () => {
+  await renderLogin();
+  expect(screen.queryByTestId("demo-card")).toBeNull();
+});
+
+test("Try the driver app signs in as a visitor", async () => {
+  const { calls, tokens } = await renderLogin(demoHandler(() => json(200, AUTH)));
+  await screen.findByTestId("demo-card");
+  await fireEvent.press(screen.getByTestId("try-demo"));
+  await waitFor(() => expect(screen.getByTestId("auth-status")).toHaveTextContent("signedIn"));
+  expect(calls).toEqual([{ path: "/v1/auth/demo-driver", body: {} }]);
+  expect(tokens.current?.accessToken).toBe("access-1");
+});
+
+test("a busy demo says to try again later", async () => {
+  await renderLogin(
+    demoHandler(() =>
+      json(
+        429,
+        { error: { code: "demo_busy", message: "busy", requestId: null } },
+        { "Retry-After": "300" },
+      ),
+    ),
+  );
+  await fireEvent.press(await screen.findByTestId("try-demo"));
+  expect(await screen.findByTestId("login-error")).toHaveTextContent(
+    "Lots of people are trying the app right now. Try again in a few minutes.",
+  );
+  expect(screen.getByTestId("auth-status")).toHaveTextContent("signedOut");
 });

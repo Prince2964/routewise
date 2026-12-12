@@ -186,6 +186,12 @@ export function StopScreen({
           <Field label={t("stop.address")} value={[stop.address, stop.pincode].filter(Boolean).join(", ")} />
         ) : null}
         {stop.landmark ? <Field label={t("stop.landmark")} value={stop.landmark} /> : null}
+        {stop.demoCode ? (
+          <Field
+            label={t("stop.demoCode")}
+            value={t("stop.demoCodeValue", { code: stop.demoCode })}
+          />
+        ) : null}
         {window ? <Field label={t("stop.window")} value={window} /> : null}
         {stop.plannedArrivalS !== null ? (
           <Field label={t("stop.eta")} value={formatClock(t, stop.plannedArrivalS)} />

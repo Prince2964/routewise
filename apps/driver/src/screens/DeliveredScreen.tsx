@@ -105,7 +105,9 @@ export function DeliveredScreen({
   // Only customers with a phone can get a code, and only ask when one was sent (the server says
   // so; a saved route from an older app version doesn't, so assume it was).
   const hasPhone = Boolean(stop.customerPhone);
-  const hasCode = hasPhone && (stop.codeSent !== false || sentHere);
+  // A visitor's demo route (#146): invented customers with no phone, and the code is shown.
+  const demoCode = stop.demoCode ?? null;
+  const hasCode = (hasPhone && (stop.codeSent !== false || sentHere)) || demoCode !== null;
 
   /**
    * The code to save with the delivery, or "stop" when the driver must fix it first. With
@@ -204,7 +206,8 @@ export function DeliveredScreen({
     <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title} accessibilityRole="header">{t("delivered.title")}</Text>
       <Text style={styles.meta}>
-        {t("today.stopOf", { n: stop.sequence, total: route.stops.length })} · {stop.customerName ?? stop.externalRef}
+        {t("today.stopOf", { n: stop.sequence, total: route.stops.length })} ·{" "}
+        {stop.customerName ?? stop.externalRef}
       </Text>
 
       <Text style={styles.label}>{t("delivered.photoLabel")}</Text>
@@ -286,7 +289,16 @@ export function DeliveredScreen({
             </Text>
           ) : (
             <>
-              <Text style={styles.meta}>{t("delivered.codeHint")}</Text>
+              {demoCode ? (
+                <View style={styles.demoCode} testID="demo-code">
+                  <Text style={styles.demoCodeValue}>
+                    {t("delivered.demoCode", { code: demoCode })}
+                  </Text>
+                  <Text style={styles.meta}>{t("delivered.demoCodeHint")}</Text>
+                </View>
+              ) : (
+                <Text style={styles.meta}>{t("delivered.codeHint")}</Text>
+              )}
               <TextInput
                 testID="code-input"
                 accessibilityLabel={t("delivered.codeLabel")}
@@ -318,7 +330,7 @@ export function DeliveredScreen({
             </Text>
           ) : null}
           <View style={styles.codeActions}>
-            {codeState === "open" ? (
+            {codeState === "open" && hasPhone ? (
               <Pressable
                 testID="resend-code"
                 accessibilityRole="button"
@@ -423,6 +435,13 @@ const styles = StyleSheet.create({
   },
   warning: { fontSize: 15, color: colors.text },
   ok: { fontSize: 15, fontWeight: "600", color: colors.success },
+  demoCode: {
+    gap: 2,
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: colors.warningBg,
+  },
+  demoCodeValue: { fontSize: 18, fontWeight: "700", color: colors.text },
   codeCard: {
     gap: 6,
     padding: 14,

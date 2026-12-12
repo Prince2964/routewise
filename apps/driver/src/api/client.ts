@@ -9,7 +9,13 @@
  * - Errors are `ApiRequestError` with the API's stable `code` (or "network"), which the screens
  *   translate. The server's English `message` is never shown.
  */
-import type { ApiError, ApiErrorDetail, AuthResponse, OtpRequestResponse } from "@routewise/shared";
+import type {
+  ApiError,
+  ApiErrorDetail,
+  AuthResponse,
+  DemoDriverAvailability,
+  OtpRequestResponse,
+} from "@routewise/shared";
 
 import { sessionOf, type Session, type TokenStore } from "../auth/tokens";
 
@@ -40,7 +46,12 @@ export type ClientOptions = {
   timeoutMs?: number;
 };
 
-type Init = { method?: string; body?: unknown; headers?: Record<string, string>; auth?: boolean };
+type Init = {
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
 
 export function createApiClient(opts: ClientOptions) {
   const doFetch = opts.fetch ?? fetch;
@@ -167,6 +178,26 @@ export function createApiClient(opts: ClientOptions) {
       const res = await parse<AuthResponse>(
         await send("/v1/auth/otp/verify", { method: "POST", body: { phone, code } }),
       );
+      const session = sessionOf(res);
+      await opts.tokens.save(session);
+      return session;
+    },
+
+    /** Whether this API offers "Try the driver app" (#146: the public demo only). */
+    async demoDriverAvailable(): Promise<boolean> {
+      try {
+        const res = await parse<DemoDriverAvailability>(
+          await send("/v1/auth/demo-driver", { method: "GET" }),
+        );
+        return res.available === true;
+      } catch {
+        return false; // offline or an older API: just don't offer it
+      }
+    },
+
+    /** Start a visitor's demo route and sign in as its driver (#146). */
+    async startDemoDriver(): Promise<Session> {
+      const res = await parse<AuthResponse>(await send("/v1/auth/demo-driver", { method: "POST" }));
       const session = sessionOf(res);
       await opts.tokens.save(session);
       return session;

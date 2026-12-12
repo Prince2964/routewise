@@ -80,7 +80,16 @@ export type Deps = {
   };
 };
 
-const DEVICE_PHOTOS = { upload: uploadPhoto, exists: photoExists, remove: deletePhoto };
+const DEVICE_PHOTOS = {
+  upload: uploadPhoto,
+  exists: photoExists,
+  remove: deletePhoto,
+};
+
+/** Where the phone is, for an action, except on a demo org's route (#146: no real GPS). */
+function whereFor(r: DriverRoute, locate: () => Promise<{ lat: number; lng: number } | null>) {
+  return r.demo ? Promise.resolve(null) : locate();
+}
 
 /** How the server's answer maps onto what the outbox does next. */
 export function classify(e: unknown): SendResult {
@@ -179,7 +188,9 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
   // A fresh answer that shows a sent action: stop overlaying it.
   const route = today.data?.route ?? null;
   useEffect(() => {
-    setConfirmed((c) => (c.some((x) => reflected(route, x)) ? c.filter((x) => !reflected(route, x)) : c));
+    setConfirmed((c) =>
+      c.some((x) => reflected(route, x)) ? c.filter((x) => !reflected(route, x)) : c,
+    );
   }, [route]);
 
   const startRoute = useCallback(
@@ -187,10 +198,21 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
       const { uuid = Crypto.randomUUID, locate = currentLocation, askLocation = askForLocation, now = () => new Date() } =
         ref.current.deps;
       const tapped = now().toISOString();
-      await askLocation(); // the one place we ask: starting the day
+      if (!r.demo) await askLocation(); // the one place we ask: starting the day (never on a demo)
       const id = uuid();
-      const body: StartRouteRequest = { clientActionId: id, startedAt: tapped, location: await locate() };
-      await outbox.enqueue({ id, userId, kind: "start_route", routeId: r.id, stopId: null, body });
+      const body: StartRouteRequest = {
+        clientActionId: id,
+        startedAt: tapped,
+        location: await whereFor(r, locate),
+      };
+      await outbox.enqueue({
+        id,
+        userId,
+        kind: "start_route",
+        routeId: r.id,
+        stopId: null,
+        body,
+      });
     },
     [outbox, userId],
   );
@@ -206,7 +228,7 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
         failureReason: reason,
         note: note?.trim() || null,
         capturedAt,
-        location: await locate(),
+        location: await whereFor(r, locate),
       };
       await outbox.enqueue({ id, userId, kind: "complete_stop", routeId: r.id, stopId: stop.id, body });
     },
@@ -230,8 +252,22 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
         codCollectedPaise: stop.codAmountPaise > 0 ? codCollectedPaise : null,
         customerCode,
         capturedAt,
-        location: await locate(),
+        location: await whereFor(r, locate),
       };
+      if (r.visitor) {
+        // #146: a visitor's photo never leaves the phone (the server records the demo's sample
+        // photo); it isn't needed after this.
+        await outbox.enqueue({
+          id,
+          userId,
+          kind: "complete_stop",
+          routeId: r.id,
+          stopId: stop.id,
+          body,
+        });
+        (ref.current.deps.photos ?? DEVICE_PHOTOS).remove(photoUri);
+        return;
+      }
       await outbox.enqueue({
         id, userId, kind: "complete_stop", routeId: r.id, stopId: stop.id, body,
         photo: { uri: photoUri, key: null },
@@ -245,8 +281,19 @@ export function OutboxProvider({ children, deps = {} }: { children: ReactNode; d
       const { uuid = Crypto.randomUUID, locate = currentLocation, now = () => new Date() } = ref.current.deps;
       const completedAt = now().toISOString();
       const id = uuid();
-      const body: CompleteRouteRequest = { clientActionId: id, completedAt, location: await locate() };
-      await outbox.enqueue({ id, userId, kind: "complete_route", routeId: r.id, stopId: null, body });
+      const body: CompleteRouteRequest = {
+        clientActionId: id,
+        completedAt,
+        location: await whereFor(r, locate),
+      };
+      await outbox.enqueue({
+        id,
+        userId,
+        kind: "complete_route",
+        routeId: r.id,
+        stopId: null,
+        body,
+      });
     },
     [outbox, userId],
   );
