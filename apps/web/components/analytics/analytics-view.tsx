@@ -81,7 +81,7 @@ export function AnalyticsView({ data, exportBase }: { data: Analytics; exportBas
   const weeks = weeklySavings(data.daily);
   const maxWeek = Math.max(1, ...weeks.map((w) => w.savedM));
   const savedPct = data.savings
-    ? data.savings.baselineDistanceM > 0
+    ? data.savings.plans > 0 && data.savings.baselineDistanceM > 0
       ? (100 * data.savings.distanceM) / data.savings.baselineDistanceM
       : null
     : null;
@@ -125,9 +125,22 @@ export function AnalyticsView({ data, exportBase }: { data: Analytics; exportBas
           sub={
             data.savings ? (
               <>
-                <span className="font-medium text-foreground">{km(data.savings.distanceM)} km</span> vs
-                nearest-neighbour
-                {data.savings.rupeesPaise > 0 ? ` · ${formatRupees(data.savings.rupeesPaise)}` : null}
+                {data.savings.plans > 0 ? (
+                  <>
+                    <span className="font-medium text-foreground">{km(data.savings.distanceM)} km</span>{" "}
+                    vs nearest-neighbour
+                    {data.savings.rupeesPaise > 0 ? ` · ${formatRupees(data.savings.rupeesPaise)}` : null}
+                  </>
+                ) : data.savings.extraStops === 0 ? (
+                  "no plans to compare yet"
+                ) : null}
+                {data.savings.extraStops > 0 ? (
+                  <>
+                    {data.savings.plans > 0 ? " · " : null}
+                    <span className="font-medium text-foreground">+{data.savings.extraStops}</span>{" "}
+                    {data.savings.extraStops === 1 ? "stop" : "stops"} nearest-neighbour couldn&apos;t fit
+                  </>
+                ) : null}
               </>
             ) : (
               "per plan: clear the driver and vehicle filters"
@@ -234,6 +247,13 @@ export function AnalyticsView({ data, exportBase }: { data: Analytics; exportBas
                 <span className="text-muted-foreground">Total ({plural(data.savings.plans, "plan")})</span>
                 <span className="font-semibold tabular-nums">{km(data.savings.distanceM)} km</span>
               </p>
+              {data.savings.extraPlans > 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Not in the km: {plural(data.savings.extraPlans, "plan")} that served{" "}
+                  {plural(data.savings.extraStops, "more stop")} than nearest-neighbour could fit, so
+                  their km aren&apos;t comparable.
+                </p>
+              ) : null}
             </Card>
           ) : null}
           <Card title="Why deliveries failed" subtitle={plural(t.failed, "failed stop")}>

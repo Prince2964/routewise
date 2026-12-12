@@ -47,13 +47,14 @@ export function analyticsApi(method, url, role) {
     const day = add(routeA, routeB);
     totals = add(totals, day);
     const savings = filtered ? null
-      : { plans: works ? 1 : 0, baselineDistanceM: works ? 60_000 : 0, distanceM: works ? 20_000 : 0, rupeesPaise: works ? 16_000 : 0 };
+      : { plans: works ? 1 : 0, baselineDistanceM: works ? 60_000 : 0, distanceM: works ? 20_000 : 0, rupeesPaise: works ? 16_000 : 0, extraPlans: 0, extraStops: 0 };
     daily.push({ ...day, date: d, savings });
   }
   const savings = filtered ? null : daily.reduce(
     (s, d) => ({ plans: s.plans + d.savings.plans, baselineDistanceM: s.baselineDistanceM + d.savings.baselineDistanceM,
-      distanceM: s.distanceM + d.savings.distanceM, rupeesPaise: s.rupeesPaise + d.savings.rupeesPaise }),
-    { plans: 0, baselineDistanceM: 0, distanceM: 0, rupeesPaise: 0 },
+      distanceM: s.distanceM + d.savings.distanceM, rupeesPaise: s.rupeesPaise + d.savings.rupeesPaise,
+      extraPlans: s.extraPlans + d.savings.extraPlans, extraStops: s.extraStops + d.savings.extraStops }),
+    { plans: 0, baselineDistanceM: 0, distanceM: 0, rupeesPaise: 0, extraPlans: 0, extraStops: 0 },
   );
   return [200, {
     start, end, timezone: "Asia/Kolkata", totals, savings, daily,

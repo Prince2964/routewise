@@ -1081,12 +1081,15 @@ class AnalyticsCounts(ApiModel):
 
 
 class AnalyticsSavings(ApiModel):
-    """Km saved vs the nearest-neighbour baseline, over the plans that count (#13)."""
+    """Km saved vs the nearest-neighbour baseline, over the plans that served exactly the
+    baseline's number of stops (#13); plans that served more are counted in extra_*."""
 
     plans: int
     baseline_distance_m: int
     distance_m: int  # baseline minus planned (negative if the baseline was shorter)
     rupees_paise: int
+    extra_plans: int  # plans that served more stops than the baseline (not in the km)
+    extra_stops: int
 
 
 class AnalyticsDay(AnalyticsCounts):

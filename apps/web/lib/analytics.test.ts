@@ -42,13 +42,13 @@ function day(date: string, over: Partial<AnalyticsDay> = {}): AnalyticsDay {
   return {
     ...ZERO,
     date,
-    savings: { plans: 0, baselineDistanceM: 0, distanceM: 0, rupeesPaise: 0 },
+    savings: { plans: 0, baselineDistanceM: 0, distanceM: 0, rupeesPaise: 0, extraPlans: 0, extraStops: 0 },
     ...over,
   };
 }
 
 function saved(distanceM: number, baselineDistanceM: number) {
-  return { plans: 1, baselineDistanceM, distanceM, rupeesPaise: 0 };
+  return { plans: 1, baselineDistanceM, distanceM, rupeesPaise: 0, extraPlans: 0, extraStops: 0 };
 }
 
 describe("ranges and dates", () => {
@@ -216,8 +216,9 @@ describe("CSV export", () => {
       "baseline_km",
       "km_saved",
       "km_saved_pct",
+      "extra_stops_served",
     ]);
-    expect(row).toBe("2026-11-01,1,20.5,1,20.5,21,2.4,3,2,1,0,2,1,50,25.5,5,19.6");
+    expect(row).toBe("2026-11-01,1,20.5,1,20.5,21,2.4,3,2,1,0,2,1,50,25.5,5,19.6,0");
     expect(end).toBe("");
   });
 
