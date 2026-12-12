@@ -16,6 +16,8 @@ export function errorText(t: TFunction, err: unknown): string {
       return err.retryAfterS
         ? t("errors.too_many_requests", { seconds: err.retryAfterS })
         : t("errors.too_many_requests_later");
+    case "demo_busy":
+      return t("errors.demo_busy");
     case "validation_error":
       return t("errors.phoneInvalid");
     default:

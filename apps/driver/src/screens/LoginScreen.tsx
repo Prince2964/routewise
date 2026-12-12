@@ -5,7 +5,7 @@
  * The API answers a code request the same way whether or not the number is a driver's, so a
  * wrong number only shows up as a wrong code.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -33,7 +33,7 @@ const CODE_RE = new RegExp(`^\\d{${CODE_LENGTH}}$`);
 
 export function LoginScreen() {
   const { t } = useTranslation();
-  const { requestOtp, verifyOtp, state } = useAuth();
+  const { requestOtp, verifyOtp, demoDriverAvailable, startDemoDriver, state } = useAuth();
 
   const [phoneInput, setPhoneInput] = useState("");
   const [phone, setPhone] = useState<string | null>(null); // E.164, once a code was sent
@@ -45,6 +45,28 @@ export function LoginScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [resendAt, setResendAt] = useState<number | null>(null);
   const resendIn = useCountdown(resendAt);
+  // "Try the driver app" (#146): only when the API offers it (the public demo).
+  const [demoOffered, setDemoOffered] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void demoDriverAvailable().then((ok) => live && setDemoOffered(ok));
+    return () => {
+      live = false;
+    };
+  }, [demoDriverAvailable]);
+
+  async function tryDemo() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await startDemoDriver();
+      // On success this screen unmounts (the layout switches to the app); leave `busy` on.
+    } catch (e) {
+      setError(errorText(t, e));
+      setBusy(false);
+    }
+  }
 
   async function sendCode(to: string, resend = false) {
     setBusy(true);
@@ -118,38 +140,54 @@ export function LoginScreen() {
           <Text style={styles.brand}>{t("app.title")}</Text>
 
           {phone === null ? (
-            <View style={styles.card}>
-              <Text style={styles.title} accessibilityRole="header">
-                {t("login.title")}
-              </Text>
-              <Text style={styles.label}>{t("login.phoneLabel")}</Text>
-              <View style={styles.phoneRow}>
-                <Text style={styles.prefix}>+91</Text>
-                <TextInput
-                  testID="phone-input"
-                  accessibilityLabel={t("login.phoneLabel")}
-                  style={[styles.input, styles.flex]}
-                  value={phoneInput}
-                  onChangeText={setPhoneInput}
-                  placeholder={t("login.phonePlaceholder")}
-                  keyboardType="phone-pad"
-                  autoComplete="tel"
-                  textContentType="telephoneNumber"
-                  maxLength={16}
-                  returnKeyType="send"
-                  onSubmitEditing={submitPhone}
-                  editable={!busy}
+            <>
+              <View style={styles.card}>
+                <Text style={styles.title} accessibilityRole="header">
+                  {t("login.title")}
+                </Text>
+                <Text style={styles.label}>{t("login.phoneLabel")}</Text>
+                <View style={styles.phoneRow}>
+                  <Text style={styles.prefix}>+91</Text>
+                  <TextInput
+                    testID="phone-input"
+                    accessibilityLabel={t("login.phoneLabel")}
+                    style={[styles.input, styles.flex]}
+                    value={phoneInput}
+                    onChangeText={setPhoneInput}
+                    placeholder={t("login.phonePlaceholder")}
+                    keyboardType="phone-pad"
+                    autoComplete="tel"
+                    textContentType="telephoneNumber"
+                    maxLength={16}
+                    returnKeyType="send"
+                    onSubmitEditing={submitPhone}
+                    editable={!busy}
+                  />
+                </View>
+                <Text style={styles.hint}>{t("login.phoneHint")}</Text>
+                <Messages error={error} notice={notice} />
+                <PrimaryButton
+                  testID="send-code"
+                  label={t("login.sendCode")}
+                  busy={busy}
+                  onPress={submitPhone}
                 />
               </View>
-              <Text style={styles.hint}>{t("login.phoneHint")}</Text>
-              <Messages error={error} notice={notice} />
-              <PrimaryButton
-                testID="send-code"
-                label={t("login.sendCode")}
-                busy={busy}
-                onPress={submitPhone}
-              />
-            </View>
+              {demoOffered ? (
+                <View style={styles.card} testID="demo-card">
+                  <Text style={styles.title} accessibilityRole="header">
+                    {t("login.demoTitle")}
+                  </Text>
+                  <Text style={styles.hint}>{t("login.demoHint")}</Text>
+                  <PrimaryButton
+                    testID="try-demo"
+                    label={t("login.tryDemo")}
+                    busy={busy}
+                    onPress={() => void tryDemo()}
+                  />
+                </View>
+              ) : null}
+            </>
           ) : (
             <View style={styles.card}>
               <Text style={styles.title} accessibilityRole="header">

@@ -84,6 +84,7 @@ export function TodayScreen({
       }
       ListHeaderComponent={
         <View style={styles.header}>
+          {route?.visitor ? <DemoStrip /> : null}
           <DevApiBanner />
           <Withdrawn />
           <LocationOff />
@@ -278,7 +279,9 @@ function Summary({
           ? t("today.vehicle", { registration: route.vehicle.registrationNumber })
           : t("today.title")}
       </Text>
-      {route.vehicle.vehicleType ? <Text style={styles.meta}>{route.vehicle.vehicleType}</Text> : null}
+      {route.vehicle.vehicleType ? (
+        <Text style={styles.meta}>{route.vehicle.vehicleType}</Text>
+      ) : null}
       <Text style={styles.meta}>
         {[
           t("today.depot", { depot: route.depot.name }),
@@ -384,7 +387,11 @@ function StopRow({
             {stop.address}
           </Text>
         ) : null}
-        {stop.landmark ? <Text style={styles.landmark} numberOfLines={1}>{stop.landmark}</Text> : null}
+        {stop.landmark ? (
+          <Text style={styles.landmark} numberOfLines={1}>
+            {stop.landmark}
+          </Text>
+        ) : null}
         <View style={styles.rowMeta}>
           {stop.plannedArrivalS !== null ? (
             <Text style={styles.eta}>{t("today.eta", { time: formatClock(t, stop.plannedArrivalS) })}</Text>
@@ -494,7 +501,23 @@ function Account() {
   );
 }
 
+/** A visitor's demo route (#146): say plainly that nothing here is real. */
+function DemoStrip() {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.demoStrip} testID="demo-strip" accessibilityRole="summary">
+      <Text style={styles.demoStripText}>{t("today.demoStrip")}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  demoStrip: {
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: colors.warningBg,
+  },
+  demoStripText: { fontSize: 15, color: colors.text },
   page: { flex: 1, backgroundColor: colors.page },
   content: { padding: 16, paddingBottom: 32 },
   header: { gap: 12, marginBottom: 12 },

@@ -65,3 +65,14 @@ test("a stop no longer on the route (withdrawn) says so and goes back", async ()
   await fireEvent.press(screen.getByText("Back to the route"));
   expect(onBack).toHaveBeenCalled();
 });
+
+test("a visitor's demo stop (#146) shows its code, labelled as a demo; a real stop never does", async () => {
+  const r = route({ demo: true, visitor: true });
+  r.stops[0] = stop(1, { customerPhone: null, demoCode: "4242" });
+  await renderWithToday(<StopScreen stopId="stop-1" onBack={jest.fn()} />, [today(r)]);
+  expect(screen.getByText("4242 (in real use only the customer has this)")).toBeTruthy();
+  await screen.unmount();
+
+  await renderWithToday(<StopScreen stopId="stop-1" onBack={jest.fn()} />, [today(route())]);
+  expect(screen.queryByText("Demo code")).toBeNull();
+});

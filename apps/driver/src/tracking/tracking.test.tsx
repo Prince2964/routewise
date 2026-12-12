@@ -25,7 +25,12 @@ afterEach(() => {
 
 function phoneTracker() {
   type Fake = { started: boolean; fail: Error | null } & Record<string, unknown>;
-  const location: Fake & { intervals?: number[]; start: jest.Mock; stop: jest.Mock; isStarted: jest.Mock } = {
+  const location: Fake & {
+    intervals?: number[];
+    start: jest.Mock;
+    stop: jest.Mock;
+    isStarted: jest.Mock;
+  } = {
     started: false,
     fail: null as Error | null,
     start: jest.fn(async () => {
@@ -147,4 +152,23 @@ test("a build without the location modules: the route still starts, and the driv
   expect(screen.queryByTestId("location-off")).toBeNull(); // Settings can't fix this
   expect(screen.queryByTestId("location-settings")).toBeNull();
   expect(pings(server)).toHaveLength(0);
+});
+
+test("a demo route (#146) never shares location, nor asks for it, and says it's a demo", async () => {
+  const server = fakeServer(route({ demo: true, visitor: true }));
+  const phone = phoneTracker();
+  const { askLocation } = await renderOnPhone(<TodayScreen onOpenStop={jest.fn()} />, server, {
+    tracker: phone.tracker,
+  });
+  expect(screen.getByTestId("demo-strip")).toHaveTextContent(
+    /^Demo route: the customers are invented/,
+  );
+  await fireEvent.press(screen.getByTestId("start-route"));
+  await settle(SEND_EVERY_MS);
+  expect(server.state.route.status).toBe("in_progress");
+  expect(phone.location.start).not.toHaveBeenCalled();
+  expect(askLocation).not.toHaveBeenCalled();
+  const start = server.state.calls.find((c) => c.path === "/v1/driver/routes/route-1/start");
+  expect(start?.body).toMatchObject({ location: null });
+  expect(pings(server)).toEqual([]);
 });

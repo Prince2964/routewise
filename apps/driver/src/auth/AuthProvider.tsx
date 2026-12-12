@@ -19,6 +19,9 @@ export type Auth = {
   api: ApiClient;
   requestOtp(phone: string): Promise<OtpRequestResponse>;
   verifyOtp(phone: string, code: string): Promise<void>;
+  /** "Try the driver app" (#146): offered only by the public demo's API. */
+  demoDriverAvailable(): Promise<boolean>;
+  startDemoDriver(): Promise<void>;
   logout(): Promise<void>;
 };
 
@@ -83,6 +86,11 @@ export function AuthProvider({
       requestOtp: (phone) => api.requestOtp(phone),
       async verifyOtp(phone, code) {
         const session = await api.verifyOtp(phone, code);
+        setState({ status: "signedIn", session });
+      },
+      demoDriverAvailable: () => api.demoDriverAvailable(),
+      async startDemoDriver() {
+        const session = await api.startDemoDriver();
         setState({ status: "signedIn", session });
       },
       async logout() {

@@ -41,7 +41,10 @@ function camera(server: ReturnType<typeof fakeServer>, results: CaptureResult["k
 async function openDelivered(
   server: ReturnType<typeof fakeServer>,
   stopId: string,
-  opts: { phone?: ReturnType<typeof newPhone>; capture?: ReturnType<typeof camera> } = {},
+  opts: {
+    phone?: ReturnType<typeof newPhone>;
+    capture?: ReturnType<typeof camera>;
+  } = {},
 ) {
   const onDone = jest.fn();
   const capture = opts.capture ?? camera(server);
@@ -358,4 +361,44 @@ test("the stop screen offers Delivered once the route has started", async () => 
   const planned = fakeServer(route({}, 3));
   await renderOnPhone(<StopScreen stopId="stop-2" onBack={jest.fn()} onFail={jest.fn()} onDeliver={onDeliver} />, planned);
   expect(screen.getByTestId("delivered")).toBeDisabled();
+});
+
+test("a visitor's demo route (#146): the code is shown, the photo stays on the phone, no location", async () => {
+  const server = fakeServer(
+    route(
+      {
+        status: "in_progress",
+        startedAt: "2026-11-22T03:00:00Z",
+        demo: true,
+        visitor: true,
+      },
+      3,
+    ),
+  );
+  for (const s of server.state.route.stops)
+    Object.assign(s, { customerPhone: null, demoCode: "4242" });
+  const { onDone } = await openDelivered(server, "stop-1");
+  expect(screen.getByTestId("demo-code")).toHaveTextContent(/^Demo code: 4242/);
+  expect(screen.getByTestId("demo-code")).toHaveTextContent(
+    /In real use only the customer has this/,
+  );
+  expect(screen.queryByTestId("resend-code")).toBeNull(); // nobody to text
+
+  await fireEvent.press(screen.getByTestId("take-photo"));
+  await enterCode("4242");
+  await fireEvent.press(screen.getByTestId("delivered-submit"));
+  expect(onDone).toHaveBeenCalled();
+  await settle();
+
+  const writes = server.writes();
+  expect(writes.map((w) => w.path)).toEqual(["/v1/driver/stops/stop-1/complete"]);
+  expect(writes[0].body).toMatchObject({
+    outcome: "delivered",
+    customerCode: "4242",
+    location: null,
+  });
+  expect(writes[0].body).not.toHaveProperty("photoKey");
+  expect(server.photos.upload).not.toHaveBeenCalled();
+  expect(server.photos.onPhone.size).toBe(0); // deleted at once: never needed
+  expect(server.state.route.stops[0].status).toBe("delivered");
 });

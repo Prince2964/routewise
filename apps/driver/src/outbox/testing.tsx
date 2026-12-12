@@ -17,7 +17,11 @@ import { TrackingProvider } from "../tracking/TrackingProvider";
 import { memoryOutboxStore } from "./store";
 import { OutboxProvider } from "./OutboxProvider";
 
-export type Call = { method: string; path: string; body: Record<string, unknown> | null };
+export type Call = {
+  method: string;
+  path: string;
+  body: Record<string, unknown> | null;
+};
 
 /** A server with one route. `mode`: answer normally, be unreachable, or refuse writes. */
 export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
@@ -26,7 +30,11 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
     version: 1,
     mode: "online" as "online" | "offline",
     /** The next write gets this error instead (then normal again). */
-    refuseNext: null as null | { status: number; code: string; details?: unknown[] },
+    refuseNext: null as null | {
+      status: number;
+      code: string;
+      details?: unknown[];
+    },
     calls: [] as Call[],
     /** Object storage: the keys uploaded to it (the phone's photos, by key). */
     stored: new Map<string, string>(),
@@ -130,8 +138,12 @@ export function fakeServer(route: DriverRoute = makeRoute({}, 3)) {
       const stop = state.route.stops.find((s) => s.id === complete[1]);
       if (!stop) return json(404, { error: { code: "not_found", message: "x", requestId: null } });
       const outcome = body?.outcome === "delivered" ? "delivered" : "failed";
-      if (outcome === "delivered" && !state.stored.has(String(body?.photoKey))) {
-        return json(409, { error: { code: "photo_missing", message: "x", requestId: null } });
+      // A visitor's demo route (#146): the server stores the sample photo, none is sent.
+      const sample = state.route.visitor && body?.photoKey == null;
+      if (outcome === "delivered" && !sample && !state.stored.has(String(body?.photoKey))) {
+        return json(409, {
+          error: { code: "photo_missing", message: "x", requestId: null },
+        });
       }
       stop.status = outcome;
       stop.completedAt = String(body?.capturedAt);
@@ -260,7 +272,11 @@ export async function renderOnPhone(
       <AuthProvider tokens={tokens()} baseUrl="http://api.test" fetchImpl={server.fetchImpl} forgetLocalData={async () => undefined}>
         <TodayProvider cache={phone.cache}>
           <OutboxProvider deps={{ store, uuid, locate, askLocation, photos: server.photos }}>
-            {opts.tracker !== undefined ? <TrackingProvider tracker={opts.tracker}>{ui}</TrackingProvider> : ui}
+            {opts.tracker !== undefined ? (
+              <TrackingProvider tracker={opts.tracker}>{ui}</TrackingProvider>
+            ) : (
+              ui
+            )}
           </OutboxProvider>
         </TodayProvider>
       </AuthProvider>

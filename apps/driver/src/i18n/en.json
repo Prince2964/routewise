@@ -20,7 +20,10 @@
     "resendIn": "Resend code in {{seconds}} s",
     "resend": "Resend code",
     "changeNumber": "Change number",
-    "codeResent": "A new code is on its way"
+    "codeResent": "A new code is on its way",
+    "demoTitle": "Just looking?",
+    "demoHint": "Try the driver app on a demo route of 6 stops. The customers are invented, nothing is sent to anyone, and your location is never shared.",
+    "tryDemo": "Try the driver app"
   },
   "errors": {
     "phoneInvalid": "Enter a 10-digit mobile number",
@@ -30,7 +33,8 @@
     "too_many_requests_later": "Too many tries. Wait a few minutes and try again.",
     "network": "Can't reach RouteWise. Check your internet connection.",
     "session_expired": "You were signed out. Sign in again.",
-    "unknown": "Something went wrong. Try again."
+    "unknown": "Something went wrong. Try again.",
+    "demo_busy": "Lots of people are trying the app right now. Try again in a few minutes."
   },
   "time": {
     "am": "AM",
@@ -60,7 +64,8 @@
     "prepaid": "Prepaid",
     "next": "Next",
     "stopOf": "Stop {{n}} of {{total}}",
-    "more": "Settings"
+    "more": "Settings",
+    "demoStrip": "Demo route: the customers are invented and nothing here is real. It ends after 2 hours."
   },
   "status": {
     "pending": "To do",
@@ -88,7 +93,9 @@
     "cantOpenMaps": "Couldn't open Google Maps. Is it installed?",
     "cantCall": "Couldn't start the call.",
     "notFound": "This stop isn't on your route any more.",
-    "back": "Back to the route"
+    "back": "Back to the route",
+    "demoCode": "Demo code",
+    "demoCodeValue": "{{code}} (in real use only the customer has this)"
   },
   "account": {
     "logout": "Sign out",
@@ -208,7 +215,9 @@
     "resendFailed": "Couldn't send the code. Check your signal and try again.",
     "noCodeSent": "No delivery code was sent to this customer, so none is needed. Dispatch will see \"No code\".",
     "sendCode": "Send the customer a code now",
-    "sentNow": "A code was sent to the customer. Ask them for it."
+    "sentNow": "A code was sent to the customer. Ask them for it.",
+    "demoCode": "Demo code: {{code}}",
+    "demoCodeHint": "In real use only the customer has this. Type it below."
   },
   "summary": {
     "title": "End of day",

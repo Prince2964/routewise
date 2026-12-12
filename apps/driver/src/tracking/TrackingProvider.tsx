@@ -33,7 +33,13 @@ function deviceTracker(): Tracker | null {
 }
 
 /** `tracker`: tests pass their own, and `null` for a build without the native modules. */
-export function TrackingProvider({ children, tracker: given }: { children: ReactNode; tracker?: Tracker | null }) {
+export function TrackingProvider({
+  children,
+  tracker: given,
+}: {
+  children: ReactNode;
+  tracker?: Tracker | null;
+}) {
   const tracker = useRef(given !== undefined ? given : deviceTracker()).current;
   const { api, state } = useAuth();
   const today = useToday();
@@ -54,7 +60,8 @@ export function TrackingProvider({ children, tracker: given }: { children: React
 
   const loaded = !today.loading;
   const routeId = view.route?.id ?? null;
-  const shouldTrack = view.route?.status === "in_progress";
+  // Never on a demo org's route (#146: visitors trying the app, Play review): no real GPS.
+  const shouldTrack = view.route?.status === "in_progress" && !view.route.demo;
 
   useEffect(() => {
     // Until the saved route (or the server's) is in, we don't know: change nothing.
