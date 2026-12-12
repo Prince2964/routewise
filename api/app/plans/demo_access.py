@@ -9,13 +9,23 @@ admin (the owner) may change any plan. Outside demo orgs nothing changes.
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Org, Plan
 from app.errors import AppError
 
 VIEW_ONLY_MESSAGE = "Live demo plan, view only. Try editing in the practice plan."
+
+# Plans that are not the demo's own operations: practice plans (never on the road) and visitor
+# plans (#146: people trying the driver app). The simulator never drives them, Analytics never
+# counts them, and the seed doesn't take them for "today's plan".
+NOT_OPERATIONS = ("practice", "visitor")
+
+
+def operational(demo_kind: ColumnElement[str | None]) -> ColumnElement[bool]:
+    """SQL: the plan is part of the (demo) org's operations (NULL counts)."""
+    return func.coalesce(demo_kind, "").not_in(NOT_OPERATIONS)
 
 
 async def org_is_demo(s: AsyncSession, plan_org_id: object) -> bool:

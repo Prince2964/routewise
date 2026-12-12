@@ -37,6 +37,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -48,6 +49,7 @@ from app.db.models import DeliveryCode, DriverAction, Order, Plan, Pod, Route, R
 from app.driver import codes
 from app.errors import AppError, field_error
 from app.log import get_logger
+from app.plans.demo_access import org_is_demo
 from app.plans.edits import org_tz
 from app.schemas import (
     CompleteRouteIn,
@@ -375,9 +377,7 @@ def _validate_outcome(body: CompleteStopIn) -> tuple[str | None, str | None]:
         for name, value in (("failureReason", body.failure_reason), ("note", body.note)):
             if value is not None:
                 raise _invalid(name, "only for failed deliveries")
-        if body.photo_key is None:
-            raise _invalid("photoKey", "take a photo of the delivery")
-        return None, None
+        return None, None  # the photo is checked once the stop is known (#146: visitors)
     for name, value in (
         ("photoKey", body.photo_key),
         ("codCollectedPaise", body.cod_collected_paise),
@@ -435,6 +435,13 @@ async def complete_stop(
     if found is None or found[1].driver_id != driver_id:
         raise AppError("stop not found", code="not_found", status_code=404)
     stop, route = found
+    demo_kind = await s.scalar(
+        select(Plan.demo_kind).where(Plan.org_id == org_id, Plan.id == route.plan_id)
+    )
+    # #146: a visitor's photo stays on their phone; the demo's sample photo stands in for it.
+    sample_photo = body.outcome == "delivered" and body.photo_key is None and demo_kind == "visitor"
+    if body.outcome == "delivered" and body.photo_key is None and not sample_photo:
+        raise _invalid("photoKey", "take a photo of the delivery")
     if body.photo_key is not None and not photo_key_for(body.photo_key, org_id, stop.id):
         raise _invalid("photoKey", "this photo isn't for this stop")
     # A completed route still takes a late outcome for a stop it never saw (not_attempted).
@@ -460,8 +467,12 @@ async def complete_stop(
     late = is_late(captured_at, now)
     outcome = body.outcome
     cod_due = cod_collected = code_status = None
+    photo_key = body.photo_key
     if outcome == "delivered":
-        await _check_photo(photos, body.photo_key, settings.photo_max_bytes)
+        if sample_photo:
+            photo_key = await _sample_photo(photos, org_id, stop.id)
+        else:
+            await _check_photo(photos, body.photo_key, settings.photo_max_bytes)
         cod_due = await s.scalar(
             select(Order.cod_amount_paise).where(Order.org_id == org_id, Order.id == stop.order_id)
         )
@@ -475,9 +486,10 @@ async def complete_stop(
     s.add(
         Pod(
             org_id=org_id, route_stop_id=stop.id, outcome=outcome, failure_reason=reason,
-            note=note, photo_key=body.photo_key, cod_collected_paise=cod_collected,
-            code_status=code_status,
-            captured_at=captured_at, arrived_at=arrived_at, location=_point(body.location),
+            note=note, photo_key=photo_key, cod_collected_paise=cod_collected,
+            code_status=code_status, captured_at=captured_at, arrived_at=arrived_at,
+            # #146: no real GPS from a demo org's drivers.
+            location=None if await org_is_demo(s, org_id) else _point(body.location),
             synced_late=late, client_action_id=body.client_action_id,
         )
     )  # fmt: skip
@@ -498,6 +510,23 @@ async def complete_stop(
         s, org_id=org_id, user_id=user_id, client_action_id=body.client_action_id, kind=kind,
         happened_at=captured_at, synced_late=late, result=result, route_stop_id=stop.id,
     )  # fmt: skip
+
+
+SAMPLE_PHOTO = Path(__file__).parent.parent / "assets" / "demo-pod.jpg"
+
+
+async def _sample_photo(photos: PhotoStore, org_id: uuid.UUID, stop_id: uuid.UUID) -> str:
+    """Store the demo's sample photo as this visitor stop's photo (#146)."""
+    key = new_photo_key(org_id, stop_id)
+    try:
+        await photos.upload(key, SAMPLE_PHOTO.read_bytes())
+    except Exception as e:
+        log.warning("photo store unavailable", error=str(e)[:200])
+        raise AppError(
+            "can't save the photo right now; try again", code="storage_unavailable",
+            status_code=503,
+        ) from e  # fmt: skip
+    return key
 
 
 async def _check_photo(photos: PhotoStore, key: str | None, max_bytes: int) -> None:

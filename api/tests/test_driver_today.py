@@ -353,7 +353,11 @@ def test_the_response_has_no_delivery_code_field(env, people, driver) -> None:
     """#16: the customer's delivery code never reaches the driver app."""
     build(env, people.org_id, driver_of(env, people), day=today(env))
     res = get(env, driver)
-    assert all(type(s["codeSent"]) is bool for s in res.json()["route"]["stops"])  # yes/no only
+    stops = res.json()["route"]["stops"]
+    assert all(type(s["codeSent"]) is bool for s in stops)  # yes/no only
+    assert all(s["demoCode"] is None for s in stops)  # only a visitor's demo route has one (#146)
     text = res.text.lower()
-    assert "code" not in text.replace("pincode", "").replace('"codesent":', "")
+    assert "code" not in (
+        text.replace("pincode", "").replace('"codesent":', "").replace('"democode":null', "")
+    )
     assert "otp" not in text

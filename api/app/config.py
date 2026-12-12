@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     demo_login_phone: str | None = None
     demo_login_code: SecretStr | None = None
     play_review_build: bool = False
+    # "Try the driver app" (#146): anyone can start a short visitor route in the demo org
+    # (`POST /v1/auth/demo-driver`, no login). Never in prod. The caps: sessions running at once,
+    # new ones per IP per hour and per day (IST), and how long one lasts.
+    driver_demo_enabled: bool = False
+    driver_demo_max_active: int = Field(default=20, ge=1)
+    driver_demo_per_ip_per_hour: int = Field(default=3, ge=1)
+    driver_demo_per_day: int = Field(default=100, ge=1)
+    driver_demo_session_s: int = Field(default=2 * 3600, ge=300)
     # "Try the demo" (#119): `seed-demo` keeps a dispatcher with this email and password in the
     # demo org, and the console (which reads the same two variables) signs visitors in as it
     # from its server. Off unless both are set; outside dev and test the password must be
@@ -271,6 +279,8 @@ class Settings(BaseSettings):
             raise ValueError("geocoder 'fake' is for tests; not allowed in prod")
         if self.demo_login_enabled and not self.play_review_build:
             raise ValueError("demo login is only allowed in prod with play_review_build")
+        if self.driver_demo_enabled:
+            raise ValueError("driver_demo_enabled is for the public demo; not allowed in prod")
         if self.s3_secret_access_key.get_secret_value() == DEV_S3_SECRET:
             raise ValueError("s3_secret_access_key must be set in prod")
         if self.sms_sender == "console":

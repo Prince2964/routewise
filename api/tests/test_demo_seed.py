@@ -177,7 +177,16 @@ def test_publish_gives_suresh_a_published_route_for_today(
               "pings": [{"time": env.clock().isoformat(), "lat": 28.55, "lng": 77.27}]},
         headers=auth,
     )  # fmt: skip
-    assert pinged.status_code == 200 and pinged.json()["stored"] == 1
+    # A demo org's phones never store GPS (#146), so the ping is ignored...
+    assert pinged.status_code == 200 and pinged.json()["stored"] == 0
+    # ...but the simulator's pings on the route are stored (`tracking.ingest`).
+    env.db.execute(
+        "INSERT INTO gps_pings (org_id, device_id, time, driver_id, route_id, location) "
+        "SELECT r.org_id, 'sim-test', now(), r.driver_id, r.id, 'SRID=4326;POINT(77.27 28.55)' "
+        "FROM routes r WHERE r.id = %s",
+        (route["id"],),
+    )
+    env.db.commit()
 
     # Again (the next day, or after a messy demo): a fresh published plan, the old one gone
     # (with its pings, which would otherwise block deleting its routes).

@@ -351,6 +351,17 @@ Guidance for Claude Code when working in this repo.
     one too. Practice plans never reach `/v1/driver/today` or driver actions, the simulator,
     `republish_left`, Live Ops (which links to it) or Analytics: new queries over published
     plans must skip them too (`Plan.demo_kind.is_distinct_from("practice")`).
+    **Try the driver app (#146):** `app/driver/visitor.py`, `POST /v1/auth/demo-driver` (no
+    login; `GET` says whether it's offered). Only with `DRIVER_DEMO_ENABLED` (refused in prod)
+    and the demo org (`demo_driver_org()`, SECURITY DEFINER). Each session makes a visitor
+    driver, a van and a 6-stop route (invented customers with no phone, 2 with COD) in the
+    day's one `visitor` plan at the "Visitors" depot; caps in Redis (at once, per IP per hour,
+    per day). Visitor stops are the one place a delivery code reaches a driver: `demoCode`
+    (derived by `visitor_code`, never stored), labelled as a demo in the app. A demo org's
+    drivers never store GPS: `/v1/tracking/pings` ignores their pings and POD locations are
+    dropped; a visitor's "delivered" without a photo gets the sample photo. Simulator,
+    Analytics and the seed skip visitor plans like practice ones
+    (`demo_access.operational(Plan.demo_kind)`); new queries over the demo's operations must too.
     `simulate-trip` (`app/simulate.py`, dev and staging only: the CLI refuses otherwise, and
     it only touches the demo org) drives a demo route with fake pings through `tracking.ingest`
     and `tracking.publish`, for live-map demos without a phone. `simulate-demo` (#121, the

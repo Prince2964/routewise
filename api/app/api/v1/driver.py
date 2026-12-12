@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
+from app.config import Settings
 from app.db.models import (
     Address,
     DeliveryCode,
@@ -58,8 +59,10 @@ from app.db.models import (
     Vehicle,
 )
 from app.driver import actions, codes
+from app.driver.visitor import visitor_code
 from app.errors import AppError
 from app.log import get_logger
+from app.plans.demo_access import org_is_demo
 from app.plans.edits import org_tz
 from app.schemas import (
     CodeCheck,
@@ -101,7 +104,7 @@ def _point(lat: float | None, lng: float | None) -> LatLng | None:
 
 
 async def todays_route(
-    s: AsyncSession, org_id: uuid.UUID, driver_id: uuid.UUID, day: date
+    s: AsyncSession, org_id: uuid.UUID, driver_id: uuid.UUID, day: date, settings: Settings
 ) -> DriverRoute | None:
     """The driver's route for `day`. Publishing allows a driver on one route per plan, but two
     published plans (two depots) could both use them: then the route in progress comes first,
@@ -143,6 +146,7 @@ async def todays_route(
     g = cast(Address.location, Geometry)
     # Ended (#60): the customers' details are no longer needed on the phone.
     ended = route.status == "completed"
+    is_visitor = plan.demo_kind == "visitor"  # #146: invented customers; the app shows codes
     stops = [
         DriverStop(
             id=st.id,
@@ -166,6 +170,9 @@ async def todays_route(
             completed_at=st.completed_at,
             code_sent=bool(code_sent),
             cod_collected_paise=cod_collected,
+            demo_code=visitor_code(settings, org_id, st.id)
+            if is_visitor and code_sent and st.status not in codes.DONE_STOP_STATUSES
+            else None,
         )
         for st, o, a, lat, lng, code_sent, cod_collected in await s.execute(
             select(
@@ -200,7 +207,7 @@ async def todays_route(
                           location=_point(d_lat, d_lng)),
         planned_start_s=route.planned_start_s, planned_end_s=route.planned_end_s,
         planned_distance_m=route.planned_distance_m, planned_duration_s=route.planned_duration_s,
-        stops=stops,
+        stops=stops, demo=await org_is_demo(s, org_id), visitor=is_visitor,
     )  # fmt: skip
 
 
@@ -237,7 +244,9 @@ async def today(claims: DriverUser, session: TenantSession, request: Request, no
         date=day,
         timezone=tz.key,
         server_time=now,
-        route=await todays_route(session, claims.org_id, driver.id, day),
+        route=await todays_route(
+            session, claims.org_id, driver.id, day, request.app.state.settings
+        ),
     )
     etag = etag_of(driver.id, body)
     # private: personal data (customer names, phones, addresses); no-cache: always revalidate.
