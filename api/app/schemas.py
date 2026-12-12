@@ -610,7 +610,7 @@ class PlanSummary(ApiModel):
     published_by: UserRef | None
     # Demo orgs (#20): "live" (driven by the simulator) or "practice" (changed freely, never
     # reaches drivers); None elsewhere. `view_only`: this user may not change the plan.
-    demo_kind: Literal["live", "practice"] | None = None
+    demo_kind: Literal["live", "practice", "visitor"] | None = None
     view_only: bool = False
 
 
@@ -827,7 +827,8 @@ class DriverDepot(ApiModel):
 
 class DriverStop(ApiModel):
     """One stop, as the driver needs it at the door. Never carries the customer's delivery
-    code (#16): that is checked on the server only.
+    code (#16): that is checked on the server only. The one exception is `demo_code`, only on a
+    visitor plan's stop (#146: invented customers, "Try the driver app").
 
     Once the route has ended (#60) the customer's details are left out (name, phone, address,
     landmark, pin, notes are None): the driver no longer needs them, and the app keeps the
@@ -857,6 +858,9 @@ class DriverStop(ApiModel):
     code_sent: bool = False
     # What the driver recorded as collected on a delivery (#60: cash to hand in).
     cod_collected_paise: int | None = None
+    # A visitor's demo route only (#146): the code the app shows, labelled as a demo (in real
+    # use only the customer has it). None everywhere else, always.
+    demo_code: str | None = None
 
 
 class DriverRoute(ApiModel):
@@ -872,6 +876,10 @@ class DriverRoute(ApiModel):
     planned_distance_m: int
     planned_duration_s: int
     stops: list[DriverStop]
+    # A demo org's route (#146): the app never shares location (and the server drops it).
+    demo: bool = False
+    # A visitor's route ("Try the driver app"): demo codes, and the photo stays on the phone.
+    visitor: bool = False
 
 
 class DriverToday(ApiModel):
@@ -1025,6 +1033,12 @@ class PingBatchIn(ApiModel):
     # The route the driver is on. Pings are kept without it if it isn't theirs or hasn't started.
     route_id: uuid.UUID | None = None
     pings: list[PingIn] = Field(min_length=1, max_length=MAX_PINGS_PER_BATCH)
+
+
+class DemoDriverAvailability(ApiModel):
+    """GET /v1/auth/demo-driver (#146): whether the app should offer "Try the driver app"."""
+
+    available: bool
 
 
 class PingsAccepted(ApiModel):

@@ -29,6 +29,8 @@ x-api-env: &api-env
   DEMO_CONSOLE_PASSWORD: ${DEMO_CONSOLE_PASSWORD:-}
   DEMO_LOGIN_PHONE: ${DEMO_LOGIN_PHONE:-}
   DEMO_LOGIN_CODE: ${DEMO_LOGIN_CODE:-}
+  # "Try the driver app" (#146): visitor routes, on by default on the demo box.
+  DRIVER_DEMO_ENABLED: ${DRIVER_DEMO_ENABLED:-true}
   OPTIMIZE_PER_ORG_PER_HOUR: ${OPTIMIZE_PER_ORG_PER_HOUR:-30}
   OPTIMIZE_STARTS: ${OPTIMIZE_STARTS:-3}
   # Per-IP limits see the visitor (#118): X-Forwarded-For is trusted from Caddy and the

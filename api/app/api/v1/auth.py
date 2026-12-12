@@ -18,12 +18,15 @@ from app.auth.sms import SmsSender
 from app.auth.tokens import create_access_token
 from app.config import Settings
 from app.db.models import User
-from app.deps import DbSession, RedisClient
+from app.deps import DbSession, RedisClient, set_org
+from app.driver import visitor
 from app.errors import AppError, error_response
 from app.log import get_logger
 from app.phone import mask_phone
+from app.plans.edits import org_tz
 from app.schemas import (
     AuthResponse,
+    DemoDriverAvailability,
     LoginRequest,
     OtpRequest,
     OtpRequestResponse,
@@ -233,6 +236,75 @@ async def otp_verify(
         raise AppError("wrong or expired code", code="invalid_code", status_code=401)
     await repo.mark_login(session, user, now)
     return await issue_tokens(session, settings, user, request, now)
+
+
+# --------------------------------------------------------------------------- visitor (#146)
+
+
+@router.get(
+    "/demo-driver",
+    response_model=DemoDriverAvailability,
+    summary="Whether 'Try the driver app' is offered here (the public demo only)",
+)
+async def demo_driver_available(
+    session: DbSession, settings: AppSettings
+) -> DemoDriverAvailability:
+    ok = settings.driver_demo_enabled and await visitor.demo_org(session) is not None
+    return DemoDriverAvailability(available=ok)
+
+
+@router.post(
+    "/demo-driver",
+    response_model=AuthResponse,
+    summary="Start a visitor's demo route and sign in as its driver (the public demo only)",
+)
+async def demo_driver_start(
+    request: Request,
+    session: DbSession,
+    redis: RedisClient,
+    settings: AppSettings,
+    now: Now,
+) -> AuthResponse:
+    if not settings.driver_demo_enabled:
+        raise visitor.NOT_AVAILABLE
+    org_id = await visitor.demo_org(session)
+    if org_id is None:
+        raise visitor.NOT_AVAILABLE
+    await set_org(session, org_id)
+    day = now.astimezone(await org_tz(session, org_id)).date()
+    limiter = RateLimiter(redis, settings.redis_key_prefix)
+    await enforce(
+        await limiter.hit(
+            f"driver-demo:ip:{client_ip(request)}", settings.driver_demo_per_ip_per_hour, HOUR
+        )
+    )
+    await enforce(
+        await limiter.hit(f"driver-demo:day:{day}", settings.driver_demo_per_day, 24 * HOUR)
+    )
+    slot = visitor.new_session_id()
+    if not await visitor.take_slot(redis, settings, slot, now):
+        raise AppError(
+            "everyone's trying the driver app right now; try again in a few minutes",
+            code="demo_busy",
+            status_code=429,
+            headers={"Retry-After": "300"},
+        )
+    try:
+        local = now.astimezone(await org_tz(session, org_id))
+        started = await visitor.start_session(
+            session,
+            settings,
+            org_id=org_id,
+            number=await visitor.next_number(redis, settings),
+            day=day,
+            now_s=local.hour * 3600 + local.minute * 60 + local.second,
+            now=now,
+        )
+    except Exception:
+        await visitor.release_slot(redis, settings, slot)
+        raise
+    await repo.mark_login(session, started.user, now)
+    return await issue_tokens(session, settings, started.user, request, now)
 
 
 # --------------------------------------------------------------------------- refresh, logout

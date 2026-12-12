@@ -49,6 +49,7 @@ from app.db.models import (
     User,
     Vehicle,
 )
+from app.plans import demo_access
 
 SLUG = "demo-logistics"
 NAME = "Demo Logistics"
@@ -188,7 +189,7 @@ async def published_plan_on(s: AsyncSession, day: date) -> uuid.UUID | None:
             Org.slug == SLUG,
             Plan.plan_date == day,
             Plan.status == "published",
-            Plan.demo_kind.is_distinct_from("practice"),
+            demo_access.operational(Plan.demo_kind),
         )
         .limit(1)
     )

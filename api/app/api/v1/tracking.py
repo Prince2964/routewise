@@ -19,6 +19,7 @@ from app.auth.deps import Now, TenantSession, require_role
 from app.auth.tokens import AccessClaims
 from app.deps import get_resources
 from app.log import get_logger
+from app.plans.demo_access import org_is_demo
 from app.schemas import LivePosition, PingBatchIn, PingsAccepted
 
 log = get_logger("app.tracking")
@@ -40,6 +41,11 @@ async def post_pings(
     now: Now,
 ) -> PingsAccepted:
     driver = await driver_of(session, claims)
+    if await org_is_demo(session, claims.org_id):
+        # #146: no real GPS from a demo org's drivers (visitors trying the app, Play review).
+        # Answered like pings too old to trust, so the app drops them and moves on.
+        n = len(body.pings)
+        return PingsAccepted(received=n, stored=0, duplicates=0, ignored=n)
     result = await tracking.ingest(
         session, org_id=claims.org_id, driver_id=driver.id, body=body, now=now
     )

@@ -181,6 +181,9 @@ export type DriverStop = {
   codeSent: boolean;
   /** Cash the driver recorded on a delivery (#60: cash to hand in). */
   codCollectedPaise?: Paise | null;
+  /** A visitor's demo route only (#146): the code to show, labelled as a demo. Never set for a
+   * real customer. */
+  demoCode?: string | null;
 };
 
 export type DriverRoute = {
@@ -196,6 +199,10 @@ export type DriverRoute = {
   plannedDistanceM: number;
   plannedDurationS: number;
   stops: DriverStop[];
+  /** A demo org's route (#146): never share location. */
+  demo?: boolean;
+  /** A visitor's route ("Try the driver app"): demo codes; the photo stays on the phone. */
+  visitor?: boolean;
 };
 
 /**
@@ -599,7 +606,7 @@ export type PlanSummary = {
   viewOnly: boolean;
 };
 
-export type DemoPlanKind = "live" | "practice";
+export type DemoPlanKind = "live" | "practice" | "visitor";
 
 /** How late a stop is: within the org's grace minutes, or beyond them. */
 export type Lateness = "grace" | "late";
@@ -944,6 +951,9 @@ export type PingIn = {
 export type PingBatchIn = { deviceId: string; routeId?: string | null; pings: PingIn[] };
 
 /** `duplicates` were already stored; `ignored` had a time too far ahead or behind to trust. */
+/** GET /v1/auth/demo-driver (#146). */
+export type DemoDriverAvailability = { available: boolean };
+
 export type PingsAccepted = { received: number; stored: number; duplicates: number; ignored: number };
 
 /** A driver's latest position, as the live map receives it. */

@@ -53,6 +53,7 @@ from app.db.models import (
 )
 from app.driver.actions import DONE_STOP_STATUSES
 from app.errors import AppError
+from app.plans import demo_access
 from app.schemas import (
     CompleteRouteIn,
     CompleteStopIn,
@@ -332,7 +333,7 @@ async def choose_trip(
                 Route.org_id == org.id,
                 Plan.plan_date == day,
                 Plan.status == "published",
-                Plan.demo_kind.is_distinct_from("practice"),
+                demo_access.operational(Plan.demo_kind),
                 Route.status != "completed",
             )
         )
@@ -636,7 +637,7 @@ async def choose_trips(
                 Route.org_id == org.id,
                 Plan.plan_date == day,
                 Plan.status == "published",
-                Plan.demo_kind.is_distinct_from("practice"),
+                demo_access.operational(Plan.demo_kind),
                 Route.status.in_(("planned", "in_progress")),
                 Driver.user_id.is_not(None),
             )
@@ -756,7 +757,7 @@ async def republish_left(
             other.org_id == Plan.org_id,
             other.plan_date == Plan.plan_date,
             other.status == "published",
-            other.demo_kind.is_distinct_from("practice"),
+            demo_access.operational(other.demo_kind),
         )
         .exists()
     )
@@ -767,7 +768,7 @@ async def republish_left(
                 Plan.org_id == org.id,
                 Plan.plan_date.in_((day, day + timedelta(days=1))),
                 Plan.status == "ready",
-                Plan.demo_kind.is_distinct_from("practice"),
+                demo_access.operational(Plan.demo_kind),
                 was_published,
                 ~published_twin,
                 last <= now - timedelta(seconds=REPUBLISH_AFTER_S),
